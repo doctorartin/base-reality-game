@@ -1,0 +1,35 @@
+name: Import verified Base Reality V42 snapshot
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/import-v42.yml']
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Fetch and verify the already-public source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --max-time 90 https://malmo-junction.claynoodle64.chatgpt.site/source.zip -o "$RUNNER_TEMP/base-reality-v42.zip"
+          echo '3016224209fb0539025461af733e71fbb8801f4f05e6c2c5eb70acb410834ec6  '"$RUNNER_TEMP/base-reality-v42.zip" | sha256sum --check
+          python3 -m zipfile -e "$RUNNER_TEMP/base-reality-v42.zip" "$RUNNER_TEMP/br-public"
+          cp -a "$RUNNER_TEMP/br-public/malmo-junction/." .
+          test -f LICENSE
+          test -f package.json
+          test -f README.md
+          cat > PUBLIC-RELEASE.md <<'EOF'
+          # Public source snapshot
+          This repository contains the reviewed public source of Base Reality production V42 (22 December 2026), from the exact published source archive. The live game and latest downloadable source remain at https://malmo-junction.claynoodle64.chatgpt.site/ and https://malmo-junction.claynoodle64.chatgpt.site/source.zip.
+          Original code is MIT-licensed. OpenStreetMap-derived datasets are ODbL 1.0; artwork, branding and other third-party assets are subject to their own terms. See README.md and LICENSE. Hosted account bindings, credentials, private reference photography, player data and community submissions are not included.
+          This repository is a source snapshot, not the production deployment repository. Pull requests do not deploy the game.
+          EOF
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f -- .
+          git commit -m 'Import reviewed V42 public source snapshot'
+          git push origin HEAD:main
