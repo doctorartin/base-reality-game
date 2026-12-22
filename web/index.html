@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Base Reality · Explore and build</title>
+<meta name="description" content="Explore Malmö and Stockholm in 3D, climb rooftops and build a block with friends. Play in your browser. For ages 18+.">
+<meta property="og:title" content="Base Reality · Explore and build">
+<meta property="og:description" content="Explore Malmö and Stockholm in 3D, climb rooftops and add your own block to the shared city. For ages 18+.">
+<meta property="og:type" content="website">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://tile.openstreetmap.org; connect-src 'self' blob: data: https://tiles.openfreemap.org; object-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="loadingScreen" role="status" aria-live="polite">
+  <div class="loadingArt"><strong>Base Reality</strong><picture><source media="(orientation: portrait)" srcset="/api/loading?shape=tall"><img src="/api/loading?shape=wide" alt="" fetchpriority="high"></picture></div>
+  <div class="loadingTrack"><span id="loadPhase">Loading Malmö Junction…</span></div>
+</div>
+<svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
+<symbol id="pin" viewBox="0 0 24 24"><path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0"/><circle cx="12" cy="10" r="3"/></symbol>
+<symbol id="mapIcon" viewBox="0 0 24 24"><path d="m2 6 6-3 8 3 6-3v15l-6 3-8-3-6 3Zm6-3v15m8-12v15"/></symbol>
+<symbol id="keyboardIcon" viewBox="0 0 24 24"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></symbol>
+<symbol id="handIcon" viewBox="0 0 24 24"><path d="M8 13V4a2 2 0 0 1 4 0v6a1.8 1.8 0 0 1 3.5 0v1a1.7 1.7 0 0 1 3.3 0v1c1-1 3-.8 3 1.2L21 18a5 5 0 0 1-5 4h-4a5 5 0 0 1-4-2l-5-7c-1-2 1-3 2.5-2Z"/></symbol>
+<symbol id="moveIcon" viewBox="0 0 24 24"><path d="M2 12h20M12 2v20M5 9l-3 3 3 3m14-6 3 3-3 3M9 5l3-3 3 3M9 19l3 3 3-3"/></symbol>
+<symbol id="runIcon" viewBox="0 0 24 24"><circle cx="16" cy="4" r="2"/><path d="m5 11 3-4 5 1 4 5h4M13 8l-3 6 5 2-1 6M10 14l-4 5H2"/></symbol>
+<symbol id="zoomIcon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M7 10h6m-3-3v6"/></symbol>
+<symbol id="turnIcon" viewBox="0 0 24 24"><path d="M4 13a8 8 0 1 1 2 5M4 6v7h7"/></symbol>
+<symbol id="mouseLeft" viewBox="0 0 24 24"><rect x="4" y="1.5" width="16" height="21" rx="7"/><path d="M4 10h16M12 2v8"/><path fill="currentColor" d="M5 9V8a6 6 0 0 1 6-5v6Z"/></symbol>
+<symbol id="mouseRight" viewBox="0 0 24 24"><rect x="4" y="1.5" width="16" height="21" rx="7"/><path d="M4 10h16M12 2v8"/><path fill="currentColor" d="M19 9V8a6 6 0 0 0-6-5v6Z"/></symbol>
+<symbol id="arrowIcon" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+<symbol id="hammer" viewBox="0 0 24 24"><path d="m3 18 10-10 3 3L6 21H3zM6 6l4-4q4-1 8 3l4 4-5 5-2-2 1-2-5-5z"/></symbol>
+<symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12 12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+</svg>
+<canvas id="view" aria-label="Third person view of Base Reality"></canvas>
+<div id="touch-anchor" hidden aria-hidden="true">
+  <div id="touch-heading" hidden>
+    <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 11V2M10 6l4-4 4 4"/></svg>
+  </div>
+</div>
+<div id="position" hidden aria-hidden="true"></div>
+<div id="returnArrow" hidden aria-label="Direction back to the playable area"></div>
+<header>
+<div>
+<div id="place" class="glass"><svg><use href="#pin"/></svg><div><strong id="street">Skeppsbron</strong><small id="city">Malmö Central</small><small id="author"></small></div></div>
+<div class="glass" id="stats"><span aria-label="Health" title="Health"><em>♥</em> <b id="hp">100</b></span><i></i><span aria-label="Cash" title="Cash"><em>$</em> <b id="cash">0</b></span><i></i><span aria-label="Karma" title="Karma"><em>☯︎</em> <b id="karma">0</b></span><span id="armorMeter" hidden title="Armor"><svg viewBox="0 0 20 22"><path d="M10 1 19 4V10Q19 17 10 21Q1 17 1 10V4Z"/></svg> <b id="armor"></b></span></div>
+</div>
+<button class="round glass" id="fullscreen" aria-label="Enter fullscreen" title="Enter fullscreen" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></svg></button>
+<button class="round glass" id="globe" aria-label="Open map" title="Open map" aria-controls="picker" aria-expanded="false" aria-keyshortcuts="M">
+  <canvas id="radar" aria-hidden="true"></canvas><b aria-hidden="true">N</b>
+  <span class="mapLabel"><svg aria-hidden="true"><use href="#mapIcon"/></svg>Map<kbd id="mapKey" hidden>M</kbd></span>
+</button>
+<button class="round glass" id="reset" aria-label="Reset" title="Reset"><svg viewBox="0 0 24 24"><path d="M4 10a8.5 8.5 0 1 1 2 8M4 4v6h6"/></svg></button>
+<button class="round glass" id="help" aria-label="Help" aria-haspopup="dialog" title="Help and controls">?</button>
+<div id="walkHint" class="glass" hidden><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span> Move</div>
+<button id="moveTip" class="glass" hidden aria-label="Dismiss movement tip">Drag left to move · Drag right to look <span aria-hidden="true">×</span></button>
+</header>
+<div id="fireArc" aria-hidden="true"></div>
+<button class="glass" id="quayHud" hidden>Börshuset · A</button>
+<a id="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
+
+<div id="recovery" role="alert" hidden><span id="recoveryText"></span><button id="retryScene">Reload game</button></div>
+<div id="playLimit" class="glass" hidden><svg width="20" height="18" viewBox="0 0 20 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 2v14M16 2v14M4 5h12M4 11h12M4 10l5-5m1.5 6L16 5.5"/></svg><span></span></div>
+<div id="toast" class="glass" role="status">Loading Skeppsbron…</div>
+<div id="actions">
+<div id="hint" class="glass" hidden></div>
+<div id="actionHint" class="glass" role="group" aria-label="Available actions" hidden>
+  <small id="targetNote" hidden></small>
+  <div class="actionPair">
+    <span role="group" id="primaryHint" hidden>
+      <span class="mouseGlyph" aria-hidden="true"><svg><use href="#mouseLeft"/></svg>L</span>
+      <span class="tapGlyph" aria-hidden="true"><svg><use href="#handIcon"/></svg>1×</span>
+      <span id="primaryName"></span><span class="effect" id="primaryKarma" hidden></span>
+    </span>
+    <span role="group" id="alternateHint" hidden>
+      <span class="mouseGlyph" aria-hidden="true"><svg><use href="#mouseRight"/></svg>R</span>
+      <span class="tapGlyph" aria-hidden="true"><svg><use href="#handIcon"/></svg>2×</span>
+      <span id="alternateName"></span><span class="effect" id="alternateKarma" hidden></span>
+    </span>
+  </div>
+</div>
+<button id="here" hidden>Browse nearby areas</button>
+<div id="edgeOffer" class="glass" hidden><small>Börshuset Quay A</small><button id="edgeBuild">Build this part of the map</button></div>
+<button id="stockLift" hidden>To the lookout ↑</button>
+<button id="leaveCar" hidden>Exit car</button>
+<button id="exit" hidden>Exit preview</button>
+</div>
+<div id="momentCue" class="glass" role="group" aria-label="Share this playable moment" hidden>
+  <button id="shareRoof"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 10 6-4m-6 8 6 4"/></svg><span>Share <b id="shareLabel"></b></span></button>
+  <button id="copyMoment">Copy Link</button>
+  <button id="dismissMoment" aria-label="Dismiss share suggestion">×</button>
+</div>
+<output id="shareStatus" role="status" class="glass" hidden></output>
+<dialog id="playerCard" aria-labelledby="identity">
+<button class="close" id="closeCard" aria-label="Close">×</button>
+<small>BASE REALITY · PLAYER</small><h2 id="identity">Play as a guest</h2>
+<div id="linked" hidden><span>ChatGPT account · Private</span><strong id="accountName"></strong></div>
+<p id="profileCopy"></p>
+<a id="signin" target="_top" href="/signin-with-chatgpt?return_to=%2F%3Fresume%3D1">Sign in with ChatGPT</a>
+<form id="register" hidden>
+<div class="locker">
+<canvas id="portrait" width="336" height="424" aria-label="Your player and backpack"></canvas>
+<div><label>Public handle<input id="handle" maxlength="21" required placeholder="3–20 characters" autocomplete="nickname"></label>
+<input type="hidden" id="badgeColor" hidden value="mint">
+<span id="packLabel">Backpack</span><div id="packColors" role="group" aria-labelledby="packLabel"></div></div></div>
+<button id="savePlayer">Save player</button></form>
+<button type="button" id="playNow" hidden><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1L15 8 3 15Z" fill="currentColor"/></svg> Play now</button>
+<button class="primary" id="submitPlace" hidden>Publish this area for everyone</button>
+<button id="shareBuild">Invite a friend</button>
+<p id="profileState" role="status"></p></dialog>
+<dialog id="guide" aria-labelledby="guideTitle">
+<div class="guideHead"><h2 id="guideTitle">Controls</h2><button class="close" aria-label="Close guide">×</button></div>
+<div class="controlModes" role="group" aria-label="Control layout">
+  <button id="keyboardMode" aria-pressed="true"><svg aria-hidden="true"><use href="#keyboardIcon"/></svg>Keyboard &amp; mouse</button>
+  <button id="touchMode" aria-pressed="false"><svg aria-hidden="true"><use href="#handIcon"/></svg>Touch</button>
+</div>
+<dl class="guideRows keyboardOnly" id="keyGuide">
+  <div><dt><svg aria-hidden="true"><use href="#moveIcon"/></svg>Move</dt><dd class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd></div>
+  <div><dt><svg aria-hidden="true"><use href="#runIcon"/></svg>Run</dt><dd>Hold <kbd>Shift</kbd> while moving</dd></div>
+  <div><dt><svg aria-hidden="true"><use href="#eye"/></svg>Look</dt><dd>Drag the mouse</dd></div>
+  <div><dt><svg aria-hidden="true"><use href="#turnIcon"/></svg>Turn</dt><dd class="keys"><kbd>←</kbd><kbd>→</kbd></dd></div>
+  <div><dt><svg aria-hidden="true"><use href="#zoomIcon"/></svg>Zoom</dt><dd class="keys"><kbd>+</kbd><kbd>−</kbd></dd></div>
+</dl>
+<dl class="guideRows touchOnly" id="touchGuide">
+  <div><dt><svg aria-hidden="true"><use href="#moveIcon"/></svg>Move</dt><dd>Drag on the left</dd></div>
+  <div><dt><svg aria-hidden="true"><use href="#runIcon"/></svg>Run</dt><dd>Drag farther</dd></div>
+  <div><dt><svg aria-hidden="true"><use href="#eye"/></svg>Look</dt><dd>Drag on the right</dd></div>
+  <div><dt><svg aria-hidden="true"><use href="#turnIcon"/></svg>Turn</dt><dd>Arc your left thumb</dd></div>
+  <div><dt><svg aria-hidden="true"><use href="#zoomIcon"/></svg>Zoom</dt><dd>Pinch on the right</dd></div>
+</dl>
+<div class="actionGuide">
+  <div><span class="keyboardOnly"><svg aria-hidden="true"><use href="#mouseLeft"/></svg>Left click</span><span class="touchOnly"><svg aria-hidden="true"><use href="#handIcon"/></svg>One tap</span>
+    <strong>Primary action</strong></div>
+  <div><span class="keyboardOnly"><svg aria-hidden="true"><use href="#mouseRight"/></svg>Right click</span><span class="touchOnly"><svg aria-hidden="true"><use href="#handIcon"/></svg>Two taps</span>
+    <strong>Alternate action</strong></div>
+</div>
+<p class="aimNote">Follow the outline. <span class="keyboardOnly">Point or turn to choose a target.</span><span class="touchOnly">Face a target or tap it directly.</span> ☯︎ shows karma.</p>
+<button id="guideMap"><svg aria-hidden="true"><use href="#mapIcon"/></svg><span>Open map<small>Find a place or expand the map</small></span><kbd class="keyboardOnly">M</kbd><svg class="touchOnly" aria-hidden="true"><use href="#arrowIcon"/></svg></button>
+<details class="touchOnly"><summary>Try the thumb controls</summary>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0">
+<symbol id="touchHand" viewBox="0 0 52 60">
+<path d="M17 51 3 33q-3-7 4-6l9 7V8a5 5 0 0 1 10 0v15q2-6 8-2l2 4q6-5 9 2 6-1 6 6l-2 12-6 12H21Z" fill="#ffdbad" stroke="#132932" stroke-width="2.4"/>
+<path d="M19 11V8a2 2 0 0 1 4 0v3Z" fill="#fff3df" stroke="none"/><path d="M26 21v9m10-6v8m9-6v8M17 34q6 2 7 9" stroke="#cc925f" stroke-width="1.6"/>
+</symbol>
+</svg>
+<div class="thumbModes" role="group" aria-label="Movement tutorial"><button id="soloView" aria-pressed="true">One thumb</button><button id="dualView" aria-pressed="false">Two thumbs</button></div>
+<div class="moveExample" id="moveExample" aria-hidden="true">
+<div class="halfPad"><b>Move</b><svg viewBox="0 0 155 108"><circle cx="56" cy="73" r="24"/><path d="M56 72V12m-10 10 10-10 10 10"/><use href="#touchHand" x="35" y="52" width="48" height="56"/></svg></div>
+<div class="halfPad lookPad"><b>Look</b><svg viewBox="0 0 155 108"><circle cx="52" cy="62" r="24"/><path d="M39 62h74l-10-10m0 20 10-10"/><use href="#touchHand" x="27" y="51" width="48" height="56"/></svg></div>
+</div>
+<p id="moveDirections" aria-live="polite">Drag left to walk. Lift to stop.</p></details>
+<div class="guideShare">
+  <small id="guideMoment">Current place</small>
+  <div class="row"><button id="shareHere">Share</button><button id="copyHere">Copy Link</button><button id="profileButton">My player</button></div>
+  <output id="guideStatus" role="status" hidden></output>
+</div>
+<details><summary>Rooftops, vehicles and water</summary>
+<p>Run at rails to vault or low ledges to climb. <span class="keyboardOnly">Click</span><span class="touchOnly">Tap</span> a pipe to climb it.</p>
+<p><span class="keyboardOnly">Left click</span><span class="touchOnly">Tap</span> a hook to grapple, a post to rappel or a door to enter.</p>
+<p id="carHelp" hidden><span class="keyboardOnly">Click a car, bus door or bike to ride. Steer with A and D. W accelerates, S brakes or reverses. Double-click to exit.</span><span class="touchOnly">Tap a car, bus door or bike to ride. Steer with your left thumb. Pull back to brake or reverse. Double-tap to exit.</span></p>
+<p id="canalHelp" hidden>Run at a bridge rail to dive. Swim toward a gap between bollards to climb out.</p>
+</details>
+<details id="wallet" hidden><summary>Items, aiming and escape</summary>
+<p>Search bins and bushes for supplies. Follow the hint to pick up or drop an item.</p>
+<p class="keyboardOnly">With a person selected, press H to hug or P to attack.</p>
+<p class="touchOnly">Spread two fingers on the right to aim. Tap left to fire or slide to move. Flick left to dodge under fire.</p>
+<p>A red outline marks a selected pursuer. Use ↺ to reset your run.</p><b id="balance"></b>
+</details>
+<details><summary>Settings</summary>
+<label for="sense">Look sensitivity</label><input id="sense" type="range" min="40" max="170" value="100"><div class="row"><button id="closer">Zoom in</button><button id="further">Zoom out</button></div><button id="perf">Show performance</button>
+<button id="tryQuay" class="primary">Enter Börshuset Quay A</button>
+<button id="emptySlot">Clear Quay A for a Build Kit test</button>
+<p id="sampleStatus" role="status"></p></details>
+<details><summary>About and privacy</summary>
+<p id="gameVersion"></p>
+<p>18+ · Fictional violence and brief blood effects. Celebrity cameos are caricatures. Cash is fictional.</p>
+<p>A random browser ID groups visits, activity, features, uploads and shares. We record broad platform and input categories, such as desktop and touch. These counts can overlap. Performance reports include the version, screen orientation, game mode and error category. The owner can see activity under your public handle when signed in. A random tag connects an invite with its arrival. We record when a game is ready, when an action succeeds and whether a link was copied or the share sheet returned. Contacts and message contents stay on your device.</p></details>
+<a class="authorLink" href="https://github.com/doctorartin" target="_blank" rel="noopener noreferrer">GitHub · @doctorartin ↗</a>
+</dialog>
+<output hidden class="glass" id="fps"></output>
+<dialog id="editor" aria-labelledby="roomHeading">
+<button class="close" aria-label="Close">×</button>
+<small id="roomName"></small>
+<h2 id="roomHeading">Enter or build</h2>
+<div id="roomChoices">
+<button id="roomResume" hidden>Enter saved interior</button>
+<button id="try">Enter temporary lobby · Roof access</button>
+<p>This panel supports older room files. For a new interior, open Map → Expand the map and choose an eligible building.</p>
+<div class="roomLaunchers">
+<button id="roomCodex"><img alt="" hidden>Open Codex</button>
+<button id="roomClaude"><img alt="" hidden>Open Claude Code</button>
+</div>
+</div>
+<div id="roomReturn" hidden>
+<p>Open a compatible legacy room ZIP.</p>
+<div role="status"><div id="roomZip"></div><div id="roomStatus"></div></div>
+<textarea id="fallback" hidden readonly aria-label="Interior prompt"></textarea>
+<div class="roomLinks"><a id="roomLaunch" target="_blank" rel="noopener noreferrer"></a><button id="roomSave">Retry download</button></div>
+<button id="roomBack">Back</button>
+</div>
+<input type="file" id="roomFile" accept=".zip,application/zip" hidden>
+<button id="roomUpload">Upload 3D Package ZIP</button>
+<div role="alert" id="error"></div>
+<p class="roomNote">8 MiB ZIP · 16 MiB unpacked · Private until reload</p>
+</dialog>
+<dialog id="stall" aria-labelledby="marketTitle" aria-describedby="stallReceipt">
+  <button type="button" class="close" id="marketClose" aria-label="Leave market stall" autofocus>×</button>
+  <div class="stallName">
+    <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M7 17v17h26V17M3 16l5-10h24l5 10c0 6-7 6-8 1-1 5-8 5-9 0-1 5-8 5-9 0-1 5-8 5-8-1zM11 16l2-10m7 10V6m9 10L27 6M13 34V24h8v10m4-8h4"/></svg>
+    <div><small>STORTORGET · MALMÖ</small><h2 id="marketTitle">Market stall</h2></div>
+  </div>
+  <div class="till"><strong>Your cash</strong><b id="marketCash">$0</b></div>
+  <button type="button" data-sale="cap">
+    <svg viewBox="0 0 76 60" aria-hidden="true">
+      <path fill="#96754d" d="M17 37q-1-23 23-26 20-1 22 22l-5 8-20 1z"/>
+      <path fill="#c6a575" d="M17 37Q18 14 42 11q-11 12-5 31z"/>
+      <g fill="none" stroke="#67492f" stroke-width="1.6">
+        <path d="M40 11q16 4 15 26M38 10h5"/>
+        <path stroke-dasharray="2 4" stroke-width="3.3" d="m27 22 27-4m-32 10 36-4m-38 10 39-4"/>
+      </g>
+      <path fill="none" stroke="#185740" stroke-width="8" d="M37 38q12 2 24-6"/>
+      <path fill="none" stroke="#c7362a" stroke-width="3" d="M37 38q12 2 24-6"/>
+      <path fill="#252627" stroke="#a3895c" stroke-width="1.3" d="M17 35q9-2 23 7L22 49Q0 47 17 35Z"/>
+    </svg>
+    <b>Gucci cap<span></span></b><em>Buy</em>
+  </button>
+  <button type="button" data-sale="gold">
+    <svg viewBox="0 0 76 60" aria-hidden="true">
+      <g transform="rotate(-13 39 28)">
+        <path fill="#96601b" d="M11 14h55v14H25l-4 3H11z"/>
+        <path fill="#ffcc5d" d="M11 12h55v11H11z"/>
+        <path stroke="#fff1aa" stroke-width="2" d="M13 13h51"/>
+        <path fill="#bc7b20" d="M26 27h13l-2 9H23v-3h12l1-5H22z"/>
+        <path fill="#2a2623" stroke="#dfa63c" stroke-width="2" d="m15 26 15 1-7 21H8z"/>
+        <path stroke="#875217" stroke-width="2" d="m16 21 2-6m2 6 2-6m2 6 2-6m2 6 2-6"/>
+        <path stroke="#806047" stroke-width="1.5" d="m14 42 8-9m-6 10 7-7m-8 1 4-5"/>
+      </g>
+    </svg>
+    <b>Golden handgun<span></span></b><em>Buy</em>
+  </button>
+  <button type="button" data-sale="suit">
+    <svg viewBox="0 0 76 60" aria-hidden="true">
+      <path fill="#212733" stroke="#8594a1" stroke-width="1.2" d="m43 15 16 1 8 35-8 1-8-22-3 22-9-1z"/>
+      <path fill="none" stroke="#e9e7da" stroke-width="1.2" d="m57 17 8 33m-10-33 8 33m-10-33 8 33"/>
+      <path fill="#202634" stroke="#8495a4" stroke-width="1.4" d="m19 9 2-4h11l1 4 8 5 7 22-7 2-5-13 1 17H16l1-17-5 13-7-2 7-22z"/>
+      <path fill="none" stroke="#fbf8e9" stroke-width="1.2" d="m8 34 6-19 6-4M10 34l6-18 5-4M12 33l5-15 5-5m5-6v34m17-7-6-19-6-4m10 23-6-18-5-4m9 21-5-15-5-5"/>
+    </svg>
+    <b>Adidas-style tracksuit<span></span></b><em>Buy</em>
+  </button>
+  <div id="stallReceipt" role="status" aria-live="polite"></div>
+</dialog>
+
+<section id="picker" aria-label="Map" hidden>
+<canvas id="plan" aria-label="Drag to explore. Tap a location, then use Expand the map."></canvas>
+<nav id="mapHead" class="glass" aria-label="Navigate map">
+<button id="resume" aria-label="Return to walk"><svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Walk</button>
+<button id="homeMap" aria-label="Centre on Malmö station"><svg><use href="#pin"/></svg>Malmö</button>
+<button hidden id="stockholmMap" aria-label="Stockholm, Sergels torg">Stockholm</button>
+<button hidden id="worldMap" aria-label="Fit the world in this map"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.4" ry="9.5"/><path d="M3 9h18M3 15h18"/></svg>Fit world</button>
+<button id="findMap" aria-label="Browse world"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Browse world</button>
+</nav>
+<div id="mapDock" class="glass">
+  <div id="legend"><span>Built</span><span>Unbuilt</span><span id="source"></span></div>
+  <output id="selectedPoint" hidden></output>
+  <button id="expandMap" hidden aria-expanded="false" aria-controls="creatorMap" aria-haspopup="dialog">
+    <svg aria-hidden="true"><use href="#hammer"/></svg>Expand the map<svg aria-hidden="true"><use href="#arrowIcon"/></svg>
+  </button>
+  <section id="plots" hidden aria-labelledby="plotTitle">
+    <div class="toolRow"><h2 id="plotTitle">Expand the map</h2><button id="closePlots" aria-label="Close plot list">×</button></div>
+    <p id="plotIntro">Pick a plot to get its Build Kit.</p>
+    <div id="plotList"></div>
+    <button hidden id="generateAreas">Generate Areas</button>
+    <div id="plotStatus" role="status"></div>
+  </section>
+</div>
+<div id="ruler" aria-hidden="true"></div>
+<button type="button" class="glass" hidden id="cityLimits" aria-label="Fit playable area to map">
+  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/><path d="m8 10 5-3 3 4-1 5-6 1z"/></svg>City limits
+</button>
+<div id="magnify" class="glass"><button id="plus" aria-label="Zoom in">+</button><button id="minus" aria-label="Zoom out">−</button></div>
+<div id="draft" class="glass">
+<div id="availability" role="status"></div>
+<section id="unit" hidden>
+<div class="toolRow"><div><small id="areaType"></small><strong id="areaLabel"></strong></div><button id="unitClose">Back</button></div>
+<p id="builderCredit" hidden></p>
+<button id="spawn" hidden>Spawn here</button><button id="invite" hidden>Share this place</button>
+<p id="surfaceScope" hidden><b>Street surface preview</b> · <span id="surfaceDetail">Paving only, no buildings.</span></p>
+<a id="areaLocation" target="_blank" rel="noopener noreferrer"></a>
+<div id="unitIntro" hidden>
+<p id="instruction"></p>
+
+<div id="providers" hidden>
+
+<div id="providerGuide">
+<p>Use your own AI to generate this block.</p>
+<ol>
+<li>This return link supports existing legacy work.</li>
+<li>For a new place, choose Expand the map and attach the ZIP with START.md.</li>
+<li>Upload place.br.json in Expand the map. Older ZIP returns can still be opened here.</li>
+</ol>
+
+</div>
+<div class="launch"><button id="chatgpt"><img id="chatgptMark" alt="">Open Codex</button><button id="claude"><img id="claudeMark" alt="">Open Claude Code</button></div>
+<small>Your AI needs file access and Python 3.</small>
+</div>
+</div>
+<details id="kitNotes" hidden><summary>Kit details</summary><p id="areaDescription" hidden></p><p id="stationNotes" hidden>Only the selected paving can be tested. The station, sheds and canal are protected.</p></details>
+<div id="unitResult" hidden>
+<p id="kitGuide"></p>
+<div id="quayUpload" hidden>
+<label id="rights"><input type="checkbox" id="quayTerms"><span>I used AI and have the rights to use these assets.</span></label>
+<input type="file" id="quayFile" accept=".zip" hidden>
+<button id="commitQuay" disabled>Open 3D Package</button>
+<small>8 MiB ZIP · 16 MiB unpacked · Preview before publishing.</small>
+<div role="status" id="transferStatus"></div>
+</div>
+<div id="copyStatus" role="status"></div>
+<div id="zipStatus" role="status"></div>
+<div class="fallback"><button id="unitCopy" hidden>Retry copy</button><button id="unitSave" hidden>Retry download</button>
+<a id="textKit" hidden>Claude won’t take ZIP? Use JSON</a>
+<a id="launchAgain" rel="noopener noreferrer" target="_blank"></a></div>
+</div></section></div>
+<div id="sources"><span id="browseCoverage" hidden></span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a><span id="naturalEarth"> · <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a></span></div>
+<dialog id="searchMap">
+<form id="findForm">
+<button type="button" class="close" aria-label="Close">×</button>
+<small>EXTERIOR MAP</small><h2>Browse world</h2>
+<label for="query">City, street or coordinates</label><input type="text" id="query" autocomplete="off" placeholder="Try Stockholm">
+<div id="suggestions"></div><div hidden id="examples"></div><small class="atlasCredit">OpenStreetMap · OpenFreeMap · Natural Earth · mledoze · Vega</small>
+<p id="findError" role="alert"></p>
+<button type="submit">Go</button>
+</form></dialog>
+</section>
+<button id="buildBadge" hidden class="glass" aria-haspopup="dialog"><span></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+<dialog id="creatorMap" class="br" aria-labelledby="createTitle">
+  <aside class="br-sidebar">
+    <div class="br-heading">
+      <button id="creatorBack" class="br-icon" aria-label="Back to game map"><svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+      <h2 id="createTitle">Expand the map</h2>
+      <button id="uploadBuild" class="br-subtle" aria-label="Upload package"><svg viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M4 16v5h16v-5"/></svg>Upload</button>
+      <button id="buildList" class="br-subtle"><svg viewBox="0 0 24 24"><path d="M3 19V5h6l2 3h10v11z"/></svg>Drafts</button>
+    </div>
+    <div class="br-selection">
+      <div id="buildSummary">
+        <div class="br-step"><div id="siteType" class="br-tag">Location</div><button id="previousStep" class="br-subtle" hidden>Adjust pin</button></div>
+        <h3 id="siteName" aria-live="polite">Drop a pin</h3>
+        <p id="siteInfo"></p>
+        <span id="pinCoords" hidden></span>
+        <div id="siteOptions"></div>
+        <div class="br-modes" role="group" aria-label="Build type" hidden>
+          <button data-create="interior"><svg viewBox="0 0 24 24"><path d="M3 21h18M6 21V4h12v17M6 4l8 3v14M11 13v1"/></svg>Building interior</button>
+          <button data-create="area"><svg viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>New exterior area</button>
+          <button data-create="extension"><svg viewBox="0 0 24 24"><path d="M4 20 8 4m8 0 4 16M12 19v-4m0-4V9m0-4V4"/></svg>Extend existing area</button>
+        </div>
+        <div id="siteNote" role="status" hidden></div>
+        <div id="siteActions"></div>
+      </div>
+    </div>
+    <div class="br-actions">
+      <div id="serviceState" role="status" hidden><span id="serviceMessage"></span><button id="retryServices" hidden>Retry</button></div>
+      <button id="pinButton" class="br-primary" hidden>Confirm pin</button>
+      <button id="kitButton" class="br-primary" disabled hidden>
+        <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg><span>Get Build Kit</span>
+      </button>
+    </div>
+  </aside>
+  <div id="atlasShell">
+    <div id="atlasMap"></div>
+    <div class="br-floating">
+      <form id="siteSearch" role="search">
+        <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input id="findAddress" type="search" autocomplete="off" aria-label="City, doorway, shared place or coordinates" placeholder="City, building or lat, lon">
+        <button id="allBuilds" type="button" aria-label="Explore shared places" title="Shared places"><svg viewBox="0 0 24 24"><path d="M3 19h18M5 19V7h8v12m0-9h6v9M9 10v1m0 3v1m7-2v1M4 7l5-4 5 4"/></svg>Places</button>
+        <div id="findResults" hidden></div>
+      </form>
+      <nav id="atlasNav" aria-label="Jump to"><button id="atlasMalmo">Malmö</button><button id="atlasStockholm">Stockholm</button><button id="atlasWorld"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>World</button><button id="atlasCoordinates">Coordinates</button></nav>
+    </div>
+    <div id="atlasControls">
+      <button id="atlasPlus" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+      <button id="atlasMinus" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+    </div>
+    <div id="atlasFallback" hidden><span id="atlasStatus" role="status"></span><button id="tileRetry" aria-label="Retry street map">Retry</button></div>
+    <div class="br-position"><span id="atlasScale"></span><span id="atlasCoords"></span></div>
+    <div id="atlasCredits"><span id="atlasCoverage"></span> · <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div>
+  </div>
+</dialog>
+<dialog class="br" id="buildPanel" aria-labelledby="buildTitle">
+  <div class="br-heading">
+    <span id="buildTag" class="br-tag"></span>
+    <button class="br-icon" id="closeBuildPanel" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
+  </div>
+  <h2 id="buildTitle"></h2>
+  <div id="buildBody"></div>
+  <div id="buildFeedback" role="status" hidden></div>
+  <div id="buildCommands"></div>
+</dialog>
+<input id="creatorFile" type="file" accept=".json,.br.json,application/json" hidden>
+
+<script src="game.js" defer></script>
+</body></html>

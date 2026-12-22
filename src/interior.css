@@ -1,0 +1,21 @@
+#editor{padding:22px;overscroll-behavior:contain}
+#roomName{padding-right:30px;overflow-wrap:anywhere;letter-spacing:.8px}
+#editor p{font-size:15px;margin:14px 0}
+#editor button:not(.close){width:100%;font-size:15px;padding:8px}
+#roomResume,#roomBack{margin-bottom:8px}
+#editor .roomLaunchers{display:flex;gap:8px}
+#editor .roomLaunchers button{display:flex;align-items:center;justify-content:center;gap:7px;line-height:1.2;border-radius:14px}
+#roomCodex{background:#fff;color:#161719}
+#roomClaude{background:#b7442d;color:white}
+#editor img{width:26px;height:26px;object-fit:contain;flex:none;border-radius:5px}
+#roomCodex img{background:#171717}
+#roomClaude img{background:#fff;padding:3px}
+#roomUpload{margin-top:12px;border-color:#94e7cf;color:var(--mint)}
+#editor [role=status],#editor .roomNote{font-size:13px;color:#bfd0d9;line-height:1.5}
+#editor .roomNote{text-align:center;margin:10px 0 0}
+#editor .roomLinks{display:flex;align-items:center;gap:12px;margin:10px 0}
+#editor .roomLinks a{font-size:14px;color:var(--mint);flex:1}
+#editor .roomLinks #roomSave{width:auto;padding-inline:12px;font-size:13px}
+#editor #fallback{margin-top:8px}
+#editor #error:not(:empty){margin-top:12px;font-size:14px}
+@media(max-width:370px){#editor .roomLaunchers{flex-direction:column}}

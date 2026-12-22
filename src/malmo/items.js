@@ -1,0 +1,152 @@
+// Keep furniture in the streamed street batches. Each fixture owns only
+// index spans while resident. No extra meshes or colliders in the idle city.
+import * as T from 'three'
+import {Batch} from '../stockholm/geometry.js'
+import {drawItem} from './furniture.js'
+import {es,xz,bearing} from './places.js'
+
+const {min,max,sin,cos,hypot}=Math
+const light=new Set(['bicycle_parking','bench','tree','waste_basket','lamp','crossing','parking','flagpole','post_box','planter'])
+const posts=new Set(['lamp','crossing','parking','flagpole'])
+const clear=g=>{
+  g.removeFromParent()
+  g.traverse(o=>o.geometry?.dispose())
+}
+export function batchItems(b,tile,near){
+  const spans=[],cursor=new Map()
+  for(const [k,v] of b.bins)cursor.set(k,v.idx.length)
+  for(const p of tile.props){
+    if(p.covered||p.broken||(!near&&p.kind!=='tree'))continue
+    drawItem(b,p,near)
+    for(const [k,v] of b.bins){
+      const offset=cursor.get(k)||0,end=v.idx.length
+      if(end>offset&&light.has(p.kind))spans.push({p,k,offset,end})
+      cursor.set(k,end)
+    }
+  }
+  const modes=[...b.bins].filter(([,v])=>v.idx.length).map(([k])=>k)
+  return g=>{
+    const slot=near?'resident':'distant'
+    for(const span of spans){
+      span.index=g.children[modes.indexOf(span.k)].geometry.index
+      const list=span.p[slot]??=[]
+      list.push(span)
+    }
+    g.userData.detach=()=>{for(const {p} of spans)p[slot]=null}
+  }
+}
+
+export function fittings(group,mats,nav,props,seats,stream){
+  const bins=[],targets=new Map(),dirty=new Set(),motion=[]
+  const benches=new Map(seats.map(b=>[b.districtProp,b]))
+  const cache=new Map()
+  const byProp=new Map()
+  for(const tile of stream.list)for(const p of tile.props)byProp.set(p,tile)
+  function target(p){
+    let b=targets.get(p)
+    if(b)return b
+    const [x,z]=xz(p.x,p.z)
+    b=benches.get(p)||{x,z,w:p.w,d:p.d,h:p.h,kind:p.kind,districtProp:p}
+    if(p.kind==='bicycle_parking')b.mount=()=>take(p,b)
+    if(p.kind==='tree')b.tree=true
+    if(p.kind==='waste_basket')b.kind='bin'
+    if(posts.has(p.kind))b.post=true
+    b.knock=(vx,vz)=>scatter(p,vx,vz)
+    b.mask=()=>focus(b).searchMask
+    targets.set(p,b)
+    return b
+  }
+  for(const p of props)if(p.kind==='waste_basket')bins.push(target(p))
+  function focus(b){
+    const p=b.districtProp
+    if(cache.has(p))return cache.get(p)
+    const raw=new Batch(mats),pos=[],index=[]
+    drawItem(raw,p,true)
+    for(const [mode,buf] of raw.bins){
+      if(mode!=='ink')continue
+      const n=pos.length/3
+      for(const i of buf.idx)index.push(i+n)
+      for(let i=0;i<buf.p.length;i+=3){
+        const [x,z]=xz(buf.p[i],buf.p[i+2])
+        pos.push(x,buf.p[i+1],z)
+      }
+    }
+    const geometry=new T.BufferGeometry()
+    geometry.setAttribute('position',new T.Float32BufferAttribute(pos,3))
+    geometry.setIndex(index)
+    const out={object:b,searchMask:{geometry}}
+    if(cache.size>=24)discard(cache.keys().next().value)
+    cache.set(p,out)
+    return out
+  }
+  function discard(p){
+    cache.get(p)?.searchMask.geometry.dispose()
+    cache.delete(p)
+  }
+  function local(player,consider){
+    const [x,z]=es(player.x,player.z)
+    for(const {prop:p} of nav.fixtures(x,z)){
+      if(!p||p.covered||p.broken||hypot(p.x-x,p.z-z)>3.52)continue
+      const k=p.kind
+      if(k!=='tree'&&!posts.has(k)&&k!=='bench'&&!(k==='bicycle_parking'&&p.loaned!==7))continue
+      const b=target(p)
+      if(!nav.sight(player,b,min(1.2,p.h*.8),p))continue
+      consider(b,b.x,min(1,p.h*.7),b.z,0)
+    }
+  }
+  function take(p,b){
+    if(p.broken||p.covered||p.loaned===7||!api.borrow)return
+    const which=!(p.loaned&1)?0:!(p.loaned&4)?2:1
+    if(!api.borrow(b,p.a+bearing+Math.PI*.38,which))return
+    p.loaned=(p.loaned||0)|(1<<which)
+    discard(p);dirty.add(p)
+    byProp.get(p).dirty=true
+    stream.invalidate()
+  }
+  function scatter(p,vx,vz){
+    if(p.broken||p.covered||!light.has(p.kind))return false
+    p.broken=true;dirty.add(p);api.shadow=true
+    if(targets.has(p))targets.get(p).broken=true
+    for(const spans of [p.resident,p.distant])if(spans)for(const {index,offset,end} of spans){
+      index.array.fill(index.array[offset],offset,end)
+      index.addUpdateRange?.(offset,end-offset)
+      index.needsUpdate=true
+    }
+    if(!p.resident&&!p.distant)return true
+    if(motion.length>=12)clear(motion.shift().root)
+    const root=new T.Group(),body=new T.Group(),batch=new Batch(mats)
+    drawItem(batch,p,true)
+    batch.finish(body,'Loose furniture',false)
+    body.position.set(-p.x,0,-p.z)
+    root.add(body);group.add(root)
+    root.position.set(p.x,0,p.z)
+    const v=max(.1,hypot(vx,vz)),a=Math.atan2(vx,vz)-bearing+(p.i%2?1:-1)*.86
+    const dx=sin(a),dz=cos(a)
+    motion.push({root,x:p.x,z:p.z,dx,dz,axis:new T.Vector3(dz,0,-dx),span:min(5,1.55+v*.19),t:0})
+    return true
+  }
+  function update(dt){
+    for(let i=motion.length-1;i>=0;i--){
+      const m=motion[i],t=m.t+=dt
+      if(t>=3){clear(m.root);motion.splice(i,1);continue}
+      const u=min(1,t/.72),d=u*(2-u)*m.span
+      m.root.position.set(m.x+d*m.dx,3*u*(1-u),m.z+d*m.dz)
+      m.root.quaternion.setFromAxisAngle(m.axis,1.56*u)
+      if(t>2.65)m.root.scale.setScalar((3-t)/.35)
+    }
+  }
+  function reset(){
+    for(const {root} of motion)clear(root)
+    motion.length=0
+    for(const p of dirty){
+      p.broken=false;p.loaned=0
+      if(targets.has(p))targets.get(p).broken=false
+      byProp.get(p).dirty=true
+      discard(p)
+    }
+    if(dirty.size){stream.invalidate();api.shadow=true}
+    dirty.clear()
+  }
+  const api={bins,local,focus,scatter,reset,update,light:p=>light.has(p.kind)}
+  return api
+}

@@ -1,0 +1,255 @@
+import {bounded} from './scene.js'
+import {checkPackage,maxBytes} from '../src/creator/contract.js'
+import {briefSite,contractOf,intersectsPlace,siteFor,selectionKey,groupOf} from '../src/creator/site.js'
+const day=86400000
+const postal='MMA-REACH-NEPTUNIGATAN-1'
+const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'private, no-store'}})
+const bad=(error,status=400)=>json({error},status)
+const binary=string=>Uint8Array.from(atob(string),c=>c.charCodeAt(0))
+let registry
+async function catalog(assets){
+  if(!registry){
+    const stream=new Blob([binary(assets.registry)]).stream().pipeThrough(new DecompressionStream('gzip'))
+    registry=await new Response(stream).json()
+  }
+  return registry
+}
+const raw=async(request,limit=3072)=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await bounded(request.body,limit)))
+const validId=id=>typeof id==='string'&&/^[a-z0-9-]{1,48}$/.test(id)
+const select='SELECT v.id,v.rev,v.created,v.uid,v.meta,p.handle FROM creator_current v LEFT JOIN profiles p ON v.uid=p.uid'
+const publicRow=(r,uid)=>({...JSON.parse(r.meta),id:r.id,rev:r.rev,created:r.created,own:!!uid&&uid===r.uid,
+  by:r.uid===':sample'?'Base Reality · Example':'@'+(r.handle||'creator'),sample:r.uid===':sample'})
+const field=async(q,id)=>q('SELECT * FROM creator_current WHERE id=?',id).first()
+export const metadata=(site,pkg)=>({...briefSite(site),selection:site.selection,
+  mark:site.mark,name:pkg.name,detail:pkg.detail,credit:pkg.credit,contract:contractOf(site)})
+function occupied(site,list,id=''){
+  return list.find(item=>item.id!==id&&intersectsPlace(item,site))
+}
+// "places" also stores old indexed city builds. Keep them protected even
+// when the only user-facing link is the old ?area= destination.
+function legacyItem(areas,r){
+  const area=Object.hasOwn(areas,r.id)?areas[r.id]:null
+  if(!area)return null
+  const [lon,lat]=area.ll
+  const mx=area.mx||111320*Math.cos(lat*Math.PI/180)
+  return {id:r.id,name:r.label,kind:'area',legacy:true,mark:area.ll,
+    ring:area.boundary.map(([x,z])=>[lon+x/mx,lat-z/111320])}
+}
+async function legacy(rows,areas,assets){
+  const existing=await rows("SELECT id,label FROM places WHERE status!='removed' OR id='MMA-REACH-NEPTUNIGATAN-1'")
+  const result=existing.map(a=>legacyItem(areas,a)).filter(Boolean)
+  // Removing the original package or replacing it disables the stock doors.
+  // Never attach an old room to a different entrance with the same ordinal.
+  if(existing.some(p=>p.id===postal)){
+    const atlas=await catalog(assets)
+    for(const key of Object.keys(atlas.cities.malmo.doors))if(key.startsWith(postal+'.entry.')){
+      const selection={kind:'interior',city:'malmo',key}
+      const site=siteFor(atlas,selection)
+      result.push({...briefSite(site),selection,mark:site.mark,id:key,legacy:true,name:'Changed entrance at Neptunigatan'})
+    }
+  }
+  return result
+}
+export async function legacyGuard(q,rows,areas,id,examples=[]){
+  const count=(await q('SELECT count(*) n FROM creator_versions').first()).n
+  const record=legacyItem(areas,{id})
+  const list=count?(await rows('SELECT meta FROM creator_current')).map(i=>JSON.parse(i.meta)):[]
+  for(const entry of examples)list.push(entry.place)
+  const conflict=id===postal?list.find(p=>p.kind==='interior'&&p.key.startsWith(postal+'.entry.')):record&&occupied(record,list)
+  return {count,conflict}
+}
+export async function creatorReport(rows,from,to){
+  const start=Date.parse(from),end=Date.parse(to)+day
+  const kits=await rows('SELECT category,count(*) n,sum(downloaded) downloads FROM creator_kits WHERE issued>=? AND issued<? GROUP BY category',start,end)
+  const uploads=await rows("SELECT area category,sum(hits) n FROM activity WHERE kind='creator_upload' AND day BETWEEN ? AND ? GROUP BY area",from,to)
+  const pubs=await rows("SELECT category,sum(rev=1) n,sum(rev>1 AND source=0) edits,sum(source>0) reverts FROM creator_versions WHERE uid!=':sample' AND created>=? AND created<? GROUP BY category",start,end)
+  const reports=await rows('SELECT id,rev,reason,created FROM creator_reports WHERE created>=? AND created<? ORDER BY created DESC LIMIT 100',start,end)
+  return {groups:['area','interior'].map(category=>{
+    const k=kits.find(r=>r.category===category),p=pubs.find(r=>r.category===category)
+    return {category,kits:k?.n||0,downloads:k?.downloads||0,uploads:uploads.find(r=>r.category===category)?.n||0,
+      published:p?.n||0,updates:p?.edits||0,rollbacks:p?.reverts||0}
+  }),reports}
+}
+export async function creatorApi(request,{assets,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path}){
+  const action=path.slice('creator/'.length)
+  if(!write&&action==='core')return json(assets.kit)
+  if(!write&&['registry','context'].includes(action)){
+    if(!assets?.[action])return bad('Creator map unavailable.',503)
+    return new Response(binary(assets[action]),{headers:{'Content-Type':'application/gzip','Cache-Control':'public, max-age=0, must-revalidate','X-Content-Type-Options':'nosniff'}})
+  }
+  const examples=assets?.examples||[]
+  const sample=examples.find(r=>r.place.id===id)
+  const snapshots=async()=>{
+    const live=(await rows(select)).map(r=>publicRow(r,uid))
+    // Preserve the approved footprints even while an import is pending.
+    for(const entry of assets.approved?.items||[]){
+      if(!live.some(r=>r.id===entry.id)){
+        const {id,meta,created,rev,by}=entry
+        live.push({...meta,id,created,rev,by,own:false})
+      }
+    }
+    return [...live,...examples.map(r=>r.place),...await legacy(rows,areas,assets)]
+  }
+  const notices=async()=>(await rows('SELECT footprint,issued FROM creator_kits WHERE issued>? AND visitor<>?',now-day,visitor||''))
+    .map(r=>({...JSON.parse(r.footprint),until:r.issued+day}))
+  if(!write&&action==='catalog')return json({places:await snapshots(),notices:await notices(),now})
+  if(!write&&action==='play'&&validId(id)){
+    // The isolated guest study is deliberately absent from the catalog,
+    // notices, reservations, publishing checks and live map.
+    if(assets.study?.place.id===id)return json(assets.study)
+    if(assets.comparison?.place.id===id)return json(assets.comparison)
+    if(sample)return json(sample)
+    if(assets.approved?.items.some(p=>p.id===id))await installApproved({prepare:sql=>q(sql)},assets,areas,id)
+    const row=await q(select.replace('v.id,','v.body,v.id,')+' WHERE v.id=?',id).first()
+    if(!row){
+      const entry=assets.approved?.items.find(i=>i.id===id)
+      if(entry?.package)return json({place:{...entry.meta,id,created:entry.created,rev:1,by:entry.by,own:false},package:entry.package})
+      return bad('This place is unavailable.',404)
+    }
+    return json({place:publicRow(row,uid),package:JSON.parse(row.body)})
+  }
+  if(!write&&action==='history'&&validId(id)){
+    const r=await field(q,id)
+    if(!uid||!r||(!admin&&r.uid!==uid))return bad('Open one of your own places.',403)
+    return json({versions:(await rows('SELECT rev,created,meta,source FROM creator_versions WHERE id=? ORDER BY rev DESC',id))
+      .map(({rev,created,meta,source})=>({rev,created,source,name:JSON.parse(meta).name}))})
+  }
+  if(!write)return bad('Unknown operation.',404)
+  if(action==='report'){
+    if(!visitor||!validId(id))return bad('Open a shared build to report it.')
+    const {reason,rev}=await raw(request)
+    if(!['Obstruction','Misleading place','Inappropriate content','Performance','Rights or credit','Other'].includes(reason)||!Number.isSafeInteger(rev))return bad('Choose a report reason.')
+    const r=await q('SELECT id FROM creator_versions WHERE id=? AND rev=?',id,rev).first()
+    if(!r&&sample?.place.rev!==rev)return bad('Unknown revision.',404)
+    await q('INSERT OR IGNORE INTO creator_reports VALUES(?,?,?,?,?)',id,rev,visitor,reason,now).run()
+    return json({ok:true})
+  }
+  if(action==='notice'){
+    if(!visitor)return bad('Open this kit from the map.')
+    let data,site
+    const atlas=await catalog(assets)
+    try{
+      data=await raw(request)
+      site=siteFor(atlas,data.selection)
+    }catch(e){return bad(e.message||'Choose an available site.')}
+    const key=selectionKey(site.selection)
+    const current=await snapshots()
+    const conflict=occupied(site,current)
+    if(conflict&&!(conflict.id===data.edit&&conflict.own))return bad('Already built · '+conflict.name+'. Choose another place.',409)
+    const when=()=>q('SELECT issued FROM creator_kits WHERE visitor=? AND selection=?',visitor,key).first()
+    const existing=await when()
+    const warning=async()=>(await notices()).find(r=>intersectsPlace(r,site))?.until
+    if(!existing&&!data.acknowledge){
+      const until=await warning()
+      if(until)return json({warning:true,until,now})
+    }
+    const result=await q('INSERT INTO creator_kits SELECT ?,?,?,?,?,1 WHERE EXISTS(SELECT 1 FROM creator_kits WHERE visitor=? AND selection=?) OR (SELECT COUNT(*) FROM creator_kits WHERE visitor=? AND issued>?)<80 ON CONFLICT(visitor,selection) DO UPDATE SET downloaded=downloaded+1',
+      visitor,key,groupOf(site),JSON.stringify(briefSite(site)),now,visitor,key,visitor,now-day).run()
+    if(!result.meta.changes)return bad('Too many new places today. You can still download an existing kit.',429)
+    const received=await when()
+    return json({issued:received.issued,until:received.issued+day,also:await warning(),now})
+  }
+  if(action==='upload'){
+    if(!visitor)return bad('Open the map first.')
+    const {category}=await raw(request)
+    if(!['area','interior'].includes(category))return bad('Choose an area or interior.')
+    await event('creator_upload',category).run()
+    return json({ok:true})
+  }
+  if(!['publish','rollback'].includes(action))return bad('Unknown operation.',404)
+  if(!uid)return bad('Sign in with ChatGPT to publish.',401)
+  if(!admin&&!(await profile()))return bad('Choose a public handle to publish.',403)
+  const rollback=action==='rollback'
+  let input
+  try{input=await raw(request,maxBytes+2048)}
+  catch{return bad('Upload one .br.json package, no larger than '+maxBytes/1024+' KiB.')}
+  if(!input||typeof input!=='object'||(id&&!validId(id))||rollback&&!id)return bad('Check this build link.')
+  const atlas=await catalog(assets)
+  const publicId=id||crypto.randomUUID()
+  for(let attempt=0;attempt<4;attempt++){
+    // The trigger advances this monotonic number inside the insert itself.
+    // Retry an unrelated concurrent write. Never accept a stale ownership,
+    // revision or overlap decision. No check-then-write reservation.
+    const {seq}=await q('SELECT COALESCE(MAX(seq),0) seq FROM map_revision').first()
+    const previous=id?await field(q,id):null
+    if(id&&(!previous||previous.uid!==uid&&!(admin&&rollback)))return bad('Only the original creator can update this place.',403)
+    if(previous&&previous.rev!==input.revision)return bad('A newer version is live. Download it before editing again.',409)
+    let candidate=input.package
+    if(rollback){
+      if(!Number.isSafeInteger(input.to)||input.to<1||input.to>=previous.rev)return bad('Choose an older version.')
+      const edition=await q('SELECT body FROM creator_versions WHERE id=? AND rev=?',id,input.to).first()
+      if(!edition)return bad('That revision is unavailable.',404)
+      candidate=JSON.parse(edition.body)
+    }
+    let site,pkg
+    try{
+      site=siteFor(atlas,candidate?.selection)
+      if(previous&&JSON.parse(previous.meta).contract!==contractOf(site))
+        return bad('Update refused. Keep the approved footprint, doorway and connections.',409)
+      // Any fixed seam must already have been presented in the preview.
+      pkg=checkPackage(candidate,site,false).package
+      if(pkg.update){
+        if(!previous||pkg.update.id!==id||pkg.update.revision!==previous.rev)
+          return bad('Update refused. Use a fresh kit from the original place. Your draft is safe.',409)
+        // The base revision describes the upload, never the active scene.
+        delete pkg.update
+      }
+    }catch(e){return bad(e.message||'Check the package.')}
+    const list=await snapshots()
+    const conflict=occupied(site,list,id)
+    if(conflict)return bad('Already built · '+conflict.name+'. Your draft is saved. Pick another location and rebase it.',409)
+    const rev=(previous?.rev||0)+1
+    const r=await q('INSERT INTO creator_versions (id,rev,uid,created,category,meta,body,source) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COALESCE(MAX(seq),0) FROM map_revision)=?',
+      publicId,rev,previous?.uid||uid,now,groupOf(site),JSON.stringify(metadata(site,pkg)),JSON.stringify(pkg),rollback?input.to:0,seq).run()
+    if(r.meta.changes)return json({id:publicId,rev,href:'/?build='+publicId})
+  }
+  return bad('The map changed during the check. Your draft is safe. Try Publish again.',409)
+}
+
+// One-time import of the two approved public places. A production profile is
+// bound by its verified digest, never by a user-supplied handle or visitor ID.
+// Scope this to the production bundle. Never overwrite an update or rollback.
+const previewOrigin='https://base-reality-first-three.claynoodle64.chatgpt.site'
+const sha=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('')
+async function approvedBody(item){
+  if(item.package)return item.package
+  // Fetch only the public, signed-out revision. Forward no cookies or headers.
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5500)
+  try{
+    const response=await fetch(previewOrigin+'/api/creator/play?id='+item.id,{redirect:'error',signal:controller.signal})
+    if(!response.ok||!response.headers.get('content-type')?.includes('application/json'))throw Error('Release source unavailable')
+    const {place,package:pkg}=await raw(response,maxBytes+8192)
+    if(place.id!==item.id||place.rev!==item.rev||place.by!==item.by||place.created!==item.created||
+        await sha(JSON.stringify(pkg).slice(0,1600))!==item.prefixHash)throw Error('Release revision changed')
+    return pkg
+  }finally{clearTimeout(timer)}
+}
+export async function installApproved(db,assets,areas,requested){
+  const approval=assets.approved
+  if(!approval)return
+  const q=(sql,...args)=>args.length?db.prepare(sql).bind(...args):db.prepare(sql)
+  const rows=async(...args)=>(await q(...args).all()).results
+  const existing=new Set((await rows('SELECT id FROM creator_versions WHERE rev=1 AND id IN (?,?)',...approval.items.map(i=>i.id))).map(i=>i.id))
+  for(const item of approval.items){
+    if(existing.has(item.id)||requested&&item.id!==requested)continue
+    try{
+      const owner=await q('SELECT uid FROM profiles WHERE handle=?',item.by.slice(1)).first()
+      if(!owner||await sha('push5-v17:'+owner.uid)!==approval.profileCheck)throw Error('Release owner unavailable')
+      const data=await approvedBody(item),atlas=await catalog(assets)
+      const site=siteFor(atlas,item.meta.selection)
+      const pkg=checkPackage(data,site,false).package
+      const meta=JSON.stringify(metadata(site,pkg))
+      if(meta!==JSON.stringify(item.meta)||pkg.update)throw Error('Changed footprint or credit')
+      const {seq}=await q('SELECT COALESCE(MAX(seq),0) seq FROM map_revision').first()
+      const current=(await rows('SELECT id,meta FROM creator_current')).map(r=>({...JSON.parse(r.meta),id:r.id}))
+      if(current.some(r=>r.id===item.id))continue
+      if(occupied(site,[...current,...await legacy(rows,areas,assets)]))throw Error('Location occupied')
+      const result=await q('INSERT OR IGNORE INTO creator_versions (id,rev,uid,created,category,meta,body,source) SELECT ?,1,?,?,?,?,?,0 WHERE (SELECT COALESCE(MAX(seq),0) FROM map_revision)=?',
+        item.id,owner.uid,item.created,groupOf(site),meta,JSON.stringify(pkg),seq).run()
+      if(!result.meta.changes&&!await field(q,item.id))throw Error('Map changed')
+    }catch(error){
+      console.warn('Approved place pending',item.id,String(error).slice(0,100))
+      if(requested===item.id&&!item.package)return previewOrigin+'/?build='+item.id
+    }
+  }
+}

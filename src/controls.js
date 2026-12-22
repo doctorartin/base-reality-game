@@ -1,0 +1,294 @@
+import { DirectDriver } from './direct.js'
+import { topSpeed } from './control.js'
+
+// Pointer roles stay fixed. Two left contacts belong to Malmö's pinch,
+// and a drag can never be promoted back into a click or tap.
+export function controls(canvas, { driving, look, begin, steer, cue, zoom, magnify, aim, offer, immediate, runningTap, movingAim, flick, act, exit, paused }) {
+  const driver = new DirectDriver()
+  let active = false
+  function stop() {
+    active = false
+    carefulUntil=0
+    driver.stop()
+    cue?.clearAnchor()
+  }
+  let left, right, pinch, lens, pending, carefulUntil=0
+  const gap = () => Math.hypot(left.x - pinch.x, left.y - pinch.y)
+  function cancelTap() {
+    if (pending) clearTimeout(pending.timer)
+    pending = null
+  }
+  function reset() {
+    stop()
+    aim(null)
+    cancelTap()
+    left = right = pinch = lens = null
+  }
+  // Keep the existing driving double tap. On foot bind both ends of a
+  // press and the entire double-tap window to this entity and action pair.
+  const leaving = {target:exit,alternate:{id:'exit'}}
+  const current = point => driving?.() ? leaving : offer(point)
+  const same = (a,b) => !!a && !!b && a.target === b.target &&
+    a.primary?.id === b.primary?.id && a.alternate?.id === b.alternate?.id
+  function tap(t, point) {
+    const choice = point.choice
+    if (choice!==leaving && (point.mouse || !choice.alternate || immediate?.())) {
+      cancelTap()
+      const op = point.secondary ? choice.alternate : choice.primary
+      if (op) act(op,point)
+      return
+    }
+    const double = pending && same(pending.choice,choice) && t-pending.t<=255
+    cancelTap()
+    if (double) {
+      if (choice===leaving) exit()
+      else act(choice.alternate,point)
+      return
+    }
+    pending = {
+      choice, running:point.running, t,
+      timer:setTimeout(() => {
+        cancelTap()
+        if (choice.primary && !paused() && same(current(point),choice)) act(choice.primary,point)
+      },255)
+    }
+  }
+  // Platforms dispatch contextmenu on either side of pointerup. Only
+  // consume the matching secondary press on the game canvas, once.
+  let context
+  canvas.oncontextmenu = e => {
+    const hit = context
+    context = null
+    if (!hit || e.button!==2 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey ||
+        Math.abs(e.clientX-hit.sx)>7 || Math.abs(e.clientY-hit.sy)>7 ||
+        Math.abs(e.timeStamp-hit.t)>550 || hit.moved || hit.paired ||
+        (!hit.committed && (paused() || !same(hit.choice,current(hit))))) return
+    e.preventDefault()
+  }
+  canvas.onpointerleave = e => {
+    if (e.pointerType==='mouse' && !right && !driving?.()) aim(null)
+  }
+  // A UI tap, a simultaneous stick or an interrupted second tap must
+  // never mature into the first tap's deferred action.
+  canvas.ownerDocument?.addEventListener('pointerdown',e=>{
+    context=null
+    if(e.target===canvas)return
+    if(left)left.paired=true
+    if(right)right.paired=true
+    cancelTap()
+  },true)
+  function press(p) {
+    if (!active) begin?.(driver)
+    active = true
+    // A surviving camera contact still owns the right role even after
+    // crossing the centre line. Re-anchor it at its current position.
+    driver.press(p.id, p.x, p.y, p === right ? 0 : innerWidth, p.t)
+  }
+  canvas.onpointerdown = (e) => {
+    context = null
+    const mouse = e.pointerType === 'mouse'
+    const onLeft = e.clientX < innerWidth / 2 && !mouse
+    if (mouse && !driving?.() && (e.button!==0 && e.button!==2 ||
+        e.button===2 && (e.shiftKey || e.metaKey || e.ctrlKey || e.altKey))) return
+    if (paused() || pinch || (lens && (!onLeft || left))) return
+    const p = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: e.timeStamp }
+    if(pending)clearTimeout(pending.timer)
+    p.mouse=mouse
+    p.secondary=mouse && e.button===2 && !driving?.()
+    if (!driving?.() && !right && !lens && (!left || !onLeft && left.moved && movingAim?.())) aim(p,true)
+    p.choice=current(p)
+    p.subject=p.choice?.target
+    if (p.secondary) {
+      if (!p.choice?.alternate || right || left) return cancelTap()
+      context=p
+    }
+    if (onLeft) {
+      if (left && driving?.()) {left.paired=true;cancelTap();return}
+      if (left) {
+        cancelTap()
+        stop()
+        pinch = p
+        pinch.last = gap()
+        if (right) right.drag = true
+      } else {
+        left = p
+      }
+    } else if (!right) {
+      right = p
+    } else {
+      right.paired=true
+      cancelTap()
+      if(!right.mouse && e.pointerType==='touch' && !driving?.() && magnify){
+        // End only the camera drag. The stick and its speed must survive.
+        driver.release(right.id, e.timeStamp)
+        lens=p
+        lens.last=Math.hypot(right.x-p.x,right.y-p.y)
+        canvas.setPointerCapture(p.id)
+      }
+      return
+    }
+    if (!pinch && e.pointerType !== 'mouse') {
+      press(p)
+      if (p === left && e.pointerType === 'touch') cue?.showAnchor(driver.left)
+    }
+    if (left && right) {
+      // A new right tap can opt in alongside an established walk. Never
+      // promote a paired stick release or simultaneous start. A right-hand
+      // double tap can bail out while the left thumb holds the throttle.
+      // While sighting, a fresh left contact is either a stationary
+      // trigger tap or a movement stick. Never promote a drag to a shot.
+      const trigger=p===left&&right.drag&&!lens&&immediate?.()
+      left.paired = !trigger
+      if(trigger){right.paired=true;cancelTap()}
+      else if (p === right && e.pointerType === 'touch' && left.moved &&
+          p.t - left.t >= 80 && p.subject && (driving?.() || driver.speed > 0 && runningTap?.(p.subject))) {
+        right.running = true
+      } else {
+        right.paired = true
+        cancelTap()
+      }
+    }
+    canvas.setPointerCapture(p.id)
+  }
+  canvas.onpointermove = (e) => {
+    const p = [left, right, pinch, lens].find((a) => a?.id === e.pointerId)
+    if (!p && !paused() && !driving?.() && e.pointerType==='mouse' && !e.buttons)
+      aim({x:e.clientX,y:e.clientY,mouse:true})
+    if (!p || p.up || paused()) return
+    const dx = e.clientX - p.x,
+      dy = e.clientY - p.y
+    if(p===left&&!pinch&&!lens&&!driving?.()&&flick){
+      const samples=p.history??=[{x:p.sx,y:p.sy,t:p.t}]
+      while(samples.length&&e.timeStamp-samples[0].t>138)samples.shift()
+      const a=samples[0]
+      if(a){
+        const u=e.clientX-a.x,v=a.y-e.clientY
+        if(Math.hypot(u,v)>Math.max(46,(e.timeStamp-a.t)*.67)&&flick(u,v)){
+          samples.length=0;cancelTap();p.paired=true
+        }
+      }
+      samples.push({x:e.clientX,y:e.clientY,t:e.timeStamp})
+    }
+    if(p===right&&!lens&&!pinch&&!driving?.()){
+      const speed=Math.hypot(dx,dy)/Math.max(4,e.timeStamp-(p.lastMove??p.t))
+      p.lastMove=e.timeStamp
+      if(speed>0&&speed<.68&&(p.drag||Math.hypot(e.clientX-p.sx,e.clientY-p.sy)>9))
+        carefulUntil=performance.now()+1450
+    }
+    p.x = e.clientX
+    p.y = e.clientY
+    // Remember maximum travel, including a drag that returns to its origin.
+    if(Math.hypot(p.x-p.sx,p.y-p.sy)>(p===left?5:7)){
+      if (!p.moved && !driving?.()) aim(null)
+      p.moved=true
+      if(pending && !(p===left && pending.running))cancelTap()
+    }
+    if(lens && p!==left){
+      const now=Math.hypot(right.x-lens.x,right.y-lens.y)
+      if(Math.abs(now-lens.last)>=(lens.magnifying?1:9)){
+        magnify((now-lens.last)/110)
+        lens.last=now
+        lens.magnifying=true
+      }
+      return
+    }
+    if (pinch) {
+      const now = gap()
+      zoom((pinch.last - now) / Math.min(105, innerWidth * 0.22))
+      pinch.last = now
+    } else if (p===right && !p.mouse && driving?.()) {
+      // Only a deliberate lateral movement takes steering. Vertical look
+      // stays available and the left stick never loses its speed anchor.
+      if(Math.abs(p.x-p.sx)>9)p.wheel=true
+      if(p.wheel||Math.abs(p.y-p.sy)>7){
+        if(!p.drag)cancelTap()
+        p.drag=true
+        look(0,dy)
+      }
+    } else if (p.mouse) {
+      if (!p.drag && Math.hypot(p.x - p.sx, p.y - p.sy) > 7) {
+        p.drag = true
+        cancelTap()
+        look(p.x - p.sx, p.y - p.sy)
+      } else if (p.drag) look(dx, dy)
+    } else {
+      driver.move(p.id, p.x, p.y, e.timeStamp)
+      if (p === right && driver.right && !p.drag) {
+        cue?.dismissTip?.()
+        p.drag = true
+        cancelTap()
+      }
+    }
+  }
+  function finish(e, interrupted) {
+    const p = [left, right, pinch, lens].find((a) => a?.id === e.pointerId)
+    if (!p || p.up) return // Normal capture loss follows pointerup.
+    if (lens && p !== left) {
+      // Either finger can stay down for the next spread or a fresh drag.
+      // Neither is a tap. A cancelled gesture never hands off a live drag.
+      right = interrupted ? null : p === right ? lens : right
+      lens = null
+      cancelTap()
+      if (right) {
+        right.paired = true
+        right.t = e.timeStamp
+        press(right)
+      }
+      return
+    }
+    const walking = p === left
+    if (interrupted) {
+      cancelTap()
+      if (walking && right) right.paired = true
+    }
+    if (!p.mouse) driver.release(p.id, e.timeStamp)
+    if (p === left) cue?.clearAnchor()
+    const eligible = !interrupted && !p.paired && !p.drag && !p.moved &&
+      !pinch && !paused() && same(p.choice,current(p)) &&
+      (p.mouse && p.choice!==leaving || e.timeStamp - p.t < 220) &&
+      Math.hypot(e.clientX-p.sx,e.clientY-p.sy)<=(p===left?5:7)
+    if (p === right) right = null
+    else if (pinch) {
+      p.up = true
+      if (interrupted || (pinch.up && left.up)) pinch = left = null
+    } else left = null
+    if (eligible) {
+      p.committed=true
+      tap(e.timeStamp,p)
+    }
+    else if(pending && !(walking && pending.running))cancelTap()
+  }
+  canvas.onpointerup = (e) => finish(e, false)
+  canvas.onpointercancel = canvas.onlostpointercapture = (e) => finish(e, true)
+  function motion(dt = 0, driving = false) {
+    if (!active || pinch) return [0, 0]
+    if (driving) {
+      const p = driver.left
+      if(p)cue?.drawArrow(p)
+      const axis = v => Math.sign(v) * Math.min(1, Math.max(0, Math.abs(v)-5)/42)
+      // The chassis blends steer at the physics tick, including handoff.
+      const turn=right?.wheel?axis(right.x-right.sx):p?axis(p.x-p.originX):0
+      return [turn,p?axis(p.originY-p.y):0]
+    }
+    driver.tick(Math.min(dt, 0.075))
+    if (driver.left) cue?.drawArrow(driver.left)
+    steer?.(driver)
+    if (!driver.left && !driver.right && !driver.pending &&
+        Math.abs(Math.sin((driver.target - driver.yaw) / 2)) < 0.00001) active = false
+    // V8's +Z is forward. Resolve into the camera frame so RC1 can still
+    // combine keyboard input and use its room, street and overview speeds.
+    const angle = driver.heading - driver.yaw
+    const strength = driver.speed / topSpeed
+    return [Math.sin(angle) * strength, Math.cos(angle) * strength]
+  }
+  return {
+    motion,
+    reset,
+    get precise(){return performance.now()<carefulUntil},
+    get looking(){return !!right?.drag&&!lens&&!pinch},
+    get mapPinching() { return !!pinch },
+    get pinching() {
+      return !!(pinch||lens)
+    },
+  }
+}

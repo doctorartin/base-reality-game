@@ -1,0 +1,123 @@
+// Compile first with BR_CREATOR_PREVIEW=1 npm run build. In-memory database,
+// no requests to a hosted site, no changes to any shared project.
+import {readFileSync as file,existsSync} from 'node:fs'
+import {DatabaseSync} from 'node:sqlite'
+import {execFileSync} from 'node:child_process'
+import assert from 'node:assert/strict'
+import {setup} from './env.mjs'
+import {siteFor} from '../../src/creator/site.js'
+import {checkPackage} from '../../src/creator/contract.js'
+import worker from '../../dist/server/index.js'
+
+// npm run test:creator:preview -- path/to/guest.tar checks the immutable
+// artifact too. Sites reads the root journal, never the copy under dist/.
+if(process.argv[2]){
+  const fromTar=entry=>execFileSync('tar',['-xOf',process.argv[2],entry],{maxBuffer:32000000})
+  const config=JSON.parse(fromTar('.openai/hosting.json'))
+  assert.equal(config.d1,'DB')
+  assert.deepEqual(config,JSON.parse(fromTar('dist/.openai/hosting.json')))
+  const journal='drizzle/meta/_journal.json'
+  const sql=JSON.parse(file(journal)).entries.map(e=>'drizzle/'+e.tag+'.sql')
+  for(const path of [...sql,journal]){
+    assert.deepEqual(fromTar(path),file(path))
+    assert.deepEqual(fromTar('dist/'+path),file(path))
+  }
+  for(const path of ['dist/server/index.js','dist/index.html','dist/game.js','dist/style.css'])
+    assert(fromTar(path).equals(file(path)),'Changed artifact '+path)
+  console.log('PASS hosted archive includes root migration journal, SQL, binding and identical Worker and client')
+}
+const schema=new DatabaseSync(':memory:')
+for(const {tag} of JSON.parse(file('dist/drizzle/meta/_journal.json')).entries){
+  const sql=file('dist/drizzle/'+tag+'.sql','utf8')
+  for(const stmt of sql.split('--> statement-breakpoint'))if(stmt.trim())schema.prepare(stmt).run()
+}
+assert.equal(schema.prepare('SELECT count(*) n FROM creator_current').get().n,0)
+schema.close()
+const {db,env,atlas,req}=setup()
+// Reproduce the exact pre-fix failure independently of a tile service.
+const guest=new DatabaseSync(':memory:'),logs=[],priorError=console.error
+try{
+  console.error=(...a)=>logs.push(a.join(' '))
+  const cold=path=>worker.fetch(req('creator/'+path),{DB:guest})
+  assert.equal((await cold('registry')).status,200)
+  const failure=await cold('catalog')
+  assert.equal(failure.status,503)
+  assert.equal((await failure.json()).error,'Service unavailable. Try again.')
+  assert(logs.some(line=>line.includes('/api/creator/catalog')&&line.includes('no such table: creator_current')))
+}finally{console.error=priorError;guest.close()}
+console.log('PASS reproduced catalog 503 without migrations, independent of registry and tiles')
+const kitCore=await (await worker.fetch(req('creator/core'),env)).json()
+assert.equal(kitCore.source,file('src/creator/contract.js','utf8'),'Rebuild Worker and client together. Offline kit validation differs from import.')
+console.log('PASS kit ships the exact current import checker')
+const issue=r=>worker.fetch(r,env), page=path=>issue(new Request('https://playtest.invalid/'+path))
+const html=await page('?create=1')
+assert.match(html.headers.get('x-robots-tag')||'',/noindex/)
+assert.match(await html.text(),/<body data-creator-preview>/)
+assert.match(await (await page('robots.txt')).text(),/^User-agent: \*\nDisallow: \/\n?$/)
+assert.match(await (await page('session-active')).text(),/^\d+\.\d+\.\d+$/)
+const compiled=file('dist/server/index.js','utf8')
+if(existsSync('worker/owner.sha256')){
+  const owner=file('worker/owner.sha256','utf8').trim()
+  if(owner)assert(!compiled.includes(owner),'Production identifier leaked into the preview')
+}
+assert(!compiled.includes(JSON.parse(file('.openai/hosting.json','utf8')).project_id))
+assert.equal((await issue(req('admin',null))).status,401)
+assert.equal((await issue(req('admin','builder'))).status,403)
+assert.equal((await issue(req('event',null,{kind:'health_gap',area:'v34.0.0.tall.interior'}))).status,200)
+console.log('PASS isolated preview Worker, schema migrations, anonymous access, protected admin and health format')
+const profile=await issue(req('profile','builder',{handle:'NewMaker',color:'mint'}))
+assert.equal(profile.status,200)
+const ids=['garden-radio','posthuset','pildammsvagen','tantolunden','husavik']
+const listings=await (await issue(req('creator/catalog',null))).json()
+assert.deepEqual(listings.places.filter(d=>d.sample).map(p=>p.id).sort(),ids.slice().sort())
+for(const id of ids){
+  const {place,package:pkg}=await (await issue(req('creator/play?id='+id,null))).json()
+  assert(place.sample&&!place.own&&place.by.includes('Example'))
+  assert.equal(place.id,id)
+  const site=siteFor(atlas,pkg.selection),result=checkPackage(pkg,site,false)
+  assert.equal(result.package.name,place.name)
+  const duplicate=await issue(req('creator/publish','builder',{package:pkg}))
+  assert.equal(duplicate.status,409)
+  assert.equal((await issue(req('creator/publish?id='+id,'builder',{package:pkg,revision:place.rev}))).status,403)
+  console.log('PASS signed-out demo',id,place.rev,site.kind,pkg.detail)
+}
+const study=await (await issue(req('creator/play?id=kastanjeallen',null))).json()
+assert(study.place.sample&&study.place.study&&!study.place.own)
+assert.equal(study.package.detail,'approximate')
+assert.equal(study.package.street.version,1)
+assert.deepEqual(study.package.selection,{kind:'area',lat:55.5602497,lon:12.9229224,size:60})
+assert(!listings.places.some(p=>p.id===study.place.id))
+assert.equal(checkPackage(study.package,siteFor(atlas,study.package.selection),false).stats.actions,3)
+const unsupported=structuredClone(study.package)
+unsupported.street.houses[0].url='https://example.invalid/image.png'
+assert.equal((await issue(req('creator/publish','builder',{package:unsupported}))).status,400)
+console.log('PASS read-only standalone study has no listing, no owner, no claim and no executable content path')
+assert.equal(db.prepare('SELECT count(*) n FROM creator_current').get().n,0)
+assert.equal(db.prepare('SELECT count(*) n FROM creator_kits').get().n,0)
+console.log('PASS demos protected. Preview examples add zero kits or publications to the dashboard.')
+// These writes exist only in this process's temporary SQLite. The signed-out
+// Frihamnsallén study must use the same validator as a normal creator upload.
+const native=await (await issue(req('creator/play?id=frihamnsallen',null))).json()
+const pkg=native.package
+assert.equal(pkg.format,'base-reality.place/2')
+assert(!listings.places.some(p=>p.id===native.place.id))
+assert.equal((await issue(req('creator/publish',null,{package:pkg}))).status,401)
+const injected=structuredClone(pkg)
+injected.street.houses[0].script='execute()'
+assert.equal((await issue(req('creator/publish','builder',{package:injected}))).status,400)
+const posted=await issue(req('creator/publish','builder',{package:pkg}))
+assert.equal(posted.status,200)
+const first=await posted.json(),route='creator/play?id='+first.id
+assert.equal((await issue(req('creator/publish','builder',{package:pkg}))).status,409)
+assert.deepEqual((await (await issue(req(route,null))).json()).package,pkg)
+const update=structuredClone(pkg)
+update.name='Technical revision'
+update.update={id:first.id,revision:1}
+const revised=await issue(req('creator/publish?id='+first.id,'builder',{package:update,revision:1}))
+assert.equal(revised.status,200)
+assert.equal((await revised.json()).href,first.href)
+assert.equal((await (await issue(req(route,null))).json()).package.name,update.name)
+assert.equal((await issue(req('creator/rollback?id='+first.id,'builder',{revision:2,to:1}))).status,200)
+assert.deepEqual((await (await issue(req(route,null))).json()).package,pkg)
+console.log('PASS format 2 auth, content, conflict, ownership revision, same signed-out link and rollback in local D1 emulation')
+db.close()

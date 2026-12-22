@@ -1,0 +1,10 @@
+{
+  "profile": "centralplan-ground/1",
+  "owner": "MMA-CENTRALPLAN",
+  "layer": "walking surface",
+  "infillXZ": [[44,-56],[52,-56],[52,-43],[44,-43]],
+  "combinedGroundXZ": [[32,-67],[71.5,-67],[71.5,-43],[32,-43]],
+  "reservedAbove": "OSM way 189255289 (building=roof). Entire mapped roof remains reserved, including the part above this paving. No structure or supports are authorized.",
+  "material": "pavement",
+  "basis": "Illustrative walking surface. Match the elevation, paving and texture phase of the adjoining game surfaces. Ground survey unavailable."
+}

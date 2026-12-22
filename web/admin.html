@@ -1,0 +1,60 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>City desk · Base Reality</title><link rel="stylesheet" href="/admin.css"><script defer src="/admin.js"></script></head>
+<body><main><nav><strong>Base Reality <span>/ Owner</span></strong><a href="/">Play Base Reality</a></nav>
+<section id="gate"><h1>City desk</h1><p id="message" role="status">Checking owner access…</p><a id="login" target="_top" href="/signin-with-chatgpt?return_to=%2Fadmin" hidden>Sign in with ChatGPT</a></section>
+<div id="dash" hidden><form><label>From <input type="date" id="from" required></label><label>Through <input type="date" id="to" required></label><button>Refresh</button></form>
+<section class="live"><div><strong id="live" aria-live="polite">—</strong> browser IDs live now</div><small>Gameplay reports in the last 75 seconds. Updates every 30 seconds, independent of the selected dates.</small></section>
+<div id="stats"></div>
+<section id="firstMinutes">
+<h2>First three minutes</h2>
+<p>Only measured gameplay visits appear here. The opening, comparison and shared landings have separate rows. Preview and test links are excluded.</p>
+<div id="loopMetrics"></div>
+<div class="table" id="loopPlay"></div>
+<p class="loopNote">Active means a successful step or a gameplay action after the first frame. Times start at that frame. Three actions means three distinct verbs within 180 seconds. Once the full window has elapsed, even early exits count in the denominator.</p>
+<h3>From a cue to another player</h3>
+<p>Each step counts visits with at least one invite that reached that step in order. Rates use the previous column. Later arrivals can change earlier results.</p>
+<div class="table" id="loopCue"></div>
+<h3>All sharing, including on demand</h3>
+<div class="table" id="loopLinks"></div>
+<p class="loopNote">Copies, returns and links opened are per tap. A return simply means the share sheet resolved. Sending and the destination app are unknown. A single link can bring several browsers.</p>
+<h3>Tagged visits on the receiving device</h3>
+<div class="table" id="loopFriends"></div>
+<details><summary>How attribution works</summary>
+<p>Rows show entry city, platform, build and starting condition. The first three tables follow visits that started on the selected UTC dates. Outcomes can grow as friends arrive. The last table groups by the recipient’s own arrival date and device. A reshare means tapping Share or Copy Link after becoming active.</p>
+<p>The main ratio credits a new active browser on its first observed visit to the active browser that made the matching link. Self-opens, stale moments and unmatched links get no credit. Browser storage can be shared or cleared. Counts describe browser IDs and can overlap across rows.</p></details>
+</section>
+<section id="controlsReport">
+<h2>Map and controls</h2>
+<p>Each row counts distinct browser IDs in the selected dates. One person can have several IDs, and a shared browser can have one. Rows can overlap.</p>
+<div id="platforms" class="table"></div>
+<div id="inputs" class="table"></div>
+<small>Platform is estimated. Unknown includes older builds. Input reflects the last method used at each step. Moved counts the first successful walking step per page load. Active minutes total 15-second play intervals.</small>
+</section>
+<h2>Player engagement</h2>
+<p>Includes browsers reporting gameplay since v27. Active time counts 15-second intervals of recent input, excluding hidden tabs and open menus. Milestones accumulate across the selected dates.</p>
+<div id="engagement"></div>
+<h2>Feature discovery</h2>
+<p>Share of reporting browsers that used each feature at least once. Least discovered first. A low rate may also mean few players had the opportunity.</p>
+<div id="discovery"></div>
+<h2>Game health</h2>
+<p>Reports are limited to one per category per minute per tab. A frame gap can also mean the browser suspended the page. A hard crash can prevent reporting.</p>
+<div id="health" class="table"></div>
+<section id="artwork">
+<h2>Loading screen</h2>
+<p>Select both files together in any order. Players see the full picture that fits their screen. The artwork stays out of the source ZIP.</p>
+<div id="artPair"><div><img id="landscapeArt" alt="Landscape preview" src="/api/loading?shape=wide" data-current="/api/loading?shape=wide"><small>Landscape</small></div>
+<div><img id="portraitArt" alt="Portrait preview" src="/api/loading?shape=tall" data-current="/api/loading?shape=tall"><small>Portrait</small></div></div>
+<label>Choose both images<input type="file" id="chooseArt" accept="image/png,image/jpeg,image/webp" multiple></label>
+<button type="button" disabled id="saveArt">Publish both images</button>
+<p id="artStatus" role="status"></p></section>
+<h2>Map submissions</h2><p>Unverified blocks are live. Verify a block after playing it or remove it to reopen the project. Removed packages leave the shared map on reload.</p>
+<div id="places"></div>
+<h2>Creator map</h2>
+<p>Kits count first downloads of a site by a browser. Uploads count packages selected for checking. Published builds count first accepted revisions. Updates and rollbacks keep the same link. Preview examples are excluded.</p>
+<div id="creatorFunnel" class="table"></div>
+<h3>Build reports</h3><div id="creatorReports" class="table"></div>
+<h2>Legacy builder journey</h2><p>Unique browsers reaching every preceding step in the selected UTC dates, in any order. Drop-off shows where to investigate.</p><div id="funnel"></div>
+<h2>Share activity across builds</h2><p>Includes older, unpaired links. A referral here is any visit via an invite. Sheet returns cannot confirm sending or delivery.</p>
+<div id="sharing"></div><h3>Where invites start</h3><p>Unique browsers per placement. One invite can bring several friends.</p><div id="sources" class="table"></div>
+<h2>Activity calendar</h2><p>Choose a day to inspect it. Each number counts distinct browsers for that day.</p><div class="table" id="calendar"></div>
+<h2>Recent activity</h2><p>Activity by profile or browser and area in UTC. A building preview stays on the device until published.</p><div class="table" id="recent"></div>
+</div></main></body></html>

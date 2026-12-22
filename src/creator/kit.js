@@ -1,0 +1,253 @@
+import {pinPlan,footprint,directions,formatGuide,testGuide} from './brief.js'
+export {pinPlan,effort,footprint} from './brief.js'
+import {portableContext} from './surround.js'
+import {nativePlan} from './native-plan.js'
+import {backdropFor} from './street-plan.js'
+import {checkPackage,installed,districts,streetAssets,capabilities,budgetsFor,legacyBytes,styles,finishes,surfaces,paving,effects,terraceFinishes,roofDetailKinds,patterns,panelMaterials,backdropKinds,maxBytes,motions,prefabs,strip} from './contract.js'
+import {sampleSelections,examples,pavilion,rehearsal} from './examples.js'
+import {cityNames,mDist,project,siteFor,local} from './site.js'
+import {library,clips} from './library.js'
+import {regionalReference,extractReference,focusSurvey,roundMetric} from './reference.js'
+import {vectorExtract} from './extract.js'
+import {reviewViews} from './survey.js'
+import {evidence,evidenceCounts} from './evidence.js'
+import {storeZip} from '../world-kits.js'
+const offline = [
+ "import {readFileSync as file,writeFileSync as save} from 'node:fs'",
+ "import {checkPackage,panelDiagnostics} from './contract.mjs'",
+ "import {createHash} from 'node:crypto'",
+ "const read=p=>JSON.parse(file(p,'utf8'))",
+ "const name=process.argv[2]||'work.json'",
+ "const site=read(process.argv[3]||'site.json')",
+ "const res=checkPackage(read(name),site)",
+ "for(const line of res.repairs)console.info('Snapped',line)",
+ "const output=JSON.stringify(res.package)",
+ "for(const message of panelDiagnostics(res.package.street))console.warn('Inspect',message)",
+ "checkPackage(JSON.parse(output),site,false)",
+ "save('place.br.json',output)",
+ "checkPackage(read('place.br.json'),site,false)",
+ "console.info('SHA-256',createHash('sha256').update(file('place.br.json')).digest('hex'))",
+ "if(res.arrival)console.info('Street arrival [x,z,yaw radians]',res.arrival)",
+ "console.info('Checked place.br.json',res.stats)"
+].join('\n')
+export const engines=['Astra 6.3 Persistent','Fable 5.2 · highest reasoning']
+// Small, checkable demonstration of local geometry and common gameplay.
+// This example never appears in a new pin's starter.
+function quayExample(recipe){
+  const vertices=[],faces=[]
+  for(const [height,radius] of [[0,.33],[.74,.23],[.814,.185]]){
+    for(const [x,z] of [[-1,-1],[1,-1],[1,1],[-1,1]])
+      vertices.push([x*radius,height,z*radius,(x+1)/2,height])
+  }
+  for(let i=0;i<8;i++){
+    const j=i%4===3?i-3:i+1
+    faces.push([i,i+4,j,'granite','#dfd2c0'],[j,i+4,j+4,'granite','#dfd2c0'])
+  }
+  vertices[10][4]=vertices[11][4]=0
+  faces.push([8,10,9,'granite','#f0e2c8'],[8,11,10,'granite','#f0e2c8'])
+  recipe.meshes.push({id:'mooring',vertices,faces})
+  recipe.street.ground='cobble'
+  recipe.street.patches=[{surface:'water',ring:[[7,-30],[30,-30],[30,30],[7,30]]}]
+  recipe.objects=[{id:'quay',mesh:'mooring',x:5.8,z:12,turn:-12},
+    {id:'local',mesh:'br/walker@1',x:2,z:11,turn:90,to:[2,-9],outfit:7}]
+  recipe.credit='Example study only · Invented quay and resident, no surveyed harbour geometry.'
+}
+const pp=point=>point[1].toFixed(7)+', '+point[0].toFixed(7)
+export const nearbyPlaces=(site,places)=>places.filter(p=>mDist(p.mark,site.mark)<960)
+    .map(p=>({kind:p.kind,ring:p.ring,mark:p.mark,name:p.name,door:p.kind==='interior'?p.key:undefined}))
+export async function collectMap(site,atlas,context,places,settlements,extracts={}){
+  const [lon,lat]=site.mark
+  const nearby=nearbyPlaces(site,places)
+  const towns=settlements.filter(([,a,b])=>Math.abs(lon-a)<3&&Math.abs(lat-b)<2)
+    .sort((a,b)=>mDist(site.mark,a.slice(1,3))-mDist(site.mark,b.slice(1,3))).slice(0,4)
+  const data={license:'© OpenStreetMap contributors · ODbL 1.0. Natural Earth populated places · public domain.',nearby,towns}
+  if(site.city){
+    const c=context[site.city]
+    const center=site.cityFrame[0]
+    const radius=site.kind==='extension'?80:46
+    const here=([x,z])=>Math.abs(center[0]-x)<=radius&&Math.abs(center[1]-z)<=radius
+    const hits=p=>{
+      let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity
+      for(const q of p){if(here(q))return true;l=Math.min(l,q[0]);r=Math.max(r,q[0]);t=Math.min(t,q[1]);b=Math.max(b,q[1])}
+      return l<=center[0]+radius&&r>=center[0]-radius&&t<=center[1]+radius&&b>=center[1]-radius
+    }
+    const cut=p=>p.filter((q,i)=>here(q)||i>0&&hits([p[i-1],q])||i+1<p.length&&hits([q,p[i+1]]))
+    const roads=c.roads.filter(([,n,path])=>hits(path)).map(([w,n,p])=>[w,n,cut(p)])
+    const solids=c.solids.filter(v=>hits(v[3][0]))
+    const streets=c.streets.filter(([,p])=>hits(p)).map(([n,p])=>[n,cut(p)])
+    return {...data,frame:'City east/south metres. Roads [width, name, line], solids [kind, low, high, rings, ID].',
+      outline:atlas.cities[site.city].outline,solids,roads,streets,joins:site.source,protected:site.reserve,
+      strips:site.joins.map(strip),source:'Installed city geometry and protected routes',lookup:'installed',sparse:site.kind==='extension'}
+  }
+  const regional=regionalReference(site,undefined,515)
+  if(regional)return {...data,...regional}
+  // Same bounded, user-requested tile download. Keep a wider slice of
+  // the available data, without introducing any play-time provider access.
+  const delta=Math.min(265,1700*Math.cos(lat*Math.PI/180)*.48)/111320,dx=delta/Math.cos(lat*Math.PI/180)
+  const bbox=[lon-dx,lat-delta,lon+dx,lat+delta].map(v=>+v.toFixed(7))
+  const base={...data,frame:'WGS84 longitude / latitude',bbox}
+  const offline=extractReference(site,extracts,475)
+  if(offline?.vectors.length)return {...base,...offline}
+  try{
+    const extract=await vectorExtract(bbox)
+    for(const v of extract.vectors){
+      const convert=ll=>ll.map(p=>local(site.geo,p).map(roundMetric))
+      v.points=convert(v.lonLat)
+      if(v.innerLonLat)v.holes=v.innerLonLat.map(convert)
+    }
+    return {...base,...extract,...focusSurvey(site,extract.vectors),frame:'lonLat in WGS84 longitude, latitude. points in site metres [east, south]. Widths and building heights may be estimated.'}
+  }
+  catch{
+    // No response or an incomplete tile set tells us nothing about density.
+    return {...base,vectors:[],lookup:'unavailable',source:'Pin coordinates only · vector lookup did not complete.',sparse:null}
+  }
+}
+// No partial or online-only ZIPs. The cache holds compressed verified
+// bytes from the current page only. A reload or a new release invalidates it.
+const payload=['index.html','style.css','game.js','registry']
+let verified
+const sha=async data=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),b=>b.toString(16).padStart(2,'0')).join('')
+async function viewerPart(name,i,[,,length,digest]){
+  let reason='network error'
+  for(let n=0;n<2;n++){
+    try{
+      const response=await fetch('/api/creator/bytes/'+digest+'/'+name+'/'+i,{
+        credentials:'omit',cache:n?'reload':'default',redirect:'error',signal:AbortSignal.timeout(60000)})
+      if(!response.ok){reason='HTTP '+response.status;continue}
+      const bytes=await response.arrayBuffer()
+      if(bytes.byteLength!==length||await sha(bytes)!==digest){reason='file did not match this release';continue}
+      return bytes
+    }catch(error){reason=error.name==='TimeoutError'?'download timed out':'network error'}
+  }
+  throw Error('Could not verify the offline game ('+name+', part '+(i+1)+', '+reason+'). Retry Download kit. No incomplete ZIP was saved.')
+}
+export async function viewerSnapshot(core,progress=()=>{}){
+  if(!core.parts||!core.hashes||!globalThis.CompressionStream||!globalThis.crypto?.subtle)
+    throw Error('The offline game needs a current browser and a matching game release. Reload the page and retry.')
+  const stamp=JSON.stringify(core.basis)
+  if(verified?.stamp===stamp)return verified.files
+  const files={}
+  let done=0
+  const total=payload.reduce((s,n)=>s+core.sizes[n],0)
+  for(const name of payload){
+    const ranges=core.parts[name],parts=[]
+    // Chrome already downloaded the game to play. Reuse an exact browser
+    // cache hit without making a second full transfer. Missing, stale or
+    // transformed bytes always take the versioned-chunk path.
+    if(name==='game.js'&&typeof window!=='undefined'){
+      try{
+        const cached=await fetch('/game.js',{cache:'only-if-cached',mode:'same-origin',redirect:'error'})
+        if(cached.ok){
+          const bytes=await cached.arrayBuffer()
+          if(bytes.byteLength===core.sizes[name]&&await sha(bytes)===core.hashes[name]){
+            parts.push(bytes);done+=bytes.byteLength;progress(Math.round(100*done/total))
+          }
+        }
+      }catch{} // Streaming and uncached hosts use the same verified fallback.
+    }
+    // Limit peak memory on phones. Retry individual chunks, including the shell.
+    for(let i=parts.length?ranges.length:0;i<ranges.length;i+=2){
+      const pair=await Promise.all(ranges.slice(i,i+2).map((range,j)=>viewerPart(name,i+j,range)))
+      for(const bytes of pair){parts.push(bytes);done+=bytes.byteLength}
+      progress(Math.round(100*done/total))
+    }
+    const blob=new Blob(parts)
+    if(blob.size!==core.sizes[name]||await sha(await blob.arrayBuffer())!==core.hashes[name])
+      throw Error('The game changed while downloading '+name+'. Retry Download kit.')
+    files['viewer/'+name+'.gz']=new Uint8Array(await new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer())
+  }
+  verified={stamp,files}
+  return files
+}
+export function makeKit({site,atlas,core,map,snapshot,engine,deadline,name,original,edit}){
+  if(original&&edit)site={...site,update:{id:edit.id,revision:edit.rev}}
+  const [lon,lat]=site.mark,output={},audit=evidence(site,map)
+  const references={coordinates:pp(site.mark),
+    summary:audit.source+' · '+evidenceCounts(audit)+'. No verified aerial or street-level views or measured heights supplied.'+
+      (audit.heights.renderHints?' '+audit.heights.renderHints+' estimated rendering heights.':''),
+    approachWarning:audit.approachWarning,densityWarning:audit.densityWarning,
+    manifest:'coverage.json',lookup:map.lookup,sparse:map.sparse,remoteUnavailable:map.remoteUnavailable,
+    ...(map.lookup==='openfreemap'?{schema:'https://openmaptiles.org/schema/',credit:map.license}:{}),
+    map:'https://www.openstreetmap.org/#map=19/'+lat+'/'+lon,
+    imagery:'https://commons.wikimedia.org/wiki/Special:MediaSearch?type=image&search='+encodeURIComponent(name+' '+(cityNames[site.city]||'')),
+    source:'https://www.openstreetmap.org/copyright',license:'https://opendatacommons.org/licenses/odbl/1-0/',
+    data:map.source,referenceOnly:'Optional leads only. Verify access, license and location for each view. No images included.'}
+  const coverage={}
+  const work=original?{...original,...(site.update?{update:site.update}:{})}:nativePlan(site,map,name,coverage)
+  if(core.basis)work.basis=core.basis
+  const backdrop=!original&&(work.street?.version===3?portableContext(site,map,work,coverage):backdropFor(site,map))
+  if(backdrop){
+    if(work.street)work.street.context=backdrop
+    else references.streetContext=backdrop
+  }
+  if(work.street){
+    references.street=true
+    if(!original){const {inventory,...summary}=coverage;references.coverage=summary}
+    references.limits='Road widths and all exterior finishes, roof forms, driveways, openings, vegetation, parked car and gameplay props are estimates. Survey data covers lines and outlines only. No private images or textures are included.'
+    references.typology='Select finishes, storeys, landscaping and curb detail from independent local evidence. The working example estimates these. Verify actual function and any traffic or access restrictions.'
+  }
+  if(site.kind==='area'){
+    references.streets=[...new Set(audit.sections.filter(s=>s.from&&s.name!=='Unnamed path').map(s=>s.name)
+      .concat((map.vectors||[]).filter(o=>o.geometry==='street centreline'||o.geometry==='street label').map(o=>o.name||o.tags?.name).filter(Boolean)))].slice(0,14)
+    references.starter=work.street?(work.street.houses.length?'Mapped outlines with approximate finishes':'Street lines only. No buildings prefilled. Verify missing frontage independently.'):original?'Previous revision':'Generic scale example only. It does not describe the selected place. Replace the scene using independent evidence.'
+  }
+  if(!original&&map.lookup==='openfreemap')work.credit='OpenFreeMap · © OpenMapTiles (CC BY 4.0) · © OpenStreetMap contributors (ODbL 1.0)'
+  const checked=checkPackage(work,site,false)
+  references.review=reviewViews(site,map,work,coverage)
+  if(checked.arrival)references.approach=checked.arrival
+  const put=(name,data,pretty=false)=>{output[name]=typeof data==='string'?data:JSON.stringify(data,null,pretty?2:undefined)}
+  put('START.md',directions(site,engine,deadline,name,references,!!original,work))
+  put('FORMAT.md',formatGuide(site,work))
+  put('TESTING.md',testGuide)
+  put('site.json',site.kind==='area'?{...site,plan:{targetMinutes:pinPlan.minutes,hardCutoff:false,footprint:footprint(site)}}:site,true)
+  put('map.json',map)
+  put('coverage.json',{...audit,...(coverage.inventory?{inventory:coverage.inventory}:{})},true)
+  put('references.json',references,true)
+  put('work.json',work,true)
+  const meshes=library(),dimensions={...prefabs}
+  // Retain old display models on updates, but don't offer them as
+  // replacements for native buildings, vegetation or residents.
+  if(!original)for(const id of ['keeper','spruce','linden','warehouse','townhouse','kiosk']){
+    delete meshes[id];delete dimensions[id]
+  }
+  put('assets.json',{units:'metres',axis:'XYZ',meshes,motions,effects,clips,dimensions,finishes,styles,surfaces,paving,
+    ...(['area','extension'].includes(site.kind)?{street:{version:work.street?.version||1,fields:['width','depth','height','triangles','parts','primary','alternate'],
+      installed:work.street?.version===3?installed:work.street?.version===2?districts:streetAssets,
+      ...(work.street?.version===3?{terraceFinishes,roofDetailKinds,patterns,panelMaterials,backdropKinds}:{}),
+      actions:capabilities(work.format),budget:budgetsFor(site,work.format),maxBytes:work.street?.version===3?maxBytes:legacyBytes}}:{})})
+  if(core.basis){
+    for(const n of payload)if(!(snapshot?.['viewer/'+n+'.gz'] instanceof Uint8Array)||!snapshot['viewer/'+n+'.gz'].length)
+      throw Error('Incomplete offline game ('+n+'). Retry Download kit.')
+    put('release.json',{origin:globalThis.location?.origin||'https://playtest.invalid',basis:core.basis,hashes:core.hashes,sizes:core.sizes,offline:true},true)
+    for(const [name,flag] of [['preflight','--preflight'],['test-draft','--interactions']])
+      put(name+'.py',"import runpy, sys\nsys.argv.insert(1, '"+flag+"')\nrunpy.run_path('view-draft.py',run_name='__main__')\n")
+    put('view-draft.py',core.inspect)
+    put('reference/THREE-LICENSE.txt',core.engineLicense)
+    for(const [key,value] of Object.entries(core.reference))put('reference/'+key,value)
+    Object.assign(output,snapshot)
+  }
+  if(core.district){
+    put('examples/malmo.site.json',core.district.site)
+    put('examples/malmo.json',core.district.example,true)
+  }
+  put('contract.mjs',core.source)
+  put('finish.mjs',offline)
+  put('LICENSE.txt',core.license+'\nMap database © OpenStreetMap contributors under ODbL 1.0. Keep database and credits with redistributions. Natural Earth is public domain.'+
+    (map.lookup==='openfreemap'?'\nVector references from OpenFreeMap https://openfreemap.org/ · filtered and reprojected to WGS84.\n© OpenMapTiles https://openmaptiles.org/schema/ (CC BY 4.0 https://creativecommons.org/licenses/by/4.0/).\n© OpenStreetMap contributors https://www.openstreetmap.org/copyright':''))
+  for(const [key,alias] of Object.entries({pildammsvagen:'street','turning-torso':'interior','garden-radio':'interactive',husavik:'animation'})){
+    const demo=siteFor(atlas,sampleSelections[key])
+    const recipe=nativePlan(demo,{},examples[key])
+    if(alias==='animation')quayExample(recipe)
+    checkPackage(recipe,demo,false)
+    put('examples/'+alias+'.site.json',demo)
+    put('examples/'+alias+'.json',recipe,true)
+  }
+  const practice=siteFor(atlas,{...sampleSelections.husavik,size:36})
+  const demo=nativePlan(practice,{},'Pavilion · local practice')
+  pavilion(demo)
+  checkPackage(demo,practice,false)
+  put('examples/pavilion.site.json',practice)
+  put('examples/pavilion.json',demo,true)
+  for(const mode of ['desktop','mobile'])put('examples/'+mode+'.steps.json',rehearsal(mode==='mobile'))
+  return storeZip(output)
+}

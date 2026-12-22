@@ -1,0 +1,121 @@
+import {execFileSync} from 'node:child_process'
+import {readFileSync as file,writeFileSync,mkdirSync,cpSync,existsSync} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {build} from 'esbuild'
+import {gunzipSync} from 'node:zlib'
+import {localCandidates} from '../src/generation.js'
+import {localZone,cityPlan} from '../src/world-atlas.js'
+import {zones,addMalmoAreas} from '../src/districts.js'
+addMalmoAreas(JSON.parse(gunzipSync(file('src/malmo-areas.gz'))))
+const stock=JSON.parse(gunzipSync(file('src/stockholm.gz')))
+const maps=JSON.parse(gunzipSync(file('src/city-maps.gz')))
+const extra=localCandidates(JSON.parse(gunzipSync(file('src/infill.gz'))))
+const areas={}
+for(const z of [...[...zones.slice(2),...extra].map(localZone),...Object.values(maps).flatMap(m=>cityPlan(m.row,stock,maps).areas),...JSON.parse(file('src/capitals.json')).flatMap(row=>cityPlan(row,stock).areas)]){
+ const {id,label,ll,mx,boundary,building,frontages}=z
+ if(Object.hasOwn(areas,id))throw Error("Duplicate project "+id)
+ areas[id]={id,label,ll,mx,boundary,building,...(frontages?.length?{frontages}:{})}
+}
+// Distribute the BSD notices with the client that decodes kit references.
+const notices=['@mapbox/vector-tile/LICENSE.txt','@mapbox/point-geometry/LICENSE','pbf/LICENSE']
+  .map(n=>n+'\n'+file('node_modules/'+n,'utf8')).join('\n')
+const game=file('dist/game.js','utf8').split('/* Base Reality vector decoder notices')[0]
+writeFileSync('dist/game.js',game+'/* Base Reality vector decoder notices\n'+notices.replaceAll('*/','* /')+'*/\n')
+const assets={}
+const preview=process.env.BR_CREATOR_PREVIEW==='1'
+if(preview)writeFileSync('dist/index.html',file('web/index.html','utf8').replace('<body>','<body data-creator-preview>'))
+// The title images are licensed separately and never bundled into game.js or source.zip.
+// A checkout without the artwork gets the same progress UI with a text title.
+const covers={}
+if(['wide','tall'].every(orientation=>existsSync('covers/'+orientation+'.webp'))){
+ for(const shape of ['wide','tall'])covers[shape]=file('covers/'+shape+'.webp').toString('base64')
+}
+for(const f of ['index.html','game.js','style.css','three-license.txt','admin.html','admin.js','admin.css']){
+ const mime={js:'text/javascript',html:'text/html',css:'text/css',txt:'text/plain'}[f.split('.').pop()]
+ const body=file('dist/'+f,'utf8')
+ assets['/'+f]=[mime,body,'"'+createHash('sha256').update(body).digest('hex')+'"']
+}
+const source=JSON.parse(execFileSync('python3',['tools/source.py'],{maxBuffer:12*1024*1024}))
+// The same verified Neptunigatan package already ships in game.js. Reuse
+// that range like source.zip instead of duplicating 969 KB in the Worker.
+const kit=file('studio/neptunigatan/junction.zip').toString('base64')
+const start=assets['/game.js'][1].indexOf(kit)
+if(start<0)throw Error('Missing built-in Neptunigatan package')
+const stockRange=';export const stockData=assets["/game.js"][1].slice('+start+','+(start+kit.length)+')'
+const atlas=Object.fromEntries(['registry','context'].map(k=>[k,file('src/creator/'+k+'.gz').toString('base64')]))
+if(preview){
+  const {previewPlaces,streetStudy}=await import('./creator/fixtures.mjs')
+  atlas.examples=previewPlaces()
+  atlas.study=streetStudy()
+}
+// Approved public content is independent of demo fixtures and private studies.
+// Omit the site-specific account binding and release records from source.zip.
+if(!preview&&existsSync('worker/approved-places.json')){
+  atlas.approved=JSON.parse(file('worker/approved-places.json','utf8'))
+  atlas.approved.items.find(p=>p.id==='emporia-entrance').package=JSON.parse(file('worker/emporia.br.json','utf8'))
+}
+atlas.kit={source:file('src/creator/contract.js','utf8'),license:file('LICENSE','utf8')}
+// A reviewed subset of the same allowlist as /source.zip. No Git token,
+// user state, authoring account, private photography or publishing API.
+const reviewed=new Set(file('tools/source-files.txt','utf8').split('\n'))
+const reference=['malmo/facades','malmo/addresses','malmo/roofs','malmo/access','malmo/materials',
+  'malmo/lund','malmo/streetcraft','malmo/life','malmo/paving','malmo/flow','malmo/furniture',
+  'stockholm/geometry','stockholm/public-space','stockholm/surfaces','people','central/field-motion',
+  'motion','interaction','ride','boarding','evasion','prop-play','creator/living','creator/street-scene',
+  'creator/scene','creator/cladding','creator/horizon','creator/surround','creator/survey','creator/contours','creator/decks','creator/furniture','creator/directions','creator/native-plan','creator/contract','creator/site','creator/runtime','creator/street-surfaces',
+  'malmo/model','malmo/detail','malmo/housing','malmo/parking','stockholm/model','stockholm/streets',
+  'commuter','commuter-finish','seat','entrances','central/crowd-pass','game']
+const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
+atlas.kit.basis={source:source.hash,renderer:digest(assets['/game.js'][1]),schema:digest(atlas.kit.source)}
+{
+  const {survey}=await import('./creator/district-sample.mjs')
+  const {sample,site}=survey()
+  if(preview)atlas.comparison=sample
+  sample.package.basis=atlas.kit.basis
+  atlas.kit.district={site,example:sample.package}
+}
+atlas.kit.inspect=file('tools/creator/inspect-draft.py','utf8')
+atlas.kit.engineLicense=assets['/three-license.txt'][1]
+atlas.kit.reference=Object.fromEntries(reference.map(k=>{
+  const name='src/'+k+'.js'
+  if(!reviewed.has(name))throw Error('Reference not reviewed for source export: '+name)
+  return [name,file(name,'utf8')]
+}))
+atlas.kit.hashes=Object.fromEntries(['index.html','style.css','game.js'].map(f=>[f,digest(assets['/'+f][1])]))
+atlas.kit.hashes.registry=digest(file('src/creator/registry.gz'))
+// The web host can wrap HTML or vary a cached document. Export signed-out,
+// same-origin *bytes* of exactly this client, with no second bundled game.
+const viewerParts={}
+const viewerLengths={}
+for(const [name,hash] of Object.entries(atlas.kit.hashes)){
+  const binary=name==='registry'
+  const raw=binary?file('src/creator/registry.gz'):assets['/'+name][1]
+  viewerLengths[name]=Buffer.byteLength(raw)
+  const ranges=[]
+  for(let i=0;i<raw.length;){
+    let end=Math.min(i+1536000,raw.length)
+    if(!binary&&end<raw.length&&raw.charCodeAt(end-1)>=0xd800&&raw.charCodeAt(end-1)<=0xdbff)end--
+    const part=raw.slice(i,end)
+    ranges.push([i,end,Buffer.byteLength(part),digest(part)])
+    i=end
+  }
+  viewerParts[name]=ranges
+}
+atlas.kit.parts=viewerParts
+atlas.kit.sizes=viewerLengths
+atlas.kit.inspect=atlas.kit.inspect.replace('# STAMP RELEASE HERE','STAMP = '+JSON.stringify({
+  basis:atlas.kit.basis,hashes:atlas.kit.hashes,sizes:viewerLengths
+}))
+// Preserve authenticated owner access for the separate dashboard. Never
+// embed the production identifier, admin email or account records in a preview.
+const configured=existsSync('worker/owner.sha256')?file('worker/owner.sha256','utf8').trim():''
+const owner=preview&&configured?'preview:'+createHash('sha256').update('br-preview:'+configured).digest('hex'):configured
+const data={areas,assets,atlas,source,covers,owner}
+mkdirSync('dist/server',{recursive:true})
+mkdirSync('dist/.openai',{recursive:true})
+if(existsSync('.openai/hosting.json'))cpSync('.openai/hosting.json','dist/.openai/hosting.json')
+cpSync('drizzle','dist/drizzle',{recursive:true})
+await build({entryPoints:['worker/index.js'],outfile:'dist/server/index.js',bundle:true,minify:true,format:'esm',target:'es2022',plugins:[{name:'junction',setup(ctx){
+ ctx.onResolve({filter:/generated\.js$/},()=>({path:'generated',namespace:'junction'}))
+ ctx.onLoad({filter:/.*/,namespace:'junction'},()=>({contents:Object.entries(data).map(([k,v])=>'export const '+k+'='+JSON.stringify(v)).join(';')+stockRange}))
+}}]})

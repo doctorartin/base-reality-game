@@ -1,0 +1,1401 @@
+"""Black-box UI and scene checks against the actual game and Worker, using ephemeral D1.
+Run after BR_CREATOR_PREVIEW=1 npm run build. No preview or production accounts used.
+Python playwright / chromium; TEST_DIR outside the checkout for optional screen captures.
+All HTTPS requests are routed locally, and simulation steps are deterministic. No FPS claims.
+"""
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+from urllib.parse import urlparse
+import os,json,base64,sys,time,subprocess,shutil,tempfile,zipfile,io
+P=Path(os.environ['TEST_DIR']) if 'TEST_DIR' in os.environ else None
+start=time.time()
+def log(*args):print(round(time.time()-start,1),*args,flush=True)
+origin='https://playtest.invalid'
+stepper=Path('tools/discovery-check.py').read_text().split('stepper = """')[1].split('"""')[0]
+def instrument(probe=''):
+ s=Path('src/game.js').read_text()
+ marker='  renderer.setAnimationLoop((now) => {'
+ assert s.count(marker)==1
+ s=s.replace(marker,"""
+ const probe=globalThis.G={el,player,created,keys,renderer,camera,outside,openStudio,openRoom,release,
+ get door(){return doorway?.slot},get inside(){return inside},get room(){return room},get hot(){return {stockActive,north,malmo,unbuilt,entryPlan,seat,vehicle,zoomed,overview,paused:paused()}},
+ get presentation(){return {person:tour.guests[1],pole:tour.lamp,gesture,money:balance.cash}},
+ get me(){return [player.x,player.z,player.level,player.angle,yaw,pitch,displayYaw]},
+ get play(){return {interaction,near,streetTarget:selectedProp}},map,move,showLimit,groundMesh,districtStep,safeStep,streets,notify,
+  dt(t=58,n=1,paint=false){window.skipPaint=!paint;for(let i=0;i<n;++i)runFrame(last+t);return this.status()},
+  look(k=0,p=.1){displayYaw=yaw=k;pitch=p;player.angle=k+Math.PI;player.pace=0;return probe.dt(10,2,false)},
+  cam(x,z,k=0,p=.1){Object.assign(player,{x,z,level:0});return probe.look(k,p)},
+  status(){const place=created.current
+    return {id:place?.place.id,name:place?.pkg.name,local:place?.here(player.x,player.z),x:player.x,z:player.z,
+      inside,door:doorway?.slot,st:stockActive,target:creatorTarget?.o.id,paused:paused(),
+      badge:el('buildBadge').hidden?'':el('buildBadge').innerText,hint:el('hint').innerText,notice:el('toast').textContent}}
+ }
+"""+marker)
+ s=s.replace("const renderer = new T.WebGLRenderer({ canvas,","const renderer = new T.WebGLRenderer({ canvas,preserveDrawingBuffer:true,")
+ marker='drawPeople(renderer,inside ? room.scene : outside.scene, camera)'
+ assert s.count(marker)==1
+ s=s.replace(marker,'if(!window.skipPaint)'+marker+';else player.g.updateMatrixWorld()')
+ s=s.replace('journey.ready()', '''if(created.primary?.pkg.street)
+        G.firstStreet=!!created.primary.asset.group.getObjectByName('Reference only · outside the claim')?.children.length
+      journey.ready()''')
+ s="window.skipPaint=true;\n"+s
+ if probe:
+  head,body=probe.split('// in scene\n',1)
+  slot='  renderer.setAnimationLoop((now) => {'
+  s=head+s.replace(slot,body+'\n'+slot)
+ cmd=['../node_modules/.bin/esbuild','--bundle','--loader:.gz=binary','--loader:.zip=binary','--loader:.md=text','--loader:.webp=dataurl','--loader:.svg=dataurl']
+ return subprocess.check_output(cmd,cwd='src',input=s.encode())
+class Worker:
+ def __init__(self):
+  self.proc=subprocess.Popen(['node','tools/creator/bridge.mjs'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+ def respond(self,r,fixture=''):
+  q=r.request
+  self.proc.stdin.write(json.dumps(dict(url=q.url,method=q.method,headers=q.headers,
+    body=base64.b64encode(q.post_data_buffer or b'').decode(),fixture=fixture))+'\n')
+  self.proc.stdin.flush()
+  line=self.proc.stdout.readline()
+  while line and line[0]!='{':
+   log('worker log',repr(line[:130]))
+   line=self.proc.stdout.readline()
+  if not line:raise RuntimeError('Worker closed before '+q.url)
+  try:answer=json.loads(line)
+  except Exception as e:raise RuntimeError('Worker '+q.url+' '+repr(line[:128])) from e
+  payload=base64.b64decode(answer['data'])
+  if answer['status']>=400:log('http',answer['status'],q.url,payload[:172])
+  r.fulfill(status=answer['status'],headers=answer['headers'],body=payload)
+ def close(self):
+  self.proc.stdin.close()
+  self.proc.wait(timeout=10)
+class Session:
+ def __init__(self,browser,mobile=False,release=False,fixture=''):
+  self.device='mobile' if mobile else 'desktop'
+  self.mobile=mobile;self.fixture=fixture;self.release=release
+  self.bad=[]
+  def route(r):
+   u=urlparse(r.request.url)
+   if u.hostname!='playtest.invalid':return r.abort()
+   if u.path.startswith('/api/') or u.path=='/session-active':return worker.respond(r,self.fixture)
+   if not release and u.path=='/game.js':return r.fulfill(body=app,content_type='text/javascript')
+   if release and u.path in ('/','/game.js','/style.css'):return worker.respond(r)
+   path=Path('dist')/(u.path.lstrip('/') or 'index.html')
+   if not path.is_file():return r.abort()
+   r.fulfill(path=path)
+  self.ctx=ctx=browser.new_context(viewport=dict(width=412,height=840) if mobile else dict(width=1232,height=744),is_mobile=mobile,has_touch=mobile,user_agent=(pw.devices['Pixel 7']['user_agent'] if mobile else None),device_scale_factor=1,service_workers='block',permissions=['clipboard-write','clipboard-read'])
+  ctx.route('**/*',route)
+  self.p=p=ctx.new_page()
+  def error(e):
+   log('PAGE ERROR',str(e.stack or e)[:580]); self.bad.append(str(e))
+  def notice(m):
+   if m.type=='error' or os.environ.get('VERBOSE') and m.type!='warning':log(m.type,m.text[:364])
+   if m.type=='error' and 'Game frame' in m.text:self.bad.append(m.text[:128])
+  p.on('console',notice);p.on('pageerror',error)
+  p.add_init_script('('+stepper+')()')
+  p.set_default_timeout(180000)
+  self.e=p.evaluate
+  self.at=p.locator
+ def main(self,url='/',ready=True):
+  log(self.device,'load',url)
+  self.p.goto(origin+url,wait_until='domcontentloaded',timeout=270000)
+  if ready:self.ready()
+  return self
+ def ready(self):
+  self.p.wait_for_function("() => document.getElementById('loadingScreen')?.hidden || document.querySelector('#loadPhase')?.textContent.includes('problem')",polling=250,timeout=390000)
+  assert self.e("document.getElementById('loadingScreen').hidden"),self.e('document.body.innerText.slice(0,480)')
+  log(self.device,'ready',self.e('G.status()' if not self.release else 'document.body.innerText.slice(0,290)'))
+  assert not self.bad,self.bad
+ def shot(self,name,paint=True):
+  if not P:return
+  if paint and not self.release:self.e('G.dt(20,1,true)')
+  self.p.screenshot(path=P/(self.device+'-'+name+'.jpg'),quality=92,timeout=140000)
+  log('captured',name)
+ def click(self,target):
+  if isinstance(target,str):target=self.at(target)
+  target.tap() if self.mobile else target.click()
+ def button(self,name):
+  self.click(self.p.get_by_role('button',name=name,exact=True))
+ def file(self,selector,pkg,name='place.br.json'):
+  with self.p.expect_file_chooser() as got:self.click(selector)
+  data=pkg if isinstance(pkg,bytes) else json.dumps(pkg,ensure_ascii=False).encode()
+  got.value.set_files({'name':name,'mimeType':'application/json','buffer':data})
+ def report(self):
+  try:log('page',self.p.url,self.p.evaluate("document.body.innerText.slice(-1350)"))
+  except Exception:pass
+ def close(self):
+  self.ctx.close()
+  assert not self.bad,self.bad
+def smoke(s,key):
+ s.main('/?build='+key)
+ s.at('#buildBadge').wait_for()
+ if not s.release:
+  out=s.e('G.dt(40,2)')
+  assert out.get('id')==key and not out['paused'],out
+  assert out['inside']==(key=='posthuset'),out
+  assert out['st']==(key=='tantolunden'),out
+ s.shot(key)
+ s.click('#buildBadge')
+ s.at('#buildPanel[open]').wait_for()
+ assert 'Approximate' in s.at('#buildPanel').inner_text(),s.at('#buildPanel').inner_text()
+ s.button('Keep playing')
+ if key=='husavik':
+  s.click('#globe')
+  s.at('#creatorMap[open]').wait_for()
+  until(s,'document.querySelector("#siteType").textContent.includes("Approximate layout")')
+  assert 'Húsavík' in s.at('#siteName').inner_text(),s.at('#siteName').inner_text()
+  s.shot('current-place',False)
+ log('PASS',s.device,key)
+def reviewLayout(browser):
+ # Reproduce the simultaneous first-load notices without a WebGL startup or
+ # artificial waits for a one-frame state. Exercise the actual shipped CSS.
+ import re
+ page=browser.new_page()
+ try:
+  html=Path('web/index.html').read_text()
+  page.route('**/*',lambda route:route.abort())
+  page.set_content(re.sub(r'<script\b.*?</script>|<link\b.*?>','',html,flags=re.S))
+  page.add_style_tag(content=Path('web/style.css').read_text())
+  for w,h in [(320,568),(360,710),(390,844),(412,840),(780,400),(920,980),(1040,680),(1440,820)]:
+   page.set_viewport_size(dict(width=w,height=h))
+   for name in ['Short street','W'*48]:
+    boxes=page.evaluate("""name=>{
+     const list=['playLimit','buildBadge','toast'].map(id=>document.getElementById(id))
+     for(const el of list) el.hidden=false
+     list[0].querySelector('span').textContent=name+' · Play area ends in 11 m'
+     list[1].querySelector('span').textContent='Review & publish · Approx.'
+     list[2].textContent='Approximate layout · Your draft'
+     return list.map(el=>{const r=el.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom,el.clientWidth,el.scrollWidth]})
+    }""",name)
+    for i,(l,t,r,b,inner,content) in enumerate(boxes):
+     assert 0<=l<r<=w and 0<=t<b<=h and content<=inner+1,(w,h,boxes)
+     for x,y,z,k,*_ in boxes[:i]:
+      assert r<=x or l>=z or b<=y or t>=k,(w,h,boxes)
+  log('PASS first-load draft, title and edge messages remain separate')
+ finally:page.close()
+
+def run():
+ if any(name.endswith(':pinjourney') for name in sys.argv):reviewLayout(browser)
+ errors=[]
+ for spec in sys.argv[1:] or ['desktop:husavik','mobile:garden-radio']:
+  device,case=spec.split(':')
+  s=Session(browser,'mobile' in device,'release' in device)
+  try:
+   if case in cases:cases[case](s)
+   else:smoke(s,case)
+  except Exception as e:
+   import traceback
+   s.report()
+   traceback.print_exc()
+   errors.append((spec,str(e)[:172]))
+  finally:
+   try:s.close()
+   except Exception as e:errors.append((spec,str(e)[:172]))
+ if errors:raise AssertionError(errors)
+cases={}
+def until(s,expr):
+ s.p.wait_for_function('() => '+expr,polling=100,timeout=80000)
+def panel(s,heading):
+ until(s,'document.querySelector("#buildPanel").open&&document.querySelector("#buildTitle").innerText==='+json.dumps(heading))
+def enterMap(s):
+ s.main('/')
+ s.click('#globe')
+ s.at('#expandMap').wait_for()
+ assert 'Expand the map' in s.at('#expandMap').inner_text()
+ s.shot('map-entry',False)
+ s.click('#expandMap')
+ s.at('#creatorMap[open]').wait_for()
+ until(s,'document.querySelector("#siteName").innerText==="Drop a pin"')
+ s.p.wait_for_timeout(620)
+ s.shot('creator',False)
+def choose(s,value):
+ s.at('#findAddress').fill(value)
+ s.click(s.at('#findResults button').first)
+def kit(s,check='',save_to=None):
+ if not s.at('#buildPanel').is_visible():s.click('#kitButton')
+ s.at('#kitEngine').wait_for()
+ title=s.at('#kitEvidence:not([aria-busy]) .br-reference-title')
+ title.wait_for()
+ # The game HUD uses fixed headers. The summary must stay in its own card.
+ box=s.at('#kitEvidence').bounding_box();heading=title.bounding_box()
+ assert box['y']<heading['y']<box['y']+box['height']-heading['height'],(box,heading)
+ assert 'Street-level photos · none verified' in s.at('#kitEvidence').inner_text()
+ assert 'Inferred ·' in s.at('#kitEvidence').inner_text()
+ assert s.at('#kitEngine').input_value()=='Astra 6.3 Persistent'
+ assert 'Fable 5.2' in s.at('#kitEngine').inner_text()
+ if check:s.at('#kitLocation').fill(check)
+ if check=='Bunkeflo Kastanjeallén':
+  assert '1 road / path line · 4 building outlines' in s.at('#kitEvidence').inner_text()
+  s.click('#kitEvidence summary')
+  assert s.at('#kitEvidence .br-subsection').count()==3
+  s.shot('regional-evidence',False)
+  s.click('#kitEvidence summary')
+ s.shot('assistant',False)
+ warning=s.p.get_by_role('button',name='Download anyway',exact=True).is_visible()
+ if warning:
+  assert 'You can still build here' in s.at('#buildPanel').inner_text()
+  log('PASS parallel-builder warning is advisory')
+ with s.p.expect_download(timeout=110000) as f:
+  fallback=s.p.get_by_role('button',name='Use coordinates only',exact=True).is_visible()
+  s.button('Use coordinates only' if fallback else 'Download anyway' if warning else 'Download kit')
+ panel(s,'Your kit is ready')
+ text=s.at('#buildPanel').inner_text()
+ assert 'Aim to publish by' in text and '24 hours' in text,text
+ s.shot('deadline',False)
+ with zipfile.ZipFile(f.value.path()) as z:
+  if save_to:
+   release=json.loads(z.read('release.json'))
+   assert release['offline'], 'The offline game was missing from the ZIP'
+   assert all(name in z.namelist() for name in ('examples/malmo.json','view-draft.py','viewer/game.js.gz'))
+   f.value.save_as(save_to)
+   log('ZIP-only handoff',release['basis'],Path(save_to).stat().st_size)
+  note=z.read('START.md').decode()
+  audit=json.loads(z.read('coverage.json'))
+  assert audit['ground']['verified']==0 and audit['aerial']['verified']==0
+  assert all(k['ground']=='unverified' for k in audit['sections'])
+  assert 'Astra 6.3 Persistent' in note
+  original=json.loads(z.read('work.json'))
+  info=json.loads(z.read('site.json'))
+  assert original['selection']==info['selection']
+  log('guest kit',info['selection'],info.get('mark'),len(note))
+  with tempfile.TemporaryDirectory() as d:
+   for file in ('site.json','work.json','contract.mjs','finish.mjs'):
+    z.extract(file,d)
+   subprocess.run(['node','finish.mjs','work.json'],cwd=d,stdout=subprocess.PIPE,check=True)
+   s.outfile=(Path(d)/'place.br.json').read_bytes()
+   pkg=json.loads(s.outfile)
+   assert pkg==original
+ return pkg
+def attempt(s,pkg,frompanel=True,other=None):
+ choose=other or (s.at('#buildPanel').get_by_role('button',name='Upload package',exact=True) if frompanel else '#uploadBuild')
+ s.file(choose,pkg)
+def inspectDraft(s,expected):
+ s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=138000)
+ s.ready()
+ assert s.e('G.created.current?.place.draft&&G.created.current?.site.kind')==expected
+ assert 'Review' in s.at('#buildBadge').inner_text()
+ s.shot('preview-'+expected)
+ s.click('#buildBadge')
+ s.at('#buildPanel[open]').wait_for()
+ assert 'Approximate' in s.at('#buildPanel').inner_text()
+ s.shot('review-'+expected,False)
+def anonymous(s):
+ s.button('Publish')
+ panel(s,'Keep your build on the map')
+ a=s.at('#buildCommands a.br-primary')
+ a.wait_for()
+ assert a.inner_text()=='Sign in to publish' and a.get_attribute('target')=='_top'
+ from urllib.parse import parse_qs,urlsplit
+ path=urlsplit(a.get_attribute('href'))
+ assert path.path=='/signin-with-chatgpt'
+ assert parse_qs(path.query)['return_to']==['/?'+urlsplit(s.p.url).query+'&publish=1']
+ s.shot('profile-gate',False)
+ s.button('Back to preview')
+def atlas(s):
+ enterMap(s)
+ s.at('#serviceState').wait_for(state='hidden')
+ for key,value in [('area','55.6146382, 12.9714973'),('extension','Erik Dahlbergsgatan')]:
+  choose(s,value)
+  pick_mode(s,key)
+  if key=='area':s.button('Use this space')
+  assert s.at('#kitButton').is_enabled()
+  s.p.wait_for_timeout(235)
+  s.shot('selected-'+key,False)
+ s.click('#atlasWorld')
+ s.p.wait_for_timeout(260)
+ s.shot('world',False)
+ choose(s,'Turning Torso')
+ pick_mode(s,'interior')
+ assert 'Turning Torso' in s.at('#siteName').inner_text()
+ s.shot('torso',False)
+ pkg=kit(s)
+ assert pkg['selection']['key']=='mma.449376.-143221.-47525'
+ attempt(s,pkg)
+ inspectDraft(s,'interior')
+ assert s.e('G.inside')
+ anonymous(s)
+ log('PASS map entry, world, eligible street, infill, door search, checked kit, upload, direct private lobby, publish gate')
+def repair(s):
+ enterMap(s)
+ s.at('#serviceState').wait_for(state='hidden')
+ choose(s,'Erik Dahlbergsgatan')
+ pick_mode(s,'extension')
+ p=kit(s)
+ assert p['selection']['kind']=='extension'
+ original=p['joins'][0]['x']
+ p['joins'][0]['x']=original+1.57
+ attempt(s,p)
+ panel(s,'One repair needed')
+ assert 'joins[0]' in s.at('textarea[aria-label="Targeted repair prompt"]').input_value()
+ s.shot('repair',False)
+ with s.p.expect_download() as downloaded:s.button('Download original file')
+ assert json.loads(downloaded.value.path().read_bytes())==p
+ p['joins'][0]['x']=original+.12
+ attempt(s,p,other=s.p.get_by_role('button',name='Upload repaired package'))
+ inspectDraft(s,'extension')
+ assert 'Fixed and re-tested' in s.at('#buildPanel').inner_text()
+ assert s.e('G.created.current.pkg.joins[0].x')==original
+ assert s.e('G.created.current.pkg.objects')==p['objects']
+ log('PASS rejected large join, retained source, targeted prompt, corrected + checked 12 cm join, unchanged targets')
+def block(s):
+ enterMap(s)
+ item=s.e("fetch('/api/creator/play?id=garden-radio',{headers:{'X-Junction':'16'}}).then(r=>r.json()).then(q=>q.package)")
+ assert item
+ attempt(s,item,False)
+ panel(s,'This spot is built')
+ assert 'garden radio' in s.at('#buildPanel').inner_text()
+ s.shot('overlap',False)
+ s.button('Pick another place')
+ s.click('#buildList')
+ s.at('#buildPanel .br-item').first.wait_for()
+ assert 'Needs repair' in s.at('#buildPanel .br-item').first.inner_text()
+ s.click(s.at('#buildPanel .br-item').first)
+ panel(s,'This spot is built')
+ with s.p.expect_download() as downloaded:s.button('Download original file')
+ assert json.loads(downloaded.value.path().read_bytes())==item
+ log('PASS blocked occupied site and recovered original draft')
+cases.update(atlas=atlas,repair=repair,block=block)
+
+def step(s,key,n,t=62):
+ # Drive movement from actual Chrome keys / touch events. Step only the frame clock.
+ if not s.mobile:s.p.keyboard.down(key)
+ else:
+  finger=s.ctx.new_cdp_session(s.p)
+  def touch(op,dy):
+   finger.send('Input.dispatchTouchEvent',{'type':op,'touchPoints':[] if op=='touchEnd' else [{'x':100,'y':622+dy,'id':1}]})
+  touch('touchStart',0)
+  touch('touchMove',-43 if key=='w' else 43)
+ path=s.e("([n,t])=>Array.from({length:n},()=>{G.dt(t);return [G.player.x,G.player.z]})",[n,t])
+ if s.mobile:touch('touchEnd',0);finger.detach()
+ else:s.p.keyboard.up(key)
+ return path
+def cross(s,slug='pildammsvagen'):
+ from math import dist
+ s.main('/?build='+slug)
+ assert s.e("G.created.current.site.kind")== 'extension'
+ assert s.e('G.created.current.site.source[0].status')=='open'
+ # All the way from the guest link into the original street and back with continuous movement.
+ trace=[s.e('[G.player.x,G.player.z]')]
+ # A 43 px downward pull invokes DirectDriver.reverse, turning the follow
+ # camera too. A second pull reverses direction again on touch.
+ for i,key in enumerate(('s','s' if s.mobile else 'w')):
+  travel=step(s,key,31 if not s.mobile else 30)
+  trace.extend(travel)
+  coords=s.e('G.created.primary.asset.here(G.player.x,G.player.z)')
+  log('cross',slug,key,coords,s.e('G.status()'))
+  assert (coords[1]>0.75 if i==0 else coords[1]<-.6),coords
+  assert (s.e('!!G.created.current')==(i==1))
+  s.shot(slug+('-city' if not i else '-back'))
+ peak=max(dist(a,b) for a,b in zip(trace,trace[1:]))
+ assert peak<.35,peak
+ log('PASS',s.device,slug,'crossed seam both ways',len(trace),'positions, largest step',round(peak,3),'m')
+def touch_object(s,expected,alt=False):
+ # Use the projected object on screen, then the actual pointer handler.
+ xy=s.e("""id=>{
+  const part=G.created.current.actors.find(a=>a.o.id===id)
+  const p=G.player
+  G.look(Math.atan2(p.x-part.x,p.z-part.z),.14)
+  G.dt(42,4)
+  G.camera.updateMatrixWorld()
+  const v=G.camera.position.clone().set(part.x,part.y,part.z).project(G.camera)
+  return [Math.round((v.x+1)*innerWidth/2),Math.round((1-v.y)*innerHeight/2)]
+ }""",expected)
+ assert s.e("G.status().target")==expected,s.e('G.status()')
+ log('pointer',xy,s.e('G.el("primaryName").textContent'),s.e('G.el("alternateName").textContent'))
+ if s.mobile:
+  s.p.touchscreen.tap(*xy)
+  if alt:s.p.touchscreen.tap(*xy)
+  s.p.wait_for_timeout(380)
+ else:s.p.mouse.click(*xy,button='right' if alt else 'left')
+ s.e('G.dt(54,24)')
+ check=s.e("([key,act])=>{let a=G.created.current.actors.find(a=>a.o.id===key);return [a.effect,a.o[act].effect,G.el('toast').textContent]}",[expected,'alternate' if alt else 'primary'])
+ log('result',check)
+ assert check[0]==check[1],s.e('G.status()')
+ s.e("G.dt(45,28)")
+def garden(s):
+ s.main('/?build=garden-radio')
+ assert s.e("G.status().id")=='garden-radio'
+ touch_object(s,'receiver')
+ touch_object(s,'receiver',True)
+ s.click('#buildBadge')
+ s.button('Copy link')
+ until(s,'document.querySelector("#buildFeedback").innerText.includes("copied")')
+ assert s.e("navigator.clipboard.readText()")==origin+'/?build=garden-radio'
+ s.button('Report build')
+ panel(s,'Report this build')
+ s.button('Send report')
+ panel(s,'Thanks for flagging this')
+ log('PASS',s.device,'infill, both object actions, copy and report')
+def entrance(s):
+ s.main('/?build=posthuset')
+ assert s.e('G.inside')
+ touch_object(s,'receiver')
+ s.click('#exit')
+ st=s.e('G.dt(40,5)')
+ assert not st['inside']
+ d=s.e('G.created.primary.site.entry')
+ from math import hypot
+ assert hypot(d['x']-st['x'],d['z']-st['z'])<2
+ log('returned',st)
+ s.shot('posthuset-outside')
+ assert st['door']==d['slot'],d
+ assert 'Open' in s.e("G.el('primaryName').textContent")
+ if s.mobile:s.p.touchscreen.tap(205,392)
+ else:s.p.mouse.click(615,357)
+ until(s,'G.inside')
+ assert s.e('G.dt(40,4).id')=='posthuset'
+ log('PASS',s.device,'interactive room, return to its door, Open enters same build')
+cases.update(cross=cross,stockholm=lambda s:cross(s,'tantolunden'),garden=garden,door=entrance)
+
+def transition(s,button,startswith):
+ old=s.p.url
+ s.button(button)
+ s.p.wait_for_url(lambda u:u!=old and u.startswith(origin+startswith),timeout=120000,wait_until='domcontentloaded')
+ s.ready()
+def version(s,name,rev):
+ panel(s,name)
+ assert 'Published · v'+str(rev) in s.at('#buildTag').text_content()
+ assert s.e('G.created.current.place.rev')==rev
+ assert s.e('G.created.current.place.own')
+ s.shot('published-'+str(rev),False)
+ s.button('Copy link')
+ until(s,'document.querySelector("#buildFeedback").innerText.includes("copied")')
+ link=s.e("navigator.clipboard.readText()")
+ assert link == origin+'/?build='+s.e('G.created.current.place.id')
+ log('checked creator link',link,rev)
+ return link
+def publish(s):
+ # Sign-in is simulated ONLY by a local Worker test fixture, after the guest upload.
+ s.main('/?create=area')
+ until(s,'document.querySelector("#siteName").innerText==="Drop a pin"')
+ s.at('#serviceState').wait_for(state='hidden')
+ choose(s,'66.06312, -17.38881' if not s.mobile else '65.97541, -17.32456')
+ pick_mode(s,'area')
+ assert s.at('#kitButton').is_enabled()
+ label='House of weather' if not s.mobile else 'A lantern in the mist'
+ pkg=kit(s,label)
+ assert pkg['detail']=='approximate' and pkg['name']==label
+ s.fixture='rival' if s.mobile else 'author'
+ attempt(s,pkg)
+ inspectDraft(s,'area')
+ s.button('Publish')
+ panel(s,'Choose your public handle')
+ s.at('#publicHandle').fill('creator_touch' if s.mobile else 'creator_keys')
+ s.button('Save handle')
+ panel(s,label)
+ transition(s,'Publish','/?build=')
+ link=version(s,label,1)
+ s.button('Get update kit')
+ pkg2=kit(s)
+ assert pkg2==dict(pkg,update={'id':link.split('=')[-1],'revision':1})
+ # Clear only local kit receipts inside this disposable test context.
+ # Updating must still use the revision carried in the checked package.
+ s.e('''new Promise((resolve,reject)=>{
+  const req=indexedDB.open('base-reality.creator')
+  req.onsuccess=()=>{
+   const db=req.result,tx=db.transaction('builds','readwrite'),store=tx.objectStore('builds')
+   const keys=store.getAllKeys()
+   keys.onsuccess=()=>{for(const k of keys.result)if(k.startsWith('kit/'))store.delete(k)}
+   tx.oncomplete=()=>{db.close();resolve(true)}
+   tx.onabort=()=>reject(tx.error)
+  }
+  req.onerror=()=>reject(req.error)
+ })''')
+ pkg2['name']=label+' II'
+ pkg2['objects'][0]['primary']['result']='Clear sky above the point.'
+ attempt(s,pkg2)
+ inspectDraft(s,'area')
+ transition(s,'Publish update','/?build=')
+ assert version(s,pkg2['name'],2)==link
+ s.close()
+ friend=Session(browser,not s.mobile)
+ try:
+  friend.main(link[len(origin):])
+  assert friend.e('G.created.current.pkg.name')==pkg2['name']
+  assert friend.e('!G.created.current.place.own&&G.created.current.place.rev===2')
+  friend.shot('friend')
+  path=step(friend,'w',7 if not friend.mobile else 10)
+  assert path[-1][1]<path[0][1]-.65,path
+  log('PASS',friend.device,'signed-out friend loaded the revised place under the first link and moved')
+ finally:friend.close()
+ log('PASS',s.device,'profile at Publish, immediate create and update')
+cases.update(publish=publish)
+
+def tower(s):
+ s.main('/')
+ # Move the observer to the surveyed approach, then use real desk/touch inputs to open and build.
+ def prepare():
+  target=s.e("""()=>{
+    const m=G.hot.malmo,d=m.access.catalog.get('mma.449376.-143221.-47525')
+    if(!d)return null
+    G.cam(d.x+d.nx*(d.lip+1.32),d.z+d.nz*(d.lip+1.32),Math.atan2(d.nx,d.nz),.08)
+    m.update(G.player,G.camera,0,true)
+    G.dt(34,5)
+    G.camera.updateMatrixWorld()
+    const v=G.camera.position.clone().set(d.x,d.sill+d.height*.44,d.z).project(G.camera)
+    return [Math.round((v.x+1)*innerWidth/2),Math.round((1-v.y)*innerHeight/2)]
+   }""")
+  return target
+ s.e("""()=>{
+  const m=G.hot.malmo,q=m.data.houses.find(q=>q.name==='Turning Torso')
+  const near=G.outside.malmo.group.localToWorld(G.camera.position.clone().set(q.x,0,q.z))
+  G.cam(near.x,near.z)
+  m.update(G.player,G.camera,0,true)
+  G.dt(40,2)
+ }""")
+ pos=prepare()
+ log('tower',pos,s.e('G.status()'))
+ assert pos and s.e("G.door")== 'mma.449376.-143221.-47525'
+ assert 'Open' in s.e("G.el('primaryName').textContent")
+ assert 'Build interior' in s.e("G.el('alternateName').textContent")
+ s.shot('tower-entry')
+ def tap(pos,alt=False):
+  if s.mobile:
+   s.p.touchscreen.tap(*pos)
+   if alt:s.p.touchscreen.tap(*pos)
+   s.p.wait_for_timeout(405)
+  else:s.p.mouse.click(*pos,button='right' if alt else 'left')
+ tap(prepare())
+ until(s,"G.inside")
+ s.e("G.dt(54,5)")
+ s.click('#exit')
+ s.e("G.dt(42,5)")
+ assert not s.e('G.inside')
+ tap(prepare(),True)
+ s.at('#creatorMap[open]').wait_for()
+ until(s,'document.querySelector("#siteName").innerText==="Turning Torso"')
+ assert s.at('#kitButton').is_enabled()
+ assert not s.e('G.inside')
+ s.shot('tower-chooser',False)
+ log('PASS',s.device,'Turning Torso Open enters lobby, separate Build interior picks its actual door')
+def trial(s,key):
+ s.main('/?trial='+key)
+ s.button('Check example')
+ if key=='fix':
+  s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=200000)
+  s.ready()
+  until(s,'document.querySelector("#buildBadge").innerText.includes("Review example")')
+  s.click('#buildBadge')
+  assert 'Fixed and re-tested' in s.at('#buildPanel').inner_text()
+  assert s.p.get_by_role('button',name='Publish',exact=True).count()==0
+ elif key=='fault':
+  panel(s,'One repair needed')
+  assert 'joins[0]' in s.at('textarea[aria-label="Targeted repair prompt"]').input_value()
+ else:
+  panel(s,'This spot is built')
+  assert 'garden radio' in s.at('#buildPanel').inner_text()
+ s.shot('trial-'+key,False)
+ log('PASS',s.device,'try example',key)
+cases.update(torso=tower)
+for key in ('fix','fault','overlap'):
+ cases[key]=lambda s,key=key:trial(s,key)
+
+def pick_mode(s,mode,confirm=True):
+ s.button('Confirm pin')
+ assert s.at('.br-modes').is_visible() and not s.at('#kitButton').is_visible()
+ s.click('[data-create="'+mode+'"]')
+ if confirm and mode!='area':
+  assert not s.at('#kitButton').is_visible()
+  s.button('Confirm building' if mode=='interior' else 'Use this edge')
+def drag_pin(s):
+ before=s.at('#pinCoords').inner_text()
+ box=s.at('#atlasMap').bounding_box()
+ x,y=box['x']+box['width']/2,box['y']+box['height']/2-12
+ if s.mobile:
+  touch=s.ctx.new_cdp_session(s.p)
+  def event(kind,x,y):
+   touch.send('Input.dispatchTouchEvent',dict(type=kind,touchPoints=[] if kind=='touchEnd' else [dict(x=x,y=y,id=1)]))
+  event('touchStart',x,y)
+  for i in range(1,6): event('touchMove',x+i*9,y+i*6)
+  event('touchEnd',x+45,y+30)
+  touch.detach()
+ else:
+  s.p.mouse.move(x,y)
+  s.p.mouse.down()
+  s.p.mouse.move(x+45,y+30,steps=5)
+  s.p.mouse.up()
+ after=s.at('#pinCoords').inner_text()
+ assert before!=after and after,before
+ log('PASS',s.device,'dragged pin',before,after)
+ return after
+def journey(s):
+ # Exercise the compiled Worker, simulating broken services only at the
+ # specific requests under test. No external hosts receive a test request.
+ gate={'catalog':False,'raster':True,'geometry':True,'shard':False}
+ seen={'catalog':0,'raster':0,'geometry':0,'notice':0,'bad_shard':0}
+ headers=[]
+ def intercept(r):
+  u=urlparse(r.request.url)
+  if u.path=='/api/creator/catalog':
+   seen['catalog']+=1
+   if gate['catalog']:return r.fulfill(status=503,json={'error':'Service unavailable. Try again.'})
+  if u.path=='/api/creator/notice':seen['notice']+=1
+  if gate['shard'] and u.path.startswith('/api/creator/bytes/') and u.path.endswith('/index.html/0'):
+   seen['bad_shard']+=1
+   return r.fulfill(content_type='application/octet-stream',body=b'<html>intermediary</html>')
+  if u.hostname=='tile.openstreetmap.org':
+   seen['raster']+=1
+   headers.append(r.request.headers.get('referer'))
+   if gate['raster']:return r.fulfill(status=503)
+   return r.fulfill(content_type='image/png',body=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='))
+  if u.hostname=='tiles.openfreemap.org':
+   seen['geometry']+=1
+   headers.append(r.request.headers.get('referer'))
+   out={'access-control-allow-origin':'*'}
+   if gate['geometry']:return r.fulfill(status=503,headers=out)
+   # A valid MVT building elsewhere in this tile. Sparse is different
+   # from an unavailable, malformed or partial response.
+   return r.fulfill(headers=out,content_type='application/x-protobuf',body=base64.b64decode('GiB4AgoIYnVpbGRpbmcSDxgDIgsJZGQaACQkAAAjDyiAIA=='))
+  return r.fallback()
+ s.p.route('**/*',intercept)
+ enterMap(s)
+ s.at('#serviceState').wait_for(state='hidden')
+ s.at('#tileRetry').wait_for()
+ assert 'Installed map'!=s.at('#atlasCoverage').inner_text()
+ assert 'Malmö' in s.at('#atlasCoverage').inner_text()
+ assert seen['catalog']>=1
+ log('PASS Map > Expand, clipped regional fallback and shared catalog',s.device)
+ # No previously loaded tiles. Keep the geographic survey, labelled and
+ # clipped at its real edge, through the intermediate scales.
+ pt='55.5500000, 12.9200000'
+ choose(s,pt)
+ bands=[]
+ for i in range(11):
+  s.p.wait_for_timeout(460)
+  scale=s.at('#atlasScale').text_content()
+  bands.append(scale)
+  if scale in ('200 m','500 m','1 km','2 km'):
+   s.at('#tileRetry').wait_for()
+   assert 'Malmö' in s.at('#atlasCoverage').text_content()
+   assert s.at('#pinCoords').text_content()==pt
+   s.shot('cold-'+scale.replace(' ',''),False)
+  if scale=='2 km':break
+  s.click('#atlasMinus')
+ assert {'200 m','500 m','1 km','2 km'}<=set(bands),bands
+ log('PASS cold saved survey',s.device,bands)
+ s.button('Clear');s.click('#atlasMalmo')
+ s.click('#creatorBack')
+ gate['catalog']=True
+ s.click('#expandMap')
+ s.at('#creatorMap[open]').wait_for()
+ s.at('#retryServices').wait_for()
+ assert 'Shared build check' in s.at('#serviceMessage').inner_text()
+ assert not s.at('.br-modes').is_visible()
+ s.click('#atlasWorld')
+ s.p.wait_for_timeout(230)
+ box=s.at('#atlasMap').bounding_box()
+ x=box['x']+box['width']*.37
+ y=box['y']+box['height']*.55
+ (s.p.touchscreen.tap if s.mobile else s.p.mouse.click)(x,y)
+ assert '36 × 36 m' in s.at('#siteName').inner_text()
+ s.click('#atlasCoordinates')
+ s.at('#buildLat').fill('66.06312' if not s.mobile else '65.97541')
+ s.at('#buildLon').fill('-17.38881' if not s.mobile else '-17.32456')
+ s.button('Place pin')
+ s.at('#tileRetry').wait_for()
+ assert 'Coordinates' in s.at('#atlasCoverage').inner_text()
+ coords=drag_pin(s)
+ assert '36 × 36 m' in s.at('#siteName').inner_text()
+ s.shot('coordinate-fallback',False)
+ gate['catalog']=False
+ s.click('#retryServices')
+ s.at('#serviceState').wait_for(state='hidden')
+ assert coords==s.at('#pinCoords').inner_text()
+ assert seen['catalog']>=2
+ s.button('Confirm pin')
+ s.shot('choices',False)
+ s.button('Extend existing area')
+ assert 'No reachable edge' in s.at('#siteName').inner_text()
+ assert not s.at('#kitButton').is_visible()
+ assert 'away' in s.at('#siteNote').inner_text()
+ s.shot('no-edge',False)
+ s.button('Change type')
+ s.button('Building interior')
+ assert 'No eligible doorway' in s.at('#siteName').inner_text()
+ assert not s.at('#kitButton').is_visible()
+ s.button('Change type')
+ s.button('New exterior area')
+ assert '36 × 36 m' in s.at('#siteInfo').inner_text()
+ assert '1 hour' in s.at('#siteInfo').inner_text()
+ assert coords==s.at('#pinCoords').inner_text()
+ log('PASS tap, confirm, catalog retry, no remote edge or imaginary door',coords)
+ s.click('#kitButton')
+ s.p.get_by_role('button',name='Retry geometry',exact=True).wait_for()
+ assert 'Lookup failed' in s.at('#kitEvidence').inner_text()
+ assert 'Unknown coverage' in s.at('#kitEvidence').inner_text()
+ assert seen['notice']==0 and seen['geometry']>=1
+ s.shot('geometry-failed',False)
+ gate['geometry']=False
+ s.button('Retry geometry')
+ s.p.get_by_role('button',name='Download kit',exact=True).wait_for()
+ assert 'Limited' in s.at('#kitEvidence').inner_text() and seen['notice']==0
+ gate['shard']=True
+ s.button('Download kit')
+ s.at('#buildFeedback').filter(has_text='Could not verify the offline game').wait_for()
+ assert seen['bad_shard']==2 and seen['notice']==0
+ assert coords==s.at('#pinCoords').inner_text()
+ assert '36 × 36' in s.at('#buildPanel').inner_text()
+ s.shot('bad-release-retry',False)
+ gate['shard']=False
+ log('PASS bad game chunk prevents incomplete ZIP and notice, selection preserved')
+ with s.p.expect_download(timeout=150000) as got:s.button('Download kit')
+ panel(s,'Your kit is ready')
+ with zipfile.ZipFile(got.value.path()) as z:
+  site=json.loads(z.read('site.json'))
+  m=json.loads(z.read('map.json'))
+  note=z.read('START.md').decode()
+  assert json.loads(z.read('coverage.json'))['lines']==0
+  import hashlib,gzip
+  release=json.loads(z.read('release.json'))
+  assert release['offline'] and not z.testzip()
+  for name,expected in release['hashes'].items():
+   assert hashlib.sha256(gzip.decompress(z.read('viewer/'+name+'.gz'))).hexdigest()==expected
+  assert json.loads(z.read('work.json'))['format']=='base-reality.place/3'
+  log('PASS retry offline viewer and v3 street',s.device,Path(got.value.path()).stat().st_size)
+  assert site['selection']['size']==36 and '60 minutes' in note
+  assert m['lookup']=='openfreemap' and m['sparse'] and m['vectors']==[],m
+  assert coords=='%.7f, %.7f'%(site['mark'][1],site['mark'][0])
+  assert site['plan']['targetMinutes']==60
+ assert seen['notice']==1
+ s.click(s.at('#buildCommands').get_by_role('button',name='Back to map',exact=True))
+ gate['raster']=False
+ s.click('#tileRetry')
+ s.at('#atlasFallback').wait_for(state='hidden',timeout=12000)
+ assert coords==s.at('#pinCoords').inner_text()
+ assert 'OpenStreetMap'==s.at('#atlasCoverage').inner_text()
+ assert all(v==origin+'/' for v in headers),set(headers)
+ log('PASS independent basemap and geometry recovery, origin-only referrers, same 36 m site and one notice',seen)
+ gate['geometry']=True
+ s.click('#kitButton')
+ s.p.get_by_role('button',name='Retry geometry',exact=True).wait_for()
+ assert 'Lookup failed' in s.at('#kitEvidence').inner_text()
+ assert 'Unknown coverage' in s.at('#kitEvidence').inner_text()
+ with s.p.expect_download(timeout=90000) as got:s.button('Use coordinates only')
+ panel(s,'Your kit is ready')
+ with zipfile.ZipFile(got.value.path()) as z:
+  m=json.loads(z.read('map.json'))
+  assert m['lookup']=='unavailable' and m['sparse'] is None and not m['vectors']
+  assert json.loads(z.read('coverage.json'))['lines'] is None
+  assert 'Geometry lookup failed' in z.read('START.md').decode()
+  assert json.loads(z.read('work.json'))['detail']=='approximate'
+  assert json.loads(z.read('site.json'))==site
+ s.click(s.at('#buildCommands').get_by_role('button',name='Back to map',exact=True))
+ log('PASS explicit unverified coordinates-only fallback')
+ choose(s,'Erik Dahlbergsgatan')
+ pick_mode(s,'extension',False)
+ assert 'Edge 98' in s.at('#siteInfo').inner_text()
+ s.shot('join-confirm',False)
+ s.button('Use this edge')
+ pkg=kit(s)
+ assert pkg['selection']==dict(city='malmo',key='22',kind='extension')
+ assert len(pkg['joins'])==3
+ s.click(s.at('#buildCommands').get_by_role('button',name='Back to map',exact=True))
+ choose(s,'Turning Torso')
+ pick_mode(s,'interior',False)
+ assert 'Turning Torso' in s.at('#siteName').inner_text()
+ s.shot('building-confirm',False)
+ s.button('Confirm building')
+ pkg=kit(s)
+ assert pkg['selection']['key']=='mma.449376.-143221.-47525'
+ s.click(s.at('#buildCommands').get_by_role('button',name='Back to map',exact=True))
+ s.click('#buildList')
+ s.at('#buildPanel .br-item').first.wait_for()
+ assert 'Turning Torso' in s.at('#buildPanel').inner_text()
+ s.click('#closeBuildPanel')
+ assert s.at('#uploadBuild').is_visible()
+ log('PASS signed-out normal entry, street end, three real joins, confirmed interior, uploads and drafts',s.device)
+cases.update(pinjourney=journey)
+
+def locationPreview(s):
+ # Walk map -> exact typed pin -> same pin -> ZIP -> unmodified checker
+ # output in the real File chooser. No network or special builder account.
+ point='55.5602497, 12.9229224'
+ s.main('/')
+ s.click('#globe');s.at('#expandMap:enabled').wait_for()
+ s.click('#findMap')
+ s.at('#query').fill('Kastanjeallén')
+ s.at('#suggestions button').first.wait_for()
+ assert s.at('#suggestions button').first.inner_text().endswith('· Malmö street')
+ s.click(s.at('#suggestions button').first)
+ s.at('#selectedPoint').wait_for()
+ assert s.at('#expandMap').is_visible() and not s.at('#creatorMap').is_visible()
+ s.click('#findMap')
+ s.at('#query').fill(point)
+ s.click(s.at('#suggestions button').first)
+ s.at('#selectedPoint').wait_for()
+ assert point in s.at('#selectedPoint').inner_text()
+ s.p.wait_for_timeout(300)
+ shared=s.at('#plan').element_handle()
+ s.shot('regional-browse',False)
+ s.click('#expandMap')
+ s.at('#creatorMap[open]').wait_for()
+ s.at('#serviceState').wait_for(state='hidden')
+ until(s,'document.querySelector("#atlasCoverage").textContent.includes("Malmö")')
+ assert s.e("el=>el===document.querySelector('#atlasMap #plan')",shared)
+ assert s.at('#atlasCoords').text_content()==point and point==s.at('#pinCoords').inner_text()
+ assert '36 × 36' in s.at('#siteName').inner_text()
+ s.button('60 m');s.p.wait_for_timeout(240)
+ s.shot('regional-build',False)
+ drag_pin(s)
+ choose(s,point)
+ assert point==s.at('#pinCoords').inner_text()
+ s.button('60 m')
+ s.click('#creatorBack')
+ s.at('#creatorMap').wait_for(state='hidden')
+ until(s,'document.getElementById("selectedPoint").textContent.includes("60 × 60")')
+ assert point in s.at('#selectedPoint').inner_text()
+ s.p.wait_for_timeout(325)
+ s.shot('regional-back',False)
+ s.click('#expandMap')
+ s.at('#serviceState').wait_for(state='hidden')
+ pick_mode(s,'area')
+ assert '60 × 60' in s.at('#siteInfo').inner_text()
+ assert 'Kastanjeallén' in s.at('#siteName').inner_text()
+ s.shot('regional-confirmed',False)
+ pkg=kit(s,'Bunkeflo Kastanjeallén')
+ assert pkg['selection']==dict(kind='area',lon=12.9229224,lat=55.5602497,size=60)
+ assert len(pkg['street']['houses'])==4
+ assert pkg['street']['lanes']==[[-4.48,30,2.589,-30,5]]
+ assert pkg['detail']=='approximate'
+ log('PASS matching street geometry, browse and build pin, back, drag, size and unedited ZIP check')
+ attempt(s,s.outfile)
+ s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=145000)
+ s.ready()
+ assert 'Review' in s.at('#buildBadge').inner_text()
+ if not s.release:
+  assert s.e('G.created.current.pkg')==pkg
+  assert s.e('G.created.current.here(G.player.x,G.player.z)')==[0,26]
+ s.shot('regional-upload')
+ s.click('#buildBadge')
+ text=s.at('#buildPanel').inner_text()
+ assert 'Approximate' in text and 'S1–S3' in text and 'Visual resemblance needs your review' in text,text
+ s.shot('regional-review',False)
+ log('PASS signed-out draft on device, original pin and approach, no shared publication',s.device)
+cases.update(location=locationPreview)
+
+# A second, ordinary 36 m pin, off-city and oblique. The only file sent
+# through the chooser is the unaltered output of the downloaded checker.
+def fresh(s):
+ point='48.4115089, 15.6102080'
+ s.main('/')
+ s.click('#globe')
+ s.at('#expandMap:enabled').wait_for()
+ s.click('#findMap')
+ s.at('#query').fill(point)
+ s.click(s.at('#suggestions button').first)
+ s.at('#selectedPoint').wait_for()
+ assert point in s.at('#selectedPoint').inner_text()
+ shared=s.at('#plan').element_handle()
+ s.p.wait_for_timeout(300)
+ assert s.at('#homeMap').get_attribute('aria-pressed')=='false' and not s.at('#cityLimits').is_visible()
+ assert 'Local extract' in s.at('#browseCoverage').inner_text()
+ scale=s.at('#ruler').inner_text()
+ s.shot('fresh-browse',False)
+ s.click('#expandMap')
+ s.at('#creatorMap[open]').wait_for()
+ s.at('#serviceState').wait_for(state='hidden')
+ until(s,'document.querySelector("#atlasCoverage").textContent.includes("Local extract")')
+ assert s.e("el=>el===document.querySelector('#atlasMap #plan')",shared)
+ assert s.at('#atlasCoords').text_content()==point and point==s.at('#pinCoords').inner_text()
+ assert '36 × 36' in s.at('#siteName').inner_text()
+ assert scale==s.at('#atlasScale').inner_text()
+ # 0.23 metres per pixel after selecting the exact coordinates in Browse.
+ assert s.e("Math.abs(parseFloat(atlasScale.innerText)/parseFloat(atlasScale.style.width)-.23)<.002")
+ s.shot('fresh-confirm',False)
+ drag_pin(s)
+ choose(s,point)
+ assert s.at('#pinCoords').inner_text()==point
+ pick_mode(s,'area')
+ assert '36 × 36' in s.at('#siteInfo').inner_text()
+ pkg=kit(s,'Krems')
+ assert pkg['selection']==dict(kind='area',lon=15.610208,lat=48.4115089,size=36)
+ assert pkg['detail']=='approximate' and pkg['street']['lanes']==[[-18,6.879,18,-6.871,6]]
+ assert len(pkg['street']['houses'])>=3
+ log('PASS fresh off-city pin, same map view and scale, adjusted pin, untouched checker output',len(s.outfile),s.device)
+ attempt(s,s.outfile)
+ s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=165000)
+ s.ready()
+ assert 'Review' in s.at('#buildBadge').inner_text() and 'Approx.' in s.at('#buildBadge').inner_text()
+ if s.release:
+  s.shot('fresh-guest');return
+ assert s.e('G.created.current.pkg')==pkg
+ assert s.e('G.firstStreet'), 'The first playable frame has no non-walkable street context'
+ assert s.e('G.created.current.site.mark')==[15.610208,48.4115089]
+ start=s.e('G.status().local')
+ assert abs(start[0]+14.02435)<.002 and abs(start[1]-7.98315)<.002
+ until(s,"G.created.current.group.getObjectByName('Reference only · outside the claim')?.children.length>0")
+ s.shot('fresh-arrival')
+ path=step(s,'w',12 if s.mobile else 23)
+ s.e('G.dt(52,15)')
+ log('walk along first lane',start,s.e("G.status().local"),s.e('G.me'))
+ assert s.e('G.status().local[0]')>start[0]+1.1
+ xy=s.e("""()=>{
+    const o=G.created.current.parked
+    G.look(Math.atan2(G.player.x-o.x,G.player.z-o.z),.15)
+    G.dt(43,3)
+    G.camera.updateMatrixWorld()
+    const a=G.camera.position.clone().set(o.x,.98,o.z).project(G.camera)
+    return [Math.round((a.x+1)*innerWidth*.5),Math.round((1-a.y)*innerHeight*.5)]
+ }""")
+ assert s.e("G.el('primaryName').innerText")=='Drive car',s.e('G.status()')
+ s.shot('fresh-board')
+ (s.p.touchscreen.tap if s.mobile else s.p.mouse.click)(*xy)
+ if s.mobile:s.p.wait_for_timeout(450)
+ s.e('G.dt(52,43)')
+ assert s.e('G.hot.vehicle.driving'),s.e('G.status()')
+ pos='G.created.current.here(G.created.current.parked.x,G.created.current.parked.z)'
+ a=s.e(pos)
+ step(s,'w',28)
+ b=s.e(pos)
+ assert b[0]-a[0]>5 and b[1]<a[1] and not s.e('!!G.created.current.parked.wrecked'),(a,b)
+ s.shot('fresh-driving')
+ s.click('#leaveCar')
+ s.e('G.dt(52,54)')
+ assert s.e('G.hot.vehicle.phase')=='foot'
+ log('PASS signed-out unmodified starter upload and walk, enter, drive, exit on a different diagonal street',a,b,s.device)
+cases.update(fresh=fresh)
+# Use fixed camera marks only between independent checks. The movement,
+# vehicle, marker, clean, fracture and exit inputs are native browser events.
+def savedStreet(s):
+ if not os.getenv('V12_RETURN'):
+  s.main('/?build=kastanjeallen')
+  assert s.e("G.created.current?.place.study===true")
+  return
+ import hashlib
+ raw=Path(os.environ['V12_RETURN']).read_bytes()
+ enterMap(s)
+ attempt(s,raw,False)
+ s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=230000)
+ s.ready()
+ assert s.e("!!G.created.current?.place.draft")
+ assert s.e('G.created.current.pkg')==json.loads(raw)
+ assert 'Review' in s.at('#buildBadge').inner_text()
+ log('PASS unchanged street via Map and upload',s.device,hashlib.sha256(raw).hexdigest())
+def nativeStreet(s):
+ savedStreet(s)
+ assert s.e('G.firstStreet'), 'The first playable frame has no non-walkable street context'
+ until(s,"G.created.current.group.getObjectByName('Reference only · outside the claim')?.children.length>0")
+ assert s.e('G.status().local')==[0,26]
+ assert s.e('G.created.current.site.mark')==[12.9229224,55.5602497]
+ assert s.e('G.created.current.pkg.street.lanes')==[[-4.48,30,2.589,-30,5]]
+ def get(expr):return s.e(expr)
+ def select(id,alt=False):
+  xy=s.e("""id=>{
+    const o=id==='car'?G.created.current.parked:G.created.current.actors.find(o=>o.o.id===id)
+    G.look(Math.atan2(G.player.x-o.x,G.player.z-o.z),.135)
+    G.dt(43,3)
+    G.camera.updateMatrixWorld()
+    const a=G.camera.position.clone().set(o.x,o.y||.98,o.z).project(G.camera)
+    return [Math.round((a.x+1)*innerWidth*.5),Math.round((1-a.y)*innerHeight*.5)]
+   }""",id)
+  hud=get("[G.el('primaryName').innerText,G.el('alternateHint').hidden?'':G.el('alternateName').innerText]")
+  log('input',id,xy,'alternate' if alt else 'primary',hud)
+  assert hud[0]=={'car':'Drive car','wall':'Paint graffiti','parcel':'Break crate'}[id],get('G.status()')
+  assert hud[1]==('Clean' if id=='wall' else '')
+  if s.mobile:
+   s.p.touchscreen.tap(*xy)
+   if alt:s.p.touchscreen.tap(*xy)
+   s.p.wait_for_timeout(450)
+  else:s.p.mouse.click(*xy,button='right' if alt else 'left')
+ def tick(n):return s.e('n=>G.dt(52,n)',n)
+ def carstate():
+  return get("""(()=>{
+    const a=G.created.current,v=a.parked,c=Math.cos(v.angle),d=Math.sin(v.angle)
+    let min=Infinity
+    for(const k of [-2.25,2.25])for(const j of [-.965,.965])min=Math.min(min,a.clearance(v.x+k*c+j*d,v.z-k*d+j*c))
+    return {local:a.here(v.x,v.z),gap:min,drive:G.hot.vehicle.driving,speed:v.speed,dead:!!v.wrecked,edge:G.el('playLimit').innerText}
+  })()""")
+ s.shot('street-arrival')
+ # A full touch pull runs. Unmodified W walks.
+ step(s,'w',12 if s.mobile else 23)
+ tick(15) # Allow touch release / view smoothing to finish before changing the test heading.
+ get('G.look(1.52)')
+ # Move to the passenger side. The HUD alone is not proof of entry.
+ step(s,'w',3 if s.mobile else 6)
+ tick(18)
+ log('beside car',get('G.me'))
+ select('car');tick(43)
+ assert carstate()['drive'],(carstate(),get("G.status()"))
+ s.shot('street-boarded')
+ path=step(s,'w',26)
+ pos=carstate()
+ log('driving',pos)
+ assert pos['drive'] and pos['local'][1]<16
+ assert all(17970<=z<=18030 and 17970<=x<=18030 for x,z in path)
+ s.shot('street-driving')
+ path=step(s,'w',100)
+ pos=carstate()
+ assert pos['drive'] and not pos['dead'] and 0<=pos['gap']<.4 and abs(pos['speed'])<.01,pos
+ assert 'Edge of the play area' in pos['edge'] and get("!G.el('playLimit').hidden")
+ s.shot('street-car-limit')
+ s.click('#leaveCar')
+ tick(54)
+ assert get("G.hot.vehicle.phase")== 'foot'
+ step(s,'w',42)
+ pos=get('G.status().local')
+ log('PASS board, drive, brake at limit, exit, on-foot edge',carstate(),pos)
+ assert -30<pos[1]<-29 and get("!G.el('playLimit').hidden")
+ s.shot('street-foot-limit')
+ get('G.cam(18000.78,18009,-1.546,.12)')
+ select('wall')
+ tick(88)
+ ink="G.outside.scene.children.filter(m=>m.name==='Marker ink')"
+ assert get(ink+'.length')==1
+ assert get(ink+"[0].material.map.image.getContext('2d').getImageData(0,0,256,256).data.some((n,i)=>i%4===3&&n>0)")
+ assert get("G.created.current.actors.find(o=>o.o.id==='parcel').mark>0")
+ s.shot('street-tag')
+ select('wall',True)
+ tick(47)
+ assert get(ink+'.length')==0
+ assert get("G.created.current.clear(G.player.x,G.player.z)")
+ s.shot('street-clean')
+ get('G.cam(17998.48,17984.27,1.51,.16)')
+ select('parcel')
+ tick(35)
+ assert get("G.created.current.actors.some(o=>o.o.id==='parcel'&&o.broken&&!o.root.children[0].visible)")
+ assert get("G.created.current.clear(17996.86,17984.1)") and not get('G.status().target')
+ s.shot('street-split')
+ log('PASS projected pointer or tap, paint, linked signal, alternate clean, crate fracture and released collision',s.device)
+ s.click('#globe')
+ s.at('#creatorMap[open]').wait_for()
+ s.at('#serviceState').wait_for(state='hidden')
+ assert s.at('#pinCoords').inner_text()=='55.5602497, 12.9229224'
+ assert '60 × 60' in s.at('#siteName').inner_text()
+ log('PASS exact active area to new pin',s.device)
+cases.update(roadplay=nativeStreet)
+
+# Same pin and lenses. "starter" uses the legacy V9 generic example,
+# NOT the player's private draft. Only the test context sees this fixture.
+def matched(s,before=False):
+ label='starter' if before else 'street'
+ if before:
+  payload=subprocess.check_output(['node','--input-type=module','-e',"""
+   import {readFileSync} from 'node:fs';import {gunzipSync} from 'node:zlib'
+   import {siteFor} from './src/creator/site.js'
+   import {template} from './src/creator/examples.js'
+   import {streetStudy} from './tools/creator/fixtures.mjs'
+   const data=streetStudy(),atlas=JSON.parse(gunzipSync(readFileSync('src/creator/registry.gz')))
+   data.package=template(siteFor(atlas,data.package.selection),'Bunkeflo Kastanjeallén')
+   process.stdout.write(JSON.stringify(data))
+  """])
+  s.p.route('**/api/creator/play?id=kastanjeallen',lambda r:r.fulfill(body=payload,content_type='application/json'))
+ if before:s.main('/?build=kastanjeallen')
+ else:savedStreet(s)
+ assert s.e("!!G.created.current.pkg.street")== (not before)
+ assert s.e('G.status().local')==[0,26]
+ assert s.e('G.created.current.site.mark')==[12.9229224,55.5602497]
+ if not before:until(s,"G.created.current.group.getObjectByName('Reference only · outside the claim')?.children.length>0")
+ s.e("G.dt(60,50)")
+ geometry=s.e("""()=>{
+    function info(obj){
+      let triangles=0,meshes=0
+      obj?.traverse(m=>{if(m.isMesh){triangles+=(m.geometry.index||m.geometry.attributes.position).count/3;meshes++}})
+      return {triangles,meshes}
+    }
+    const g=G.created.current.group
+    return [info(g),info(g.getObjectByName('Reference only · outside the claim'))]
+  }""")
+ log('registered geometry, of which context',label,geometry)
+ for view in ('street','overhead'):
+  img=s.e("""view=>{
+    const cam=G.camera.clone(),scene=G.outside.scene
+    cam.fov=view==='street'?58:57
+    cam.updateProjectionMatrix()
+    const saved=G.outside.sky.position.clone()
+    if(view==='street'){
+      cam.position.set(18000,1.67,18026)
+      cam.lookAt(17999.2,1.24,18002)
+    }else{
+      cam.position.set(18000,76,18000.001)
+      cam.lookAt(18000,0,18000)
+    }
+    G.outside.sky.position.copy(cam.position)
+    const vis=G.player.g.visible
+    G.player.g.visible=false
+    G.renderer.render(scene,cam)
+    const data=G.renderer.domElement.toDataURL('image/jpeg',.95)
+    G.player.g.visible=vis
+    G.outside.sky.position.copy(saved)
+    return data.split(',')[1]
+  }""",view)
+  assert len(img)>5000
+  if P:(P/('matched-'+label+'-'+view+'.jpg')).write_bytes(base64.b64decode(img))
+  log('matched',label,view,len(img))
+cases.update(before=lambda s:matched(s,True),after=matched)
+
+def continuity(s):
+ # Browser-only provider fixture. No external tile requests, private photos
+ # or user-selected acceptance sites. Exercise real canvas input and Worker.
+ gate=['fast'];seen=[];held=[];geometry=[]
+ def paint(r,level=None):
+  z=r.request.url.split('/')[-3]
+  if level=='fail':return r.fulfill(status=503)
+  r.fulfill(content_type='image/svg+xml',body=f'<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#98c7b2"/><path d="M0 0L256 256M0 256L256 0" stroke="white" stroke-width="6"/><text x="30" y="30">Raster test {z}</text></svg>')
+ def raster(r):
+  seen.append(r.request.url)
+  if gate[0]=='hold' and not held:return held.append(r)
+  paint(r,gate[0])
+ def extract(r):
+  geometry.append(r.request.url)
+  return r.fulfill(headers={'access-control-allow-origin':'*'},content_type='application/x-protobuf',body=base64.b64decode('GiB4AgoIYnVpbGRpbmcSDxgDIgsJZGQaACQkAAAjDyiAIA=='))
+ s.p.route('https://tile.openstreetmap.org/**',raster)
+ s.p.route('https://tiles.openfreemap.org/**',extract)
+ s.main('/');s.click('#globe');s.at('#expandMap:enabled').wait_for()
+ delay=s.p.wait_for_timeout
+ def coverage(build=True):
+  return s.at('#atlasCoverage' if build else '#browseCoverage').text_content().rstrip(' ·')
+ def band():return s.at('#atlasScale').text_content()
+ def pos():return s.at('#atlasCoords').text_content()
+ def wait(build=True):
+  until(s,"document.getElementById("+json.dumps('atlasCoverage' if build else 'browseCoverage')+").textContent.startsWith('OpenStreetMap')")
+  delay(160)
+ def move(dx,dy=0,pinch=1):
+  box=s.at('#plan').bounding_box()
+  a,b=box['x']+box['width']*.5,box['y']+box['height']*(.5 if pinch!=1 else .64)
+  assert s.e('([x,y])=>document.elementFromPoint(x,y)?.id==="plan"',[a,b]),(a,b)
+  if pinch!=1 or s.mobile:
+   ctrl=s.ctx.new_cdp_session(s.p)
+   for i in range(7):
+    k=i/6;spread=63*(1+(pinch-1)*k)
+    pts=[dict(x=a+dx*k+j*spread,y=b+dy*k,id=idx+1) for idx,j in enumerate([-1,1] if pinch!=1 else [0])]
+    ctrl.send('Input.dispatchTouchEvent',{'type':'touchStart' if not i else 'touchMove','touchPoints':pts})
+   ctrl.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]})
+   ctrl.detach()
+  else:
+   s.p.mouse.move(a,b);s.p.mouse.down();s.p.mouse.move(a+dx,b+dy,steps=6);s.p.mouse.up()
+  delay(300)
+ wait(False)
+ pt='55.5500000, 12.9200000'
+ s.click('#findMap');s.at('#query').fill(pt);s.click(s.at('#suggestions button').first)
+ s.at('#selectedPoint').wait_for()
+ delay(320);wait(False)
+ for i in range(5):s.click('#minus')
+ delay(475);wait(False)
+ old=len(seen)
+ for _ in range(3):move(157);wait(False)
+ assert len(seen)>old,('browse failed to settle',old,len(seen))
+ for _ in range(3):move(-157);wait(False)
+ s.click('#expandMap');s.at('#creatorMap[open]').wait_for();s.at('#serviceState').wait_for(state='hidden')
+ wait()
+ assert s.at('#pinCoords').text_content()==pt
+ s.button('Clear');s.at('#pinButton').wait_for()
+ # From the identical location, repeat the same range with and without a pin.
+ for pinned in [False,True]:
+  choose(s,pt)
+  if not pinned:s.button('Clear')
+  delay(330);wait()
+  for turn in range(2):
+   bands=[]
+   for i in range(10):
+    delay(230);wait()
+    bands.append(band())
+    assert coverage()=='OpenStreetMap',(coverage(),band())
+    assert max(abs(float(x)-float(y)) for x,y in zip(pos().split(','),pt.split(',')))<.0004,pos()
+    if band()=='1 km' and turn==0:
+     s.shot('zoom-1km-'+('pin' if pinned else 'no-pin'),False)
+     # Cross the rotated Malmö survey boundary and return.
+     start=pos()
+     move(159,62);wait()
+     assert pos()!=start
+     move(-159,-62);wait()
+     assert abs(float(pos().split(',')[1])-12.92)<.0004,pos()
+     if pinned:assert s.at('#pinCoords').text_content()==pt
+    if band()=='5 km':break
+    s.click('#atlasMinus')
+   assert {'200 m','500 m','1 km','2 km'}<=set(bands),bands
+   log('PASS bands',s.device,pinned,turn,bands)
+   for i in range(len(bands)-1):s.click('#atlasPlus')
+   delay(410);wait()
+  if pinned:assert s.at('#pinCoords').text_content()==pt
+  else:assert s.at('#pinCoords').is_hidden()
+ # Real two-finger input in Chromium touch emulation and wheel on desktop.
+ for i in range(3):
+  start=band()
+  if s.mobile:move(0,0,.5)
+  else:
+   box=s.at('#plan').bounding_box()
+   s.p.mouse.move(box['x']+box['width']/2,box['y']+box['height']/2)
+   s.p.mouse.wheel(0,277);delay(350)
+  wait();assert band()!=start
+  if s.mobile:move(0,0,2)
+  else:s.p.mouse.wheel(0,-277);delay(340)
+  wait();assert band()==start
+  assert s.at('#pinCoords').text_content()==pt
+ log('PASS repeated pinch / wheel',s.device)
+ # A fresh location cannot receive a stale raster from Malmö. Zoom in so
+ # the prior level covers the full viewport. Delay one tile, then fail it.
+ other='59.9135000, 10.7500000'
+ s.button('60 m');choose(s,other)
+ delay(410);wait()
+ pick_mode(s,'area')
+ old=len(seen)
+ gate[0]='hold';s.click('#atlasPlus');delay(1100)
+ assert len(held)==1 and len(seen)>old+1,(len(held),len(seen),old)
+ assert coverage()=='OpenStreetMap' and s.at('#atlasFallback').is_hidden()
+ assert s.at('#pinCoords').text_content()==other
+ prior=(pos(),band(),s.at('#siteInfo').text_content())
+ s.shot('held-level',False)
+ paint(held.pop(),'fail');s.at('#tileRetry').wait_for()
+ assert coverage()=='OpenStreetMap'
+ assert 'saved streets' in s.at('#atlasStatus').text_content()
+ gate[0]='fast';s.click('#tileRetry');s.at('#atlasFallback').wait_for(state='hidden')
+ assert (pos(),band(),s.at('#siteInfo').text_content())==prior
+ assert s.at('#kitButton').is_enabled()
+ assert not geometry
+ log('PASS delayed level, missing last tile and retry preserve build choices',s.device)
+ for repeat in range(2):
+  levels=[]
+  for i in range(13):
+   delay(310);wait()
+   assert coverage()=='OpenStreetMap' and s.at('#pinCoords').text_content()==other
+   levels.append(band())
+   if band()=='1 km':
+    move(149,21);wait()
+    move(-149,-21);wait()
+   if band()=='2 km':break
+   s.click('#atlasMinus')
+  assert {'200 m','500 m','1 km','2 km'}<=set(levels),levels
+  assert s.at('#siteInfo').text_content()==prior[2]
+  log('PASS off-city bands',s.device,levels)
+  for i in range(len(levels)-1):s.click('#atlasPlus')
+  delay(450);wait()
+ gate[0]='fail'
+ choose(s,'55.5500000, 12.9180000');s.at('#tileRetry').wait_for()
+ for i in range(10):
+  delay(270)
+  log('offline fallback',coverage(),band())
+  assert 'Installed' not in coverage()
+  if band()=='1 km':s.shot('regional-offline',False)
+  if band()=='5 km':break
+  s.click('#atlasMinus')
+ choose(s,'64.2655300, -21.6875400');s.button('36 m')
+ s.at('#tileRetry').wait_for();delay(260)
+ assert coverage()=='Coordinates',coverage()
+ assert 'unavailable' in s.at('#atlasStatus').text_content()
+ s.shot('coordinates-only',False)
+ target='64.2655700, -21.6876000'
+ s.click('#atlasCoordinates');s.at('#buildLat').fill(target.split(', ')[0]);s.at('#buildLon').fill(target.split(', ')[1]);s.button('Place pin')
+ delay(290)
+ pick_mode(s,'area')
+ fallback=(pos(),band(),s.at('#pinCoords').text_content(),s.at('#siteInfo').text_content())
+ gate[0]='fast';s.click('#tileRetry');wait()
+ assert (pos(),band(),s.at('#pinCoords').text_content(),s.at('#siteInfo').text_content())==fallback
+ assert fallback[2]==target
+ assert not geometry
+ pkg=kit(s,'Map check')
+ assert geometry and pkg['selection']==dict(kind='area',lat=64.26557,lon=-21.6876,size=36)
+ log('PASS off-city coordinates, retry, ZIP and checker',s.device,len(seen))
+cases['continuity']=continuity
+
+def pairedCamera(s):
+ # Stage the three legal approach poses in the local test build. Use only
+ # normal mouse/touch input for the interaction. Native touches must arrive
+ # within the existing double tap interval even on software WebGL.
+ import math
+ assert not s.release
+ s.main('/')
+ s.e("""()=>{
+  window.observePair=()=>{
+   const {person,pole,gesture,money}=G.presentation,c=G.camera
+   const at=(p,y)=>c.position.clone().set(p.x,y,p.z)
+   const screen=(p,y)=>at(p,y).project(c).toArray().slice(0,2)
+   const clear=p=>{
+    const v=c.position.clone()
+    G.groundMesh.protect(p.x,1.35,p.z,v)
+    G.hot.malmo.nav.protect(p.x,1.35,p.z,v)
+    return c.position.distanceTo(v)<.005
+   }
+   return {pos:c.position.toArray(),q:c.quaternion.toArray(),money,mode:gesture.kind,active:gesture.active,t:gesture.progress,
+     post:[pole.x,pole.z],aim:screen(pole,2.13),seen:[screen(G.player,1.5),screen(person,1.5),screen(pole,1.55)],
+     clear:clear(G.player)&&clear(person)}
+  }
+  window.takePair=n=>{const a=[];for(let i=0;i<n;i++){
+    G.dt(25)
+    const f=observePair()
+    a.push(f);if(n>128&&f.t>.70&&f.t<.725)break
+  }return a}
+ }""")
+ for name,pose in [('spawn',None),('wall',[-20.23,36.26]),('street',[-22.35,33.64])]:
+  for attempt in range(3):
+   if pose or attempt:
+    if s.at('#dismissMoment').is_visible():s.click('#dismissMoment')
+    s.click('#reset')
+    s.e('G.dt(35,4)')
+    if pose:
+     x,z=s.e('observePair().post')
+     s.e('v=>G.cam(...v)',[*pose,math.atan2(pose[0]-x,pose[1]-z),-.10])
+   u,v=s.e('observePair().aim')
+   p=s.p.viewport_size
+   x,y=round((u+1)*p['width']/2),round((1-v)*p['height']/2)
+   assert s.e("([x,y])=>document.elementFromPoint(x,y)?.id==='view'",[x,y]),(name,x,y)
+   if s.mobile:
+    s.p.touchscreen.tap(x,y);s.p.touchscreen.tap(x,y)
+   else:
+    s.p.mouse.move(x,y);s.p.mouse.click(x,y,button='right')
+   frames=s.e('takePair(182)')
+   if frames[0].get('mode')=='slam':break
+   log('retry input',s.device,name,frames[0].get('mode'))
+  f=frames[-1]
+  assert .70<f['t']<.725,(name,f)
+  s.shot('pair-'+name)
+  frames+=s.e('takePair(76)')
+  active=[q for q in frames if .32<=q['t']<=.785]
+  assert len(active)>35
+  a,b,d=(q[0] for q in f['seen'])
+  gap=abs(a-b)*p['width']/2
+  # 25 ms per sample. Compare the last frame to the steady restored view,
+  # and bound displacement during the return, including the exact end.
+  end=next(i for i,q in enumerate(frames) if not q['active'])
+  delta=max(math.dist(q['pos'],w['pos']) for q,w in zip(frames[end-20:end+1],frames[end-19:end+2]))
+  angle=max(2*math.acos(min(1,abs(sum(x*y for x,y in zip(q['q'],w['q']))))) for q,w in zip(frames[end-20:end+1],frames[end-19:end+2]))
+  log('pair',s.device,name,'clear',sum(q['clear'] for q in active),len(active),'framing',f['seen'],'gap px',round(gap),'max return m/rad',round(delta,3),round(angle,3))
+  assert frames[-1]['money']==1000000 and not frames[-1]['active']
+  assert all(q['clear'] and max(abs(c) for pt in q['seen'] for c in pt)<.91 for q in active),(name,f)
+  assert gap>42 and min(abs(a-d),abs(b-d))*p['width']/2>14,(name,gap,f)
+  assert math.dist(frames[end]['pos'],frames[-1]['pos'])<.025
+  assert delta<.6 and angle<.3,(name,delta,angle)
+  log('PASS paired view',name)
+cases['paired']=pairedCamera
+
+# Independent generation is manual and opt-in. No model usage, account,
+# server storage, developer injection or identity header in either step.
+def handoff(s):
+ if not s.release:raise ValueError('Use release:handoff to export the game bytes unchanged.')
+ point=os.environ['PIN']
+ enterMap(s)
+ s.at('#serviceState').wait_for(state='hidden')
+ choose(s,point)
+ until(s,'document.querySelector("#pinCoords").innerText==='+json.dumps(point))
+ pick_mode(s,'area')
+ assert '36 × 36' in s.at('#siteInfo').inner_text()
+ result=kit(s,save_to=os.environ['KIT_OUT'])
+ assert result['selection']['size']==36
+ assert result['format']=='base-reality.place/3' and result['street']['version']==3
+ log('PASS real signed-out Map export',result['name'])
+def returned(s):
+ import hashlib
+ raw=Path(os.environ['RETURN_FILE']).read_bytes()
+ pkg=json.loads(raw)
+ enterMap(s)
+ attempt(s,raw,False)
+ s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=230000)
+ s.ready()
+ assert 'Review' in s.at('#buildBadge').inner_text()
+ log('unchanged upload',hashlib.sha256(raw).hexdigest(),pkg['selection'],pkg.get('basis'))
+ s.shot('generated-arrival')
+ if not s.release:
+  assert s.e('G.created.current.pkg')==pkg
+  path=step(s,'w',10 if s.mobile else 17)
+  log('movement',path[0],path[-1],s.e('G.status()'))
+  assert sum((u-v)**2 for u,v in zip(path[0],path[-1]))>.5
+  s.shot('generated-walk')
+ assert not s.bad
+ log('PASS signed-out unchanged return',s.device)
+cases.update(handoff=handoff,returned=returned)
+
+if __name__=='__main__':
+ with sync_playwright() as pw:
+  worker=Worker()
+  try:
+   app=instrument()
+   browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM') or shutil.which('chromium'),args=['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader','--disable-accelerated-2d-canvas','--disable-gpu-rasterization','--disable-dev-shm-usage','--enable-webgl','--js-flags=--max_old_space_size=2280'])
+   run()
+   browser.close()
+  finally:worker.close()

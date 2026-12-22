@@ -1,0 +1,39 @@
+:root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#0b1c22;color:#e8f4f3;--line:#29434a;--mint:#8ff2cf}*{box-sizing:border-box}main{max-width:1120px;padding:1.6rem clamp(1rem,4vw,3rem) 5rem;margin:auto}strong{font-weight:680}nav,form,.row,.links{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}nav,.row{justify-content:space-between;border-bottom:1px solid var(--line);padding:.9rem 0}nav span,p,small,label{color:#aac2c7}h1{font-size:clamp(2rem,7vw,3.8rem);letter-spacing:-.055em;margin:1.6rem 0 0}h2{font-size:1.45rem;letter-spacing:-.035em;margin:2.5rem 0 .45rem}p{margin:0 0 1.15rem;max-width:75ch}form{align-items:flex-end}button,a,input{font:600 .92rem/1.25 system-ui;color:var(--mint);background:#19353d;border:1px solid #30535a;padding:.7rem 1rem;border-radius:.65rem;text-decoration:none;cursor:pointer}button:hover,a:hover{background:#31505a}button:disabled{opacity:.5}input{display:block;color:white;margin-top:.3rem;max-width:100%}form button,nav a{background:var(--mint);color:#082024}nav a:hover,form button:hover{background:#aaffeb}.remove{color:#ffafa2}.table{overflow:auto}table{border-collapse:collapse;min-width:100%}td,th{padding:.75rem;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}th{color:#8edbcf;font-size:.86rem}#stats,#sharing,#engagement{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:.8rem;margin:1.4rem 0}.metric{border:1px solid var(--line);background:#132a32;padding:1rem;border-radius:.85rem;color:#bccecf}.metric b{display:block;font-size:2rem;color:#effffd}.bar{height:.52rem;border-radius:1rem;background:#20404a;margin:.35rem 0 1rem}.bar div{height:100%;background:var(--mint);border-radius:1rem}.row strong{display:block}.row p{margin:0;font-size:.91rem}.links{gap:.4rem}.links>*{padding:.65rem .82rem}small{font-size:.875rem}.bad{color:#ffafa2}#message{margin:.5rem 0 1rem}
+#artwork{margin:1rem 0 2rem;border:1px solid var(--line);border-radius:1rem;background:#11262f;padding:1rem}
+#artwork h2{margin-top:0}
+#artwork input{width:100%;margin-bottom:1rem}
+#artwork button{background:var(--mint);color:#082526}
+#artStatus{margin:.65rem 0 0}
+#artPair{display:grid;grid-template-columns:1.55fr 1fr;gap:12px}
+#artPair img{display:block;width:100%;height:clamp(140px,30vw,290px);object-fit:contain;background:#07161e;border-radius:.5rem}
+#artPair small{display:block;margin-bottom:.5rem}
+
+.live{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;align-items:center;margin:1.2rem 0;padding:1rem 1.2rem;background:#113635;border:1px solid #29605c;border-radius:1rem}
+.live div{display:flex;align-items:center;gap:.6rem;font-weight:650;color:var(--mint)}
+.live strong{font-size:2rem;font-variant-numeric:tabular-nums}
+.live small{flex:1 1 270px;color:#c1dad8}
+#discovery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,315px),1fr));gap:1rem 2rem}
+#discovery small{float:right;padding-left:6px}
+#discovery .bar{margin-top:5px}
+
+#controlsReport .table{border:1px solid var(--line);border-radius:14px;background:#10262d;margin:0 0 12px}
+#controlsReport th,#controlsReport td{text-align:right;font-variant-numeric:tabular-nums}
+#controlsReport tr:last-child td{border-bottom:0}
+#controlsReport tr>:first-child{text-align:left;position:sticky;left:0;background:#10262d;font-weight:650}
+#controlsReport th,#controlsReport tr>th:first-child{background:#17363d}
+#controlsReport small{display:block;max-width:85ch}
+
+#loopMetrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:.8rem;margin:1.2rem 0}
+#loopMetrics .metric:first-child{background:#113534;border-color:#276659}
+#loopMetrics .metric:first-child b{color:var(--mint)}
+#firstMinutes h3{margin:1.7rem 0 .45rem}
+#firstMinutes .table{border:1px solid var(--line);border-radius:14px;background:#10262d;margin:.8rem 0}
+#firstMinutes th,#firstMinutes td{text-align:right;font-size:.88rem;font-variant-numeric:tabular-nums}
+#firstMinutes tr>:first-child{text-align:left;position:sticky;left:0;background:#10262d;box-shadow:1px 0 var(--line)}
+#firstMinutes th,#firstMinutes tr>th:first-child{background:#17363d}
+#firstMinutes tr:last-child td{border-bottom:0}
+#firstMinutes tr:nth-child(2){font-weight:650;color:var(--mint)}
+#firstMinutes td small{display:block;font-size:.78rem}
+#firstMinutes details{margin-top:1rem}
+#firstMinutes summary{cursor:pointer;color:var(--mint);margin-bottom:.65rem}
+#firstMinutes .loopNote{font-size:.875rem;max-width:90ch}

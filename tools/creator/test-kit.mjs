@@ -1,0 +1,134 @@
+// The returned file is the only artifact a real creator needs to bring back.
+import './test-map.mjs'
+import Pbf from 'pbf'
+import {pinRing,pinChoices,buildingOf} from '../../src/creator/picker.js'
+import assert from 'node:assert/strict'
+import {readFileSync as file,mkdtempSync,writeFileSync,rmSync} from 'node:fs'
+import {gunzipSync as unpack} from 'node:zlib'
+import {execFileSync as run} from 'node:child_process'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {makeKit,engines,collectMap} from '../../src/creator/kit.js'
+import {siteFor} from '../../src/creator/site.js'
+import {checkPackage} from '../../src/creator/contract.js'
+import {sampleSelections} from '../../src/creator/examples.js'
+import {library} from '../../src/creator/library.js'
+const atlas=JSON.parse(unpack(file('src/creator/registry.gz'))),context=JSON.parse(unpack(file('src/creator/context.gz')))
+const core={source:file('src/creator/contract.js','utf8'),license:file('LICENSE','utf8')}
+for(const [id,m] of Object.entries(library())){
+  const tri=m.parts.reduce((n,p)=>n+({box:12,orb:80,drum:48,gable:8})[p.shape],0)
+  assert(tri<=m.triangles,id+' over budget')
+}
+const previous=globalThis.fetch
+globalThis.fetch=()=>{throw Error('offline test')}
+const cwd=mkdtempSync(join(tmpdir(),'br-kit-'))
+try{
+  const fallback=JSON.parse(unpack(file('src/city-maps.gz')))
+  const [,,,lon,lat]=fallback.NYC.row
+  const area=siteFor(atlas,{kind:'area',lon,lat,size:60})
+  const map=await collectMap(area,atlas,context,[],[],fallback)
+  assert(map.vectors.length>10&&map.vectors.some(v=>v.geometry==='street centreline')&&map.vectors.every(v=>v.extract==='NYC'))
+  assert.equal(map.lookup,'local')
+  // A tiny OpenMapTiles-format feature, including an unapproved tag. It is
+  // deliberately a sparse response rather than a failed lookup.
+  const p=new Pbf()
+  p.writeMessage(3,(_,layer)=>{
+    layer.writeVarintField(15,2);layer.writeStringField(1,'building')
+    layer.writeMessage(2,(_,f)=>{
+      f.writePackedVarint(2,[0,0,1,1])
+      f.writeVarintField(3,3);f.writePackedVarint(4,[9,4096,4096,26,0,36,36,0,0,35,15])})
+    layer.writeStringField(3,'name');layer.writeStringField(3,'private')
+    for(const text of ['Library','excluded'])layer.writeMessage(4,(_,val)=>val.writeStringField(1,text))
+    layer.writeVarintField(5,4096)
+  })
+  const tile=p.finish(),x=4.5*360/16384-180,y=Math.atan(Math.sinh(Math.PI*(1-2*8192.5/16384)))*180/Math.PI
+  const sample=siteFor(atlas,{kind:'area',lon:x,lat:y,size:36})
+  globalThis.fetch=async(path,opts)=>{
+    assert.equal(path,'https://tiles.openfreemap.org/planet/latest/14/4/8192.pbf')
+    assert.equal(opts.referrerPolicy,'origin')
+    assert.equal(opts.credentials,'omit')
+    return new Response(tile)
+  }
+  const parsed=await collectMap(sample,atlas,context,[],[])
+  assert.equal(parsed.lookup,'openfreemap')
+  assert.equal(parsed.vectors.length,1)
+  assert.equal(parsed.sparse,true)
+  assert.equal(parsed.vectors[0].tags.name,'Library')
+  assert(!JSON.stringify(parsed).includes('excluded'))
+  for(const reply of [()=>Response.json({error:'invalid'}),()=>new Response(tile,{status:503}),()=>new Response(new Uint8Array([4])),
+    ()=>new Response(null,{status:204}),()=>{throw Error('network')}]){
+    globalThis.fetch=async()=>reply()
+    const failed=await collectMap(sample,atlas,context,[],[])
+    assert.equal(failed.lookup,'unavailable')
+    assert.equal(failed.sparse,null)
+    assert.equal(failed.vectors.length,0)
+  }
+  let requested=0
+  globalThis.fetch=async()=>++requested===1?new Response(tile):new Response(null,{status:404})
+  const partial=await collectMap(siteFor(atlas,{kind:'area',lon:0,lat:0,size:36}),atlas,context,[],[])
+  assert.equal(requested,2)
+  assert.equal(partial.lookup,'unavailable')
+  assert.equal(partial.sparse,null)
+  assert.equal(partial.vectors.length,0)
+  globalThis.fetch=()=>{throw Error('offline test')}
+  console.log('PASS local extract, real sparse vs failed geometry, incomplete tiles, data allowlist')
+  const marks={extension:[],interior:[],infill:[]}
+  for(const [city,c] of Object.entries(atlas.cities)){
+    for(const [kind,records] of [['extension',c.extensions],['interior',c.doors],['infill',c.pads]]){
+      for(const key of Object.keys(records)){
+        const selection={city,key,kind}
+        const site=siteFor(atlas,selection)
+        marks[kind].push({selection,ll:kind==='extension'?site.geo[0]:site.mark})
+      }
+    }
+  }
+  for(const k of ['extension','interior'])assert.equal(pinChoices(atlas,marks,[],sample.mark,36,k).items.length,0)
+  const remote=pinChoices(atlas,marks,[],sample.mark,36,'area').site
+  assert.deepEqual(pinRing(sample.mark,36),remote.ring)
+  assert.equal(remote.selection.size,36)
+  assert(!pinChoices(atlas,marks,[remote],sample.mark,36,'area').site)
+  for(const mark of marks.extension){
+    const hit=pinChoices(atlas,marks,[],mark.ll,36,'extension')
+    assert.deepEqual(hit.items[0].site.selection,mark.selection)
+    assert(!pinChoices(atlas,marks,[hit.items[0].site],mark.ll,36,'extension').items.some(item=>item.d===0))
+  }
+  const building=siteFor(atlas,sampleSelections['turning-torso'])
+  assert(buildingOf(building,context).length>3)
+  assert.equal(pinChoices(atlas,marks,[],building.mark,36,'interior').items[0].site.entry.slot,building.entry.slot)
+  const pad=siteFor(atlas,sampleSelections['garden-radio'])
+  assert.equal(pinChoices(atlas,marks,[],pad.mark,36,'area').items[0].site.key,pad.key)
+  console.log('PASS exact pin footprint, occupied areas, no remote sites, all',marks.extension.length,'edges, real door and infill')
+  for(const [name,selection] of Object.entries(sampleSelections)){
+    const site=siteFor(atlas,selection)
+    const map=await collectMap(site,atlas,context,[],[['Húsavík',-17.35,66.04]])
+    if(site.city)assert(map.solids.length+map.roads.length>0)
+    else assert(map.lookup==='unavailable'&&map.sparse===null&&map.towns.length)
+    const bytes=makeKit({site,atlas,core,map,engine:engines[0],deadline:'22 Dec 2026 18:00',name})
+    writeFileSync(join(cwd,'kit.zip'),bytes)
+    run('python3',['-m','zipfile','-e','kit.zip','.'],{cwd})
+    const instructions=file(join(cwd,'START.md'),'utf8')
+    assert(instructions.includes('Astra 6.3 Persistent')&&instructions.includes('22 Dec 2026 18:00'))
+    assert.equal(file(join(cwd,'contract.mjs'),'utf8'),core.source)
+    for(const id of ['street','interactive','interior','animation','work']){
+      const p=id==='work'?['work.json']:['examples/'+id+'.json','examples/'+id+'.site.json']
+      run(process.execPath,['finish.mjs',...p],{cwd})
+      const read=f=>JSON.parse(file(join(cwd,f)))
+      const verified=checkPackage(read('place.br.json'),id==='work'?site:read(p[1]),false)
+      assert.equal(verified.repairs.length,0)
+    }
+    if(name==='turning-torso'){
+      const original=JSON.parse(file(join(cwd,'work.json')))
+      const edit={id:'creator-room',rev:9}
+      const zip=makeKit({site,atlas,core,map,engine:engines[1],deadline:'22 Dec 2026 18:00',name,original,edit})
+      writeFileSync(join(cwd,'kit.zip'),zip)
+      run('python3',['-m','zipfile','-e','kit.zip','.'],{cwd})
+      run(process.execPath,['finish.mjs'],{cwd})
+      const out=JSON.parse(file(join(cwd,'place.br.json')))
+      assert.deepEqual(out,{...original,update:{id:edit.id,revision:9}})
+      assert.throws(()=>checkPackage(original,JSON.parse(file(join(cwd,'site.json')))),/base revision/)
+      assert(file(join(cwd,'START.md'),'utf8').includes('Fable 5.2'))
+      console.log('PASS offline portable update and alternate assistant option')
+    }
+    console.log('PASS',name,'standalone kit and 4 examples',bytes.length,'bytes')
+  }
+}finally{globalThis.fetch=previous;rmSync(cwd,{recursive:true,force:true})}

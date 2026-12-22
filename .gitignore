@@ -1,0 +1,7 @@
+node_modules
+dist/
+.openai/
+.env*
+worker/owner.sha256
+**/photo-review.json
+__pycache__/

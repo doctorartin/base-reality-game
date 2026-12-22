@@ -1,0 +1,19 @@
+{
+  "name": "base-reality",
+  "version": "34.0.0",
+  "dependencies": {
+    "@mapbox/vector-tile": "2.0.4",
+    "esbuild": "0.25.12",
+    "pbf": "4.0.1",
+    "three": "0.180.0"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "mkdir -p dist && cp web/* dist/ && cp node_modules/three/LICENSE dist/three-license.txt && esbuild src/game.js --loader:.gz=binary --loader:.zip=binary --loader:.md=text --loader:.webp=dataurl --loader:.svg=dataurl --bundle --minify --outfile=dist/game.js && node tools/build-worker.mjs",
+    "test": "node verify.mjs && python tools/verify-photo-gate.py && node tools/verify-expansion.mjs && node tools/verify-original.mjs && python tools/verify-paint.py && node tools/verify-v16.mjs && node tools/verify-stockholm.mjs && node tools/verify-interactions.mjs && node tools/verify-game.mjs && node tools/verify-v17.mjs && node tools/verify-v18.mjs && node tools/verify-v19.mjs && node tools/verify-v20.mjs && node tools/verify-v23.mjs && node tools/verify-loop.mjs && node tools/verify-stunt.mjs",
+    "test:creator": "node tools/creator/test.mjs && node tools/creator/test-kit.mjs && node tools/creator/street-test.mjs",
+    "test:creator:preview": "node tools/creator/test-preview.mjs",
+    "test:launch": "node tools/verify-launch.mjs",
+    "dev": "node tools/dev.mjs"
+  }
+}

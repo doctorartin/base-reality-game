@@ -1,0 +1,23 @@
+{
+  "windows":[1,36,{
+    "building":["int",0,1],"edge":["int",-1,63],"floor":["int",-1,8],
+    "centres":["list",0,56,["num",0.01,0.99]],
+    "width":["num",0.22,0.96],"height":["num",0.32,0.89],"rise":["num",0,0.45],
+    "panes":["int",1,5],"transom":["num",0,0.85],"frame":"color","trim":"color","glass":"color"
+  }],
+  "paths":[1,48,{
+    "kind":["enum","asphalt","setts","slabs","tactile","zebra","line","dash","cycle","drain","tile0","tile1","tile2","tile3"],
+    "width":["num",0.06,9],"color":"color","path":["list",2,18,"point"]
+  }],
+  "objects":[0,32,{
+    "kind":["enum","crossing","stop","signal","cycle","rail","bollard","panel0","panel1","panel2","panel3"],
+    "at":"point","yaw":["num",-360,360],"height":["num",0.4,6],"width":["num",0.1,4]
+  }],
+  "assets":[0,14,{
+    "at":"point","yaw":["num",-360,360],
+    "parts":["list",1,32,["tuple",["num",-2,2],["num",0,6],["num",-2,2],["num",0.02,4],["num",0.02,5],["num",0.02,4],["num",-90,90],"color"]]
+  }],
+  "tiles":[0,4,{
+    "base":"color","polygons":["list",1,32,["tuple","color",["list",3,24,["tuple",["num",0,100],["num",0,100]]]]]
+  }]
+}
