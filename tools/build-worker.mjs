@@ -1,3 +1,4 @@
+import {portable} from './creator/portable.mjs'
 import {execFileSync} from 'node:child_process'
 import {readFileSync as file,writeFileSync,mkdirSync,cpSync,existsSync} from 'node:fs'
 import {createHash} from 'node:crypto'
@@ -35,6 +36,14 @@ for(const f of ['index.html','game.js','style.css','three-license.txt','admin.ht
  const body=file('dist/'+f,'utf8')
  assets['/'+f]=[mime,body,'"'+createHash('sha256').update(body).digest('hex')+'"']
 }
+// Optional, local recordings for the owner review. No media or review routes
+// in a normal build, the game bundle, the Builder Kit or a production deploy.
+if(preview&&process.env.BR_CHARACTER_PROOF){
+  for(const [route,name,mime] of [['/people','index.html','text/html'],['/people.js','view.js','text/javascript']]){
+    const body=file(process.env.BR_CHARACTER_PROOF+'/'+name,'utf8')
+    assets[route]=[mime,body,'"'+createHash('sha256').update(body).digest('hex')+'"']
+  }
+}
 const source=JSON.parse(execFileSync('python3',['tools/source.py'],{maxBuffer:12*1024*1024}))
 // The same verified Neptunigatan package already ships in game.js. Reuse
 // that range like source.zip instead of duplicating 969 KB in the Worker.
@@ -54,7 +63,7 @@ if(!preview&&existsSync('worker/approved-places.json')){
   atlas.approved=JSON.parse(file('worker/approved-places.json','utf8'))
   atlas.approved.items.find(p=>p.id==='emporia-entrance').package=JSON.parse(file('worker/emporia.br.json','utf8'))
 }
-atlas.kit={source:file('src/creator/contract.js','utf8'),license:file('LICENSE','utf8')}
+atlas.kit={source:portable,license:file('LICENSE','utf8')}
 // A reviewed subset of the same allowlist as /source.zip. No Git token,
 // user state, authoring account, private photography or publishing API.
 const reviewed=new Set(file('tools/source-files.txt','utf8').split('\n'))
@@ -64,9 +73,26 @@ const reference=['malmo/facades','malmo/addresses','malmo/roofs','malmo/access',
   'motion','interaction','ride','boarding','evasion','prop-play','creator/living','creator/street-scene',
   'creator/scene','creator/cladding','creator/horizon','creator/surround','creator/survey','creator/contours','creator/decks','creator/furniture','creator/directions','creator/native-plan','creator/contract','creator/site','creator/runtime','creator/street-surfaces',
   'malmo/model','malmo/detail','malmo/housing','malmo/parking','stockholm/model','stockholm/streets',
-  'commuter','commuter-finish','seat','entrances','central/crowd-pass','game']
+  'commuter','commuter-finish','seat','entrances','central/crowd-pass','game',
+  'creator/construction','creator/window-rows','creator/house','rooms/balconies','rooms/break-ring','rooms/cut-volume',
+  'rooms/deformation','rooms/slab-breaks','rooms/envelope','rooms/legacy','rooms/shell-view','play/line-range','play/facade-lines','play/roof-lines',
+  'malmo/torso-profile','creator/occupancy','rooms/facade','rooms/city','rooms/walk-in','rooms/levels','rooms/level-plan',
+  'rooms/shoulder-camera','lift-picker','ledges','parapets','play/roof-pickups',
+  'rooms/level-art','rooms/surfaces','rooms/surface-art','rooms/surface-cuts','rooms/fracture','rooms/fragments','car-flare','rooms/strike-ray','rooms/contacts',
+  'play/catalog','play/placement','play/creator-routes','play/coast','play/counter-plan','play/rules',
+  'daily','crowd','station-locals','human/contact','human/falls','human/grip','human/groom','human/identity','human/impact','human/notice','human/recovery','human/routines','human/state','human/surface','human/traverse','human/wardrobe']
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
 atlas.kit.basis={source:source.hash,renderer:digest(assets['/game.js'][1]),schema:digest(atlas.kit.source)}
+if(preview){
+  const {guide}=await import('./play/guide.mjs')
+  const body=guide(process.env.BR_PLAY_COVER)
+  assets['/play']=['text/html',body,'"'+digest(body)+'"']
+}
+if(preview&&process.env.BR_ROOM_PROOF){
+  const {tour}=await import('./rooms/guide.mjs')
+  for(const [route,mime,body] of tour(process.env.BR_ROOM_PROOF,atlas.kit.basis))
+    assets[route]=[mime,body,'"'+digest(body)+'"']
+}
 {
   const {survey}=await import('./creator/district-sample.mjs')
   const {sample,site}=survey()
@@ -81,6 +107,10 @@ atlas.kit.reference=Object.fromEntries(reference.map(k=>{
   if(!reviewed.has(name))throw Error('Reference not reviewed for source export: '+name)
   return [name,file(name,'utf8')]
 }))
+for(const doc of ['docs/characters.md','docs/creator-occupancy.md']){
+  if(!reviewed.has(doc))throw Error('Missing reviewed reference '+doc)
+  atlas.kit.reference[doc]=file(doc,'utf8')
+}
 atlas.kit.hashes=Object.fromEntries(['index.html','style.css','game.js'].map(f=>[f,digest(assets['/'+f][1])]))
 atlas.kit.hashes.registry=digest(file('src/creator/registry.gz'))
 // The web host can wrap HTML or vary a cached document. Export signed-out,

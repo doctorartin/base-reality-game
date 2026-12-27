@@ -60,7 +60,7 @@ function el(id){
 globalThis.window=globalThis
 URL.createObjectURL=()=> 'blob:https://game.invalid/'+crypto.randomUUID();URL.revokeObjectURL=()=>{}
 globalThis.self=globalThis;globalThis.createImageBitmap=async()=>({width:256,height:256,close(){}})
-Object.assign(globalThis,{innerWidth:390,innerHeight:844,devicePixelRatio:1,location:new URL('https://game.invalid/?area=MMA-REACH-NEPTUNIGATAN-1'),Image:class{},history:{replaceState(){}},addEventListener(){},dispatchEvent(){},requestAnimationFrame:cb=>frames.push(cb),document:{body:el('body'),documentElement:el('html'),createElement:n=>el(n+Math.random()),getElementById:el,addEventListener(){},querySelector:s=>el(s.slice(1)),querySelectorAll:()=>[],hidden:false},fetch:async(o,...args)=>String(o.url||o).startsWith('blob:')?new Response('dummy'):(tracked.push(args[0]?.body),Response.json({places:[],signed:false})),matchMedia:()=>el('media')})
+Object.assign(globalThis,{innerWidth:390,innerHeight:844,devicePixelRatio:1,location:new URL('https://game.invalid/?area=MMA-REACH-NEPTUNIGATAN-1'),Image:class{},history:{replaceState(){}},addEventListener(){},dispatchEvent(){},requestAnimationFrame:cb=>frames.push(cb),document:{head:el('head'),body:el('body'),documentElement:el('html'),createElement:n=>el(n+Math.random()),getElementById:el,addEventListener(){},querySelector:s=>el(s.slice(1)),querySelectorAll:()=>[],hidden:false},fetch:async(o,...args)=>String(o.url||o).startsWith('blob:')?new Response('dummy'):(tracked.push(args[0]?.body),Response.json({places:[],signed:false})),matchMedia:()=>el('media')})
 {
  const {playHealth}=await import('../src/play-health.js')
  const signals=[],handlers={}
@@ -95,7 +95,15 @@ globalThis.FakeRenderer=class{
    scene.updateMatrixWorld();camera.updateMatrixWorld();globalThis.scene=scene;globalThis.camera=camera}
  setAnimationLoop(f){globalThis.frame=f}
 }
-let source="import {offerSubmission} from './community.js';import {world as qaWorld} from './shared.js'\n"+fs.readFileSync('src/game.js','utf8').replace('new T.WebGLRenderer','new FakeRenderer').replace('renderer.setAnimationLoop((now)',"globalThis.qa={get interaction(){return interaction},pavements,get north(){return north},get stockActive(){return stockActive},camera,stockholmFloor,arriveStockholm,leaveStockholm,offerSubmission,qaWorld,dodge,input,gaze,aim(a){pitch=a},get armor(){return armor},mount(x,z){const level=groundMesh.roofAt(x,z,24)+.055;high={x,z,level,yaw:0,supports:(u,v)=>groundMesh.tread(u,v,level)!=null};player.rooftop=true;Object.assign(player,{x,z,level});hook.mount(high);displayYaw=yaw=0},lowerStep,vista,seat,gesture,objects,get prop(){return selectedProp},drains,groundMesh,dog,dogWalker,get pet(){return pet},streetFX,get pipe(){return pipe},safeStep,keys,vault,reticle,hook,props,toys,vistaFX,reactions,balance,get near(){return near},get inspect(){return inspect},get lens(){return lens},player,outside,map,doors,vehicle,get roof(){return high},get trip(){return trip},get plan(){return sitePlan},get hp(){return hp},get member(){return editing},get inside(){return inside},get room(){return room},warp(x,z,angle){Object.assign(player,{x,z,angle:angle+Math.PI});displayYaw=yaw=angle},get pickup(){return pickup},get route(){return routeFocus},get target(){return doorway}};renderer.setAnimationLoop((now)").replace('await contributions({resolve:', 'await contributions(globalThis.publishHooks={resolve:').replace('start().catch','globalThis.started=start().catch')
+let source="import {offerSubmission} from './community.js';import {world as qaWorld} from './shared.js'\n"+fs.readFileSync('src/game.js','utf8').replace('new T.WebGLRenderer','new FakeRenderer').replace('renderer.setAnimationLoop((now)',"globalThis.qa={get interaction(){return interaction},pavements,get north(){return north},get stockActive(){return stockActive},camera,stockholmFloor,arriveStockholm,leaveStockholm,offerSubmission,qaWorld,dodge,input,gaze,aim(a){pitch=a},get armor(){return armor},mount(x,z){const level=groundMesh.roofAt(x,z,24)+.055;high={x,z,level,yaw:0,supports:(u,v)=>groundMesh.tread(u,v,level)!=null};player.rooftop=true;Object.assign(player,{x,z,level});hook.mount(high);displayYaw=yaw=0},lowerStep,get vista(){return hatchGear.item},seat,gesture,objects,get prop(){return selectedProp},drains,groundMesh,dog,dogWalker,get pet(){return pet},streetFX,get pipe(){return pipe},safeStep,keys,vault,reticle,hook,props,toys,vistaFX,reactions,balance,get near(){return near},get inspect(){return inspect},get lens(){return lens},player,outside,map,doors,vehicle,get roof(){return high},get trip(){return trip},get plan(){return sitePlan},get hp(){return hp},get member(){return editing},get inside(){return inside},get room(){return room},warp(x,z,angle){Object.assign(player,{x,z,angle:angle+Math.PI});displayYaw=yaw=angle},get pickup(){return pickup},get route(){return routeFocus},get target(){return doorway}};renderer.setAnimationLoop((now)").replace('await contributions({resolve:', 'await contributions(globalThis.publishHooks={resolve:').replace('start().catch','globalThis.started=start().catch')
+const stationRun=process.env.VERIFY_STATION==='1'
+if(stationRun){
+  document.body.dataset.creatorPreview=''
+  location.search='?try=hall'
+  source=source.replace('globalThis.qa={','globalThis.qa={rail,move,get yaw(){return yaw},')
+}
+const gearRun=process.env.VERIFY_GEAR==='1'
+if(gearRun)source=source.replace('globalThis.qa={','globalThis.qa={T,gear,homes,actor,pose,')
 // Supply decoded textures in the synthetic DOM, which has no HTMLImageElement.
 const images={name:'fixture-images',setup(ctx){
  // The legacy map is available only from a local file. Give its store a
@@ -117,6 +125,16 @@ await globalThis.started
 let now=performance.now()
 function tick(n=2){for(let i=0;i<n;i++){now+=70;frames.splice(0).forEach(f=>f(now));frame(now)}}
 tick()
+if(stationRun){
+ const {verifyStation}=await import('./station-input.mjs')
+ await verifyStation({qa,el,tick,tap})
+ process.exit(0)
+}
+if(gearRun){
+ const {verifyGear}=await import('./gear-input.mjs')
+ await verifyGear({qa,el,tick,tap})
+ process.exit(0)
+}
 console.log('started',qa.player.x,qa.player.z,el('street').textContent,qa.outside.people.length,qa.doors.length)
 assert.equal(el('street').textContent,'Neptunigatan')
 assert(qa.outside.people.length>=20)
@@ -268,6 +286,13 @@ const {player,outside,toys,reactions,vistaFX}=qa
    }
    select(p.body);p.detail(true);select(p.body);select(null)
    assert(!face.material.map,'return to low detail')
+   p.detail(true,'portrait')
+   const middle=face.geometry
+   assert(face.material.map&&middle.attributes.uv,'keep the same portrait at street distance')
+   assert(middle.index.array.every(v=>v>=0&&v<middle.attributes.position.count))
+   p.detail(false)
+   assert(middle.index.count<face.geometry.index.count)
+   assert.equal(middle.attributes.position,face.geometry.attributes.position)
    p.detail(far)
  }
  console.log('PASS near/far outline, texture and blink transitions on',models.length,'characters')
@@ -320,6 +345,27 @@ assert.equal(outside.boxes.filter(b=>b.stockProp).length,15)
 {
  const lamp=outside.boxes.find(b=>b.kind==='lamp'&&!b.stockProp&&b.parts?.some(q=>q.head))
  const v=(x,y,z)=>player.g.position.clone().set(x,y,z)
+ const {Raycaster}=await import('three')
+ const cast=new Raycaster(v(lamp.x-1,1.3,lamp.z),v(1,0,0),0,1.4)
+ const before=cast.intersectObject(outside.block)[0]
+ const part=lamp.parts.find(q=>q.attr===before?.object.geometry.attributes.position&&
+   before.face.a>=q.offset&&before.face.a<q.offset+q.src.length/3)
+ assert(part&&!part.head)
+ const original=part.attr,originalArray=original.array.slice(),lo=part.offset*3,hi=lo+part.src.length
+ assert(toys.spark('pop',cast.ray.origin,cast.ray.direction,1.4))
+ assert.equal(toys.result,'prop')
+ assert.notEqual(part.attr,original)
+ assert(!lamp.broken,'a shallow cut must not remove the whole collision')
+ assert.deepEqual(original.array.subarray(0,lo),originalArray.subarray(0,lo))
+ assert.deepEqual(original.array.subarray(hi),originalArray.subarray(hi))
+ tick(2)
+ const next=cast.intersectObject(outside.block)[0]
+ assert(!next||next.distance>before.distance+.015,'the pole surface must recede')
+ el('reset').click();tick(3)
+ assert.equal(part.attr,original)
+ assert.deepEqual(original.array,originalArray)
+ assert(Math.abs(cast.intersectObject(outside.block)[0].distance-before.distance)<1e-5)
+ console.log('PASS local pole recess, shared batch isolation and reset')
  assert(toys.spark('pop',v(lamp.x-1,4.23,lamp.z),v(1,0,0),30))
  assert.equal(toys.result,'glass')
  for(const part of lamp.parts)assert.equal(!!part.disabled,!!part.head)
@@ -462,8 +508,8 @@ const {parkBus}=await import(process.cwd()+'/src/transit.js')
  const bin=outside.boxes.find(b=>b.lid&&b.reward==='armor')
  qa.warp(bin.x,bin.z+1.15,0);tick(3)
  assert(qa.pickup?.bin)
- assert(qa.interaction?.primary.id==='search'&&!qa.interaction.alternate&&el('alternateHint').hidden)
- tap();tick(5);assert(bin.lid.rotation.x<-.2,'bin must open without waiting for a second tap')
+ assert(qa.interaction?.primary.id==='search'&&qa.interaction.alternate.id==='gear:tipBin'&&!el('alternateHint').hidden)
+ await once();tick(5);assert(bin.lid.rotation.x<-.2,'a single tap on the two-action bin must still open it')
  tick(16);assert.equal(qa.armor,60);assert(!qa.pickup?.bin)
  const v=el('view')
  const a={pointerId:6,pointerType:'touch',clientX:87,clientY:604,timeStamp:now}
@@ -520,22 +566,45 @@ const {parkBus}=await import(process.cwd()+'/src/transit.js')
  assert(m.lane.velocity>0)
  const eye=m.mesh.localToWorld(m.mesh.position.clone().set(0,1.12,2))
  const aim=eye.clone().set(0,0,-1).applyQuaternion(m.mesh.quaternion)
+ const {Raycaster}=await import('three')
+ const cast=()=>new Raycaster(m.mesh.localToWorld(eye.clone().set(0,1.12,2)),
+   aim.clone().set(0,0,-1).applyQuaternion(m.mesh.quaternion),0,3)
+ const first=cast().intersectObject(m.mesh)[0],pane=first.object,original=pane.geometry
+ const intact=original.index.array.slice()
+ function through(){
+   const second=cast().intersectObject(pane)[0]
+   assert(!second||second.distance>first.distance+.08,'the first sheet must be open on the same local ray')
+   assert.deepEqual(original.index.array,intact,'shared fleet geometry changed')
+   assert(!m.mesh.getObjectByName('Fractured pane'))
+ }
  assert(toys.spark('pop',eye,aim,30))
  assert.equal(toys.result,'glass')
- const pane=m.mesh.getObjectByName('Fractured pane')
- assert(pane)
- const old=pane.position.clone()
+ assert.notEqual(pane.geometry,original)
+ through()
+ const old=m.mesh.position.clone()
  tick(18)
- assert(pane.position.equals(old))
+ assert(m.mesh.position.distanceTo(old)>.1)
+ through()
  const point=m.mesh.position.clone().set(1.412,.328,3)
  const toward=point.clone().set(0,0,-1).applyQuaternion(m.mesh.quaternion)
  m.mesh.localToWorld(point)
  assert(toys.spark('vista',point,toward,130))
  assert(m.tyres?.has(3),'moving front tyre must detach')
  assert.equal(toys.result,'tyre')
+ through()
+ assert(qa.vehicle.condition(m)<1)
+ for(let i=0;i<60&&qa.vehicle.condition(m)<1;i++)assert(qa.vehicle.repair(m,.1))
+ assert(!m.tyres?.size&&!m.shell)
+ assert.equal(pane.geometry,original)
+ assert(Math.abs(cast().intersectObject(pane)[0].distance-first.distance)<1e-5)
+ tick(18)
+ const again=cast().ray
+ assert(toys.spark('pop',again.origin,again.direction,30))
+ through()
  el('reset').click();tick(3)
- assert(!m.mesh.getObjectByName('Fractured pane'))
- console.log('PASS moving traffic window and wheel hits')
+ assert.equal(pane.geometry,original)
+ assert(Math.abs(cast().intersectObject(pane)[0].distance-first.distance)<1e-5)
+ console.log('PASS moving traffic window, wheel hit, toolkit repair, repeat and reset')
  console.log('PASS traffic, single and double tap boarding, new pedestrian, parked exit, reset')
 }
 {
@@ -562,11 +631,13 @@ const {parkBus}=await import(process.cwd()+'/src/transit.js')
  assert.equal(qa.balance.cash,0)
  console.log('PASS guide, only Trump pays out, no duplicates, reset')
 }
+const {drivingChecks}=await import('./driving-contacts.mjs')
+drivingChecks(qa,()=>{el('reset').click();tick(2)})
 // Test the real bundled chassis and wheel batches on an isolated straight.
 {
  const v=outside.fleet.find(m=>!m.bus&&!m.bike)
  const driver=qa.vehicle
- const wall={x:381,z:500,w:.68,d:12,h:9}
+ const wall={x:415,z:500,w:.68,d:12,h:9}
  outside.boxes.push(wall)
  const startCar=()=>{
   Object.assign(v,{x:345,z:500,angle:0})
@@ -588,8 +659,9 @@ const {parkBus}=await import(process.cwd()+'/src/transit.js')
  el('reset').click();tick(2)
  assert.equal(v.tyres.size,0)
  startCar()
- for(let i=0;i<100;i++)driver.update(.016,0,1)
- assert(driver.speed>16)
+ for(let i=0;i<196;i++)driver.update(.016,0,1)
+ assert(driver.speed>30)
+ wall.x=v.x+9
  const throttle={pointerId:6,pointerType:'touch',clientX:64,clientY:490,timeStamp:now-585}
  el('view').onpointerdown(throttle)
  el('view').onpointermove({...throttle,clientY:420,timeStamp:now-350})
@@ -597,14 +669,69 @@ const {parkBus}=await import(process.cwd()+'/src/transit.js')
  assert.equal(driver.phase,'diving')
  el('view').onpointerup({...throttle,timeStamp:now+170})
  const leave=v.x
- for(let i=0;i<120;i++)driver.update(.016,0,0)
- assert(v.x>leave+3&&!driver.active&&qa.hp===100)
+ let furthest=leave
+ for(let i=0;i<120;i++){driver.update(.016,0,0);furthest=Math.max(furthest,v.x)}
+ assert(furthest>leave+3&&v.x<furthest&&!driver.active&&qa.hp===100,'empty car coasts then recoils without injuring driver on foot')
  assert(v.wrecked,'unoccupied car hits the wall')
  el('reset').click();tick(2)
  startCar()
- for(let i=0;i<200&&driver.active;i++)driver.update(.016,0,1)
- assert(v.wrecked&&qa.hp===0&&!driver.active,'occupied full-speed collision is fatal')
- outside.boxes.pop()
+ let damaged=false
+ for(let i=0;i<570&&driver.active;i++){
+   driver.update(.016,0,1)
+   if(v.tumble){damaged=true;assert(!driver.exit(),'stay seated during the roll')}
+ }
+ assert(v.totaled&&v.wrecked&&qa.hp===10&&!driver.active&&damaged,'occupied catastrophic crash lands, preserves 10 HP and exits')
+ assert(v.mesh.visible&&v.wall.vehicle===v&&v.wear.zones.front,'recognizable front crush remains solid')
+ assert(driver.stats.totaled===1&&driver.stats.parts>0&&driver.stats.shattered>0,'crush, detachment, glass')
+ el('reset').click();tick(2)
+ wall.x=415
+ {
+   const commuter=outside.people.find(p=>p.outfit===6&&!p.guest&&!p.armed)
+   const wasWalking=commuter.walker,bumps=driver.stats.bumps
+   startCar()
+   Object.assign(commuter,{x:361,z:500.2,level:0,action:'',bump:0,angry:false,walker:false})
+   commuter.g.visible=true
+   let airborne=0,steps=0,touch=0,frames=0,vel,afterDebounce
+   let dynamic=false,settled=false,risen=false,follow=0,atRest
+   for(let i=0;i<430;i++){
+     driver.update(.016,0,touch?(driver.speed>.5?-1:0):1)
+     if(!touch&&commuter.bump){
+       touch=i
+       vel=driver.speed
+     }
+     if(!touch)continue
+     // Keep using the actual traffic and reaction updates while the car brakes.
+     reactions.update(.016,true)
+     const r=commuter.ragdoll
+     if(r){
+       frames++
+       airborne=Math.max(airborne,r.hip.y)
+       steps=Math.max(steps,r.solveCount)
+       assert.equal(r.kind,'bump')
+       assert(reactions.impacts.steps<=18)
+       dynamic||=r.driven
+       settled||=r.settled
+       risen||=!!r.plan
+       // Render and gameplay roots must agree, including after the car
+       // debounce. The former .62 s endpoint is only for cheap reactions.
+       assert(Math.hypot(commuter.g.position.x-commuter.x,commuter.g.position.z-commuter.z)<.002)
+       if(!commuter.bump)afterDebounce??=[commuter.x,commuter.z]
+       if(afterDebounce)follow=Math.max(follow,Math.hypot(commuter.x-afterDebounce[0],commuter.z-afterDebounce[1]))
+       if(r.settled&&!r.plan)atRest??=[commuter.x,commuter.z]
+     }
+     if(!r&&i>touch+5)break
+   }
+   console.log('controlled car contact',{touch,vel,steps,airborne,frames,dynamic,follow,atRest})
+   assert(touch&&steps>18&&frames>80&&airborne>1&&!commuter.ragdoll&&!commuter.bump)
+   assert(dynamic&&settled&&risen&&follow>.12&&atRest)
+   assert(Math.hypot(atRest[0]-commuter.x,atRest[1]-commuter.z)<1.7)
+   assert(!commuter.vehicleHit)
+   assert(driver.stats.bumps===bumps+1&&qa.hp===100)
+   commuter.walker=wasWalking
+   el('reset').click();tick(2)
+   console.log('PASS one real car contact, joint motion, post-contact momentum, settle and recovery')
+ }
+ outside.boxes.splice(outside.boxes.indexOf(wall),1)
  el('reset').click();tick(3)
  console.log('PASS tyre detachment and steering, moving exit, coast, empty and occupied collisions')
 }
@@ -680,11 +807,23 @@ for(let i=0;i<9&&!qa.pet;i++){
  qa.warp(qa.dog.position.x+Math.sin(a)*1.44,qa.dog.position.z+Math.cos(a)*1.44,a);tick(2)
 }
 assert(qa.pet&&qa.dog.getObjectByName('Focus contour'))
-if(good==='ranged'){
- await once();tick(11)
- assert(qa.dog.rotation.z>1.5&&outside.people.some(p=>p.angry)&&!qa.pet)
-}else if(good){await once();assert.equal(qa.gesture.kind,'pet');tick(14);assert(walker.dog.wag>0)}
-else {tap();tap(125);assert.equal(qa.gesture.kind,'kick');tick(20);assert(outside.people.some(n=>n.angry))}
+// A tap at screen centre can point at the wall above a low target.
+ // Use the focused action for all three cases, including empty hands.
+ const rail=el('actionHint'),rect=rail.getBoundingClientRect
+ assert(qa.interaction.target===qa.pet)
+ assert.equal(qa.interaction.primary.id,good==='ranged'?'shoot':'pet')
+ if(!good)assert.equal(qa.interaction.alternate.id,'kick')
+ rail.getBoundingClientRect=()=>({left:256,right:380,top:520,bottom:635})
+ try{
+   tap(0,335,551)
+   if(good)await new Promise(r=>setTimeout(r,290))
+   else tap(125,335,551)
+ }finally{rail.getBoundingClientRect=rect}
+ if(good==='ranged'){
+   tick(11)
+   assert(qa.dog.rotation.z>1.5&&outside.people.some(p=>p.angry)&&!qa.pet)
+ }else if(good){assert.equal(qa.gesture.kind,'pet');tick(14);assert(walker.dog.wag>0)}
+ else {assert.equal(qa.gesture.kind,'kick');tick(20);assert(outside.people.some(n=>n.angry))}
 el('reset').click();tick(3)
 }
 el('reset').click();tick(3)
@@ -751,7 +890,11 @@ for(const k of ['bench','pane','tree','lamp','bollard']){
 }
 console.log('PASS both corner platforms, five roof traversals, street props and branch pickup')
 const bats=qa.props.items.filter(a=>a.id==='bat'&&a.home)
-assert.equal(bats.length,5)
+const originalBats=bats.filter(o=>!o.source?.startsWith('find:malmo:street:'))
+assert.equal(originalBats.length,5)
+const placedBats=JSON.parse(fs.readFileSync('src/play/districts.json')).malmo.world.filter(o=>o.kind==='bat')
+assert.equal(bats.length,5+placedBats.length)
+for(const row of placedBats)assert(bats.some(o=>o.x===row.x&&o.z===row.z))
 for(const a of bats)assert(qa.safeStep(a.x,a.z), 'Off street '+a.x+','+a.z)
 for(const a of bats)assert(!outside.boxes.some(b=>!b.broken&&Math.abs(b.x-a.x)<b.w/2+.24&&Math.abs(b.z-a.z)<b.d/2+.24))
 for(const v of [outside.fleet.find(m=>m.bus),outside.fleet.find(m=>!m.bus&&!m.bike)]){
@@ -802,12 +945,42 @@ for(const b of [outside.boxes.find(b=>b.shelter),outside.boxes.find(b=>b.kind===
  origin.set(-6,1.3,10)
  assert(toys.spark('pop',origin,origin.clone().set(0,-1,0)))
  tick(1)
- assert(outside.scene.getObjectByName('Impact chip').visible)
+ assert(!outside.scene.getObjectByName('Impact chip'),'nonbreakable ground must not acquire floating marks')
  assert(outside.scene.getObjectByName('Shot trail').visible)
  tick(12)
  assert(!outside.scene.getObjectByName('Shot trail').visible)
  el('reset').click();tick(3)
  console.log('PASS signs, trees, ground impacts and fading trails')
+}
+{
+ // Both machines share the actual prototype. Stream the edited one out
+ // and in to prove that only its local cut survives.
+ const {Scene,Raycaster,Vector3}=await import('three')
+ const {cargo}=await import('../src/play/cargo.js')
+ const env={scene:new Scene(),boxes:[]},actor={x:0,z:0,level:0}
+ const props=cargo({outside:env,player:actor,pavements:env.boxes})
+ for(const x of [2,6])props.place({id:'vending',x,z:1,yaw:.55})
+ function sync(){props.sync(true);env.scene.updateMatrixWorld()}
+ sync()
+ const [a,b]=env.boxes,source=a.mesh.geometry
+ assert.equal(b.mesh.geometry,source)
+ const origin=a.mesh.localToWorld(new Vector3(.35,.52,1))
+ const direction=new Vector3(0,0,-1).applyQuaternion(a.mesh.quaternion)
+ const probe=()=>new Raycaster(origin,direction).intersectObject(a.mesh)[0]
+ const before=probe()
+ props.hit(a,0,1,7,false,before)
+ assert(!a.broken&&a.mesh.geometry!==source)
+ assert.equal(b.mesh.geometry,source)
+ const depth=probe().distance-before.distance
+ assert(depth>.015)
+ actor.x=97;sync()
+ assert(!a.mesh)
+ actor.x=0;sync()
+ assert(Math.abs(probe().distance-before.distance-depth)<1e-5)
+ props.reset();sync()
+ assert.equal(a.mesh.geometry,source)
+ assert(Math.abs(probe().distance-before.distance)<1e-5)
+ console.log('PASS isolated cargo cut, rotated placement, stream reload and reset')
 }
 const person=outside.people[0]
 person.g.visible=true
@@ -935,8 +1108,21 @@ toDoor('Glasvasen')
 qa.warp(1.34,-.2,0);tick(5)
 assert.equal(qa.route,'lift')
 console.log('lift',qa.route,el('hint').textContent)
-tap();tap(125);assert.equal(qa.gesture.kind,'tag');tick(56)
-assert(qa.room.tagDoor.children.length)
+tap();tap(125);tick(2)
+assert(el('floorPicker').open&&!qa.trip,'a double tap should open stops without riding')
+assert.deepEqual(el('.liftStops').children.map(b=>[b.textContent,b.disabled]),[['Roof',false],['Lobby',true]])
+{
+  const sheet=el('floorPicker'),rect=sheet.getBoundingClientRect
+  sheet.getBoundingClientRect=()=>({left:30,right:350,top:200,bottom:390})
+  const backdrop={target:sheet,clientX:317,clientY:550}
+  sheet.onclick(backdrop)
+  const roofStop=el('.liftStops').children[0]
+  roofStop.onclick({target:roofStop,detail:1})
+  assert(sheet.open&&!qa.trip,'ignore the trailing click of the tap that opened a short list')
+  sheet.onpointerdown(backdrop);sheet.onclick(backdrop)
+  assert(!sheet.open&&!qa.trip,'a new backdrop tap cancels without travelling')
+  sheet.getBoundingClientRect=rect
+}
 qa.warp(1.34,-.2,0);tick(3)
 await once();tick(3)
 assert.equal(qa.trip?.mode,'lift')
@@ -1265,14 +1451,24 @@ console.log('PASS',meshes,'mesh transforms, pitched and flat lift trips, roof re
  }
  // The last arrival is Katarinahissen. Try each pair of entrance pads.
  assert(player.level>35)
+ const pickLanding=()=>{
+   el('stockLift').onclick({detail:1})
+   el('stockLift').onclick({detail:2})
+   assert(el('floorPicker').open)
+   const buttons=el('.liftStops').children
+   assert.equal(buttons.length,2)
+   assert.equal(buttons.filter(b=>b.disabled).length,1)
+   buttons.find(b=>!b.disabled).click();tick(2)
+   assert(!el('floorPicker').open)
+ }
  const changeFloor=()=>{
    assert(!el('stockLift').hidden)
    el('stockLift').click();tick(2)
  }
- changeFloor();assert.equal(player.level,0)
+ pickLanding();assert.equal(player.level,0)
  changeFloor();assert(player.level>35)
  qa.warp(S-236.57,S+1613.9,0);tick(2)
- changeFloor();assert.equal(player.level,0)
+ pickLanding();assert.equal(player.level,0)
  changeFloor();assert(player.level>35)
  assert(qa.arriveStockholm(stops[3]))
  qa.keys.add('KeyW');tick(145);qa.keys.delete('KeyW')
@@ -1287,4 +1483,45 @@ console.log('PASS',meshes,'mesh transforms, pitched and flat lift trips, roof re
  assert.equal(camera.far,2190) // Malmö skyline is back, including Turning Torso
  assert.equal(el('city').textContent,'Malmö Central')
  console.log('PASS Stockholm map jump, on foot descent, reset, every arrival, the Slussen and Mosebacke lifts, Soltrappan and return to Malmö')
+}
+
+// Keep the actual station actors and their scenery under observation for
+// 42 seconds of simulation. No per-walker assignment or behavior overrides.
+// The separate browser run also exercises the camera cull and live traffic.
+{
+ const {density}=await import('../src/crowd.js')
+ const residents=qa.outside.people,group=residents.slice(0,13)
+ el('reset').click();tick(2)
+ qa.warp(-4,17,0)
+ tick(3)
+ const seen=new Set(),looks=group.map(p=>p.identity)
+ let spacing=Infinity,phones=0,waiting=0
+ for(let n=0;n<1470;n++){
+   density(residents,player,0,0)
+   for(const p of group){p.g.visible=true;p.detail(false)}
+   reactions.update(1/35,true)
+   for(let j=0;j<group.length;j++){
+     const p=group[j]
+     assert.equal(p.identity,looks[j])
+     if(p.chat?.with?.chat?.with===p)seen.add('pair')
+     if(p.resting?.stage==='rest'){
+       assert(outside.boxes.some(b=>b.kind==='bench'&&b.taken&&Math.hypot(p.x-b.x,p.z-b.z)<.66))
+       seen.add('seated')
+     }
+     if(p.phone?.visible)phones++
+     if(p.routine&&p.level>.5)seen.add('stairs')
+     if(p.routine?.index===1&&p.z>=30.89)seen.add('across')
+     if(p.routine?.index===0&&p.routine?.checks>0)waiting++
+     if(p.routine?.index===1&&p.z>22&&p.z<26){
+       seen.add('zebra')
+       assert(Math.min(Math.abs(p.x+17),Math.abs(p.x-29))<1.38)
+     }
+     for(let k=j+1;k<group.length;k++)spacing=Math.min(spacing,Math.hypot(p.x-group[k].x,p.z-group[k].z))
+   }
+ }
+ assert(spacing>.705&&phones>8&&waiting>22,JSON.stringify({spacing,phones,waiting}))
+ for(const key of ['pair','seated','stairs','across','zebra'])assert(seen.has(key),key)
+ el('reset').click();tick(2)
+ assert(group.every(p=>!p.chat&&!p.resting&&!p.phone?.visible&&!p.mind.events.length))
+ console.log('PASS station pair, seat, phone, station steps, curb wait and marked crossing, minimum separation',spacing.toFixed(2))
 }

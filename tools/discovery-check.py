@@ -225,7 +225,8 @@ def session(kind):
     assert not p.locator("#recovery").is_visible()
     assert p.locator("#city").inner_text() == "Stockholm"
     assert p.locator("#walkHint").is_visible() != mobile
-    assert p.locator("#mapKey").is_visible() != mobile
+    assert p.locator("#globe .mapLabel svg").is_visible()
+    assert p.locator("#globe").get_attribute("aria-keyshortcuts")=="M"
     assert p.locator("#globe").get_attribute("aria-label") == "Open map"
     assert not p.locator("#expandMap").is_visible()
     assert not p.locator("dialog[open]").count()
