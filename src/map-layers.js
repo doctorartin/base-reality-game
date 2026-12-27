@@ -79,7 +79,7 @@ function streets(c, v, objects, project, opacity, fallback=false) {
   c.globalAlpha = opacity
   for (const row of objects) {
     if (typeof row[0] !== 'number') {
-      if (m < 2.5) path(c, row.map(project), '#bfcacb')
+      if (m < 2.5) path(c, row.map(project), fallback?'#dcd5cb':'#bfcacb')
       continue
     }
     const [, name, w, points] = row
@@ -87,10 +87,10 @@ function streets(c, v, objects, project, opacity, fallback=false) {
     ways.push([name, w, points.map(project)])
   }
   ways.sort((a, b) => b[1] - a[1])
-  if (m < 4) for (const [, w, p] of ways) path(c, p, '#adbcc1', w / m + 1.7)
+  if (m < 4) for (const [, w, p] of ways) path(c, p, fallback?'#d5d3cb':'#adbcc1', w / m + 1.7)
   for (const [, w, p] of ways) {
-    if (fallback && m >= 4) {
-      path(c, p, w >= 8 ? '#c6994b' : '#a4b9ae', max(w >= 8 ? 1.7 : .9, w / m))
+    if (fallback) {
+      path(c, p, '#fff', max(w >= 8 ? 3.2 : w >= 5 ? 2 : 1, w / m))
     } else path(c, p, w >= 8 ? '#fff1c3' : '#fff', max(.95, w / m))
   }
   if (!fallback) streetNames(c, v, ways, false)
@@ -103,7 +103,7 @@ function streetNames(c, v, ways, fallback) {
   c.textAlign = 'center'
   c.font = '600 12px system-ui'
   for (const [name, w, p] of ways) {
-    if (!name || (fallback ? (w<8&&m>21) : m>8) || (w<5&&m>1)) continue
+    if (!name || (fallback ? m>19||w<8&&m>5 : m>8) || (w<5&&m>1)) continue
     let best,
       score = Infinity
     for (let i = 1; i < p.length; i++) {
@@ -129,7 +129,7 @@ function streetNames(c, v, ways, fallback) {
       x > v.w - 5 ||
       y > v.h - 10 ||
       (fallback && !contains(malmoExtent, toScene(v.at([x, y])))) ||
-      used.some(([u, t, n]) => hypot(u - x, t - y) < (name === n ? 200 : 93))
+      used.some(([u, t, n]) => hypot(u - x, t - y) < (name === n ? 215 : fallback&&m>4?160:93))
     )
       continue
     used.push([x, y, name])
@@ -138,7 +138,7 @@ function streetNames(c, v, ways, fallback) {
     c.rotate(a + (Math.cos(a) < 0 ? Math.PI : 0))
     c.strokeStyle = '#ffffffde'
     c.lineWidth = 3
-    c.fillStyle = '#2e5061'
+    c.fillStyle = fallback?'#586263':'#2e5061'
     c.strokeText(name, 0, 0)
     c.fillText(name, 0, 0)
     c.restore()
@@ -274,7 +274,7 @@ export function regionalLayer(c,v,scene,fallback=false){
     c.globalAlpha = opacity
     c.fillStyle = sea
     c.fillRect(0, 0, w, h)
-    for (const p of scene.land) path(c, p.map(local), '#e2ebdd')
+    for (const p of scene.land) path(c, p.map(local), fallback?'#f0ede7':'#e2ebdd')
     for (const p of scene.canals) path(c, p.map(local), sea, 27 / m)
     let labels
     if (m < 24 || fallback) {

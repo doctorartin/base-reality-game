@@ -1,8 +1,12 @@
+import {dyeGarment,outfitProfile} from './human/identity.js'
+import {handShape} from './human/grip.js'
 import {piping,jacketShape,trouserTop,trouserLeg,shoulder,sleeve,trainer,relaxedHand} from './central/fitting.js'
-import {curls,collar,neck} from './central/avatar.js'
+import {groom} from './human/groom.js'
+import {panels,details,oxford} from './human/wardrobe.js'
+import {collar} from './central/avatar.js'
 import { looks, jacket, guestHair } from './cameos.js'
 import { locals, tailored, forearm } from './station-locals.js'
-import {dress,closeCut} from './commuter-finish.js'
+import {dress,closeCut,skinTone} from './commuter-finish.js'
 import * as T from 'three'
 import { strideMeters, footTarget, solveLeg } from './pedestrian-study.js'
 
@@ -14,18 +18,22 @@ const wrap=a=>atan2(sin(a),cos(a))
 // Mesh tools: taper a garment or a sculpted profile across horizontal
 // sections. Width, depth and offset are local half-extents in metres.
 // All trim merges into the bone mesh; no per-button/finger draw calls.
-function atelier(b){
+function atelier(b,fit=false,hand=false){
   function loft(color,rows,low=[0,1,rows.length-2,rows.length-1],sides=12,shape=null){
+    // The hand's palm already has a reduced profile. Sample the other
+    // curves at the fingertip, middle joint and knuckle for street view.
+    const finger=hand&&!low
+    if(finger)low=[0,3,rows.length-1]
     for(const far of [false,true]){
       if((far&&!low)||(!far&&!sides))continue
-      const n=far?6:sides, v=[],tri=[],rgb=[]
+      const n=far?(finger?4:9):sides, v=[],tri=[],rgb=[]
       const source=far?low.map(i=>rows[i]):rows
       source.forEach(([y,w,d,z=0,x=0,c=color],i)=>{
         const tint=new T.Color(c)
         for(let j=0;j<n;j++){
           const a=tau*j/n,k=i*n+j,l=i*n+(j+1)%n
           const p=[x+w*sin(a),y,z+d*cos(a)]
-          if(!far&&shape)shape(p,a,i,tint.set(c))
+          if((!far||fit)&&shape)shape(p,a,far?low[i]:i,tint.set(c))
           v.push(...p)
           rgb.push(tint.r,tint.g,tint.b)
           if(i)tri.push(k-n,l-n,k,l-n,l,k)
@@ -51,7 +59,7 @@ function atelier(b){
   }
   // Fold a ribbon through a sequence of tapered cross-sections. Trim
   // follows the garment/face instead of floating above it as a rigid box.
-  function ribbon(color,rows){
+  function ribbon(color,rows,far=false){
     const v=[],idx=[]
     rows.forEach(([x,y,z,h,depth=0],i)=>{
       const k=i*3
@@ -62,22 +70,113 @@ function atelier(b){
     g.setAttribute('position',new T.Float32BufferAttribute(v,3))
     g.setIndex(idx)
     g.computeVertexNormals()
-    b.geometry(g,false,color)
+    b.geometry(g,far,color)
   }
   return {loft,dot,line,ribbon}
 }
 
-function avatarLift(y){
-  return .011*smoothstep(y,-.018,.085)*(1-smoothstep(y,.085,.155))
+// In millimetres. Each row specifies elevation, half breadth, facial plane,
+// centre of the transverse arc and occiput. The mandible has its own pitch.
+// Keep 64 samples per ring so the street portrait can share this buffer.
+const skull=[
+ [-26,0,78,78,78],[-24,22,90,75,53],[-19,39,95,51,23],[-13,50,96,30,1],
+ [-6,57,96,18,-20],[2,60,94,10,-43],[8,61,93,7,-54],[13,62,94,4,-63],
+ [17,63,94,3,-70],[21,64,95,2,-75],[26,65,95,1,-78],[33,66,95,0,-81],
+ [39,67,95,0,-84],[43,68,95,0,-87],[47,69,96,0,-89],[52,70,97,0,-91],
+ [58,72,97,0,-94],[65,74,96,0,-96],[73,75,95,-1,-97],
+ [78,75,94,-1,-98],[83,75,94,-1,-99],[88,75,95,-1,-99],[94,75,96,-1,-99],
+ [101,75,97,-2,-99],[113,75,96,-3,-98],[129,73,92,-4,-94],[144,69,85,-6,-88],
+ [157,62,74,-7,-80],[171,51,60,-8,-68],[184,36,39,-8,-51],[193,19,17,-8,-32],[196,0,-8,-8,-8],
+]
+const profile=skull.map(([y,w,f,c,b])=>[y*.001,w*.001,(f-b)*.0005,(f+b)*.0005])
+const bell=(v,s)=>Math.exp(-((v/s)**2))
+function features(id,short){
+  const familiar=locals[id]
+  const jaw=(short?1.035:.971)+(familiar?.jaw??0)*.64+(id===1||id===11?.061:0)
+  const width=short?1:.962,depth=id===0?.81:id===5?.18:.88*sin(id*3)
+  const alar=id===5||id===3||id===9||id===14?1.14:id===0?1.02:1
+  const brow=(familiar?.brow||0)*500+(short?.8:-.6)
+  return (p,a,i)=>{
+    const [y,w,f,c,b]=skull[i]
+    const theta=a-.48*sin(a),v=cos(theta),s=sin(theta)
+    const front=max(0,v),side=s*s,low=1-smoothstep(y,0,69)
+    // Broader masseter behind the mouth, cheekbones above, a rising
+    // ramus in front of the ear. Width at the eyes stays registered.
+    const build=width+(jaw-width)*low+.025*bell(y-68,13)-.018*bell(y-89,12)
+    const x=s*w*build,u=abs(x)
+    const chin=bell(y+11,16)
+    const plane=c+(v<0?c-b:f-c)*v
+    const contour=side*front*(12+10*low+7*chin)
+    let z=plane+contour
+    if(front>0){
+      const gauss=(center,w)=>bell(u-center,w)
+      const nose=bell(y-53,16)
+      const pinched=bell(y-77,17)*gauss(13,5)
+      const tip=gauss(0,11.3*alar)*bell(y-51,9.3)
+      const ridge=gauss(0,10.1)*(8*nose+9*bell(y-66,24))
+      const wing=gauss(11*alar,5.9)*bell(y-47,5.7)
+      const lip=gauss(0,18)*bell(y-16,11)
+      const crease=gauss(22,4)*bell(y-20,6)
+      const eye=(y-83)-.07*(u-31)
+      const socket=gauss(31,19)*bell(eye,11)
+      const lid=gauss(31,13)
+      // Build the bridge and alae separately so a three-quarter view
+      // occludes the far inner eye. The globe sits below the brow ridge.
+      z+=front*front*(
+        ridge+tip*(9.6+depth)+wing*9.4-1.4*pinched
+        -3.2*gauss(9*alar,3.8)*bell(y-43,2.4)
+        -2.2*gauss(18*alar,3.5)*bell(y-47,6)
+        +2.6*gauss(0,5)*bell(y-42,5)
+        +1.4*gauss(4,2.1)*bell(y-31,7)
+        +4.6*lip+2.7*gauss(5,14)*bell(y-21,3.1)
+        +2.9*gauss(0,15)*bell(y-13,3.3)-1.9*gauss(0,20)*bell(y-17,1.9)
+        -2.4*crease-1.8*gauss(0,20)*bell(y-4,4)+depth*chin*gauss(0,21)
+        -5.7*socket+lid*(5.2*bell(eye,4.7)-1.7*bell(eye-6,2.7))
+        +(3.1+brow)*gauss(30,21)*bell(y-98,9.7)
+        +4.3*gauss(43,19)*bell(y-66,12)-2.4*gauss(46,14)*bell(y-32,15)
+        -1.7*gauss(18+.42*(43-y),3.7)*bell(y-35,12))
+    }
+    const lift=(1-front)*low*(6+5*bell(y+8,18))+2.7*side*low
+    p[0]=x*.001
+    p[1]=(y+lift+(short?0:3.1)*low+sin(id*1.7+1)*s*.92*bell(y-65,50))*.001
+    p[2]=z*.001
+  }
 }
 
-function portrait(b,skin,short,index,guest){
+// Ear lobule, folded helix and recessed concha in a single connected shell.
+// The softly shaded rim replaces the stacked spheres and tube segments.
+function pinna(b,s,skin,short){
+  const v=[],idx=[],tints=[],n=16
+  const base=(short?72:69),colour=new T.Color(skin)
+  const rings=[[.92,-4,.71],[1,4,.77],[.89,7.3,.96],[.72,6,.64],[.56,7.5,.87],[.37,4,.49],[0,2,.31]]
+  for(const [i,[r,k,shade]] of rings.entries())for(let j=0;j<n;j++){
+    const a=tau*j/n,t=sin(a)*r,u=cos(a)*r
+    const tragus=bell(u-.46,.22)*bell(t+.19,.19)
+    const fold=bell(u+.27-.41*t,.19)*bell(t-.31,.42)
+    const x=base+k-5.8*u+2.6*t-1.6*t*t+4.4*tragus+1.6*fold
+    const y=68+27.1*t+1.6*u
+    const z=2+15*u*(1+.27*t)-5.8*t
+    v.push(s*x*.001,y*.001,z*.001)
+    const m=shade*(.78+.12*t+.091*u+.33*tragus+.14*fold-.3*bell(u+.46,.19)*bell(t-.33,.29))
+    tints.push(colour.r*m*1.07,colour.g*m*.88,colour.b*m*.84)
+    if(i){
+      const a=i*n+j,l=i*n+(j+1)%n
+      idx.push(a-n,l-n,a,l-n,l,a)
+    }
+  }
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.Float32BufferAttribute(v,3))
+  geo.setAttribute('color',new T.Float32BufferAttribute(tints,3))
+  geo.setIndex(idx);geo.computeVertexNormals();b.geometry(geo,false)
+  return v.length/3
+}
+
+function portrait(b,skin,short,index,guest,identity){
   const {loft,dot,line,ribbon}=atelier(b)
   const hair=({huang:0xd3dadf,trump:0xe9d2a3,musk:0x442d22})[guest]??locals[index]?.hair??(index===3?0x695a4c:index===2?0x281e1b:short?0x352420:0x613b2b), shine=({huang:0xf3f4f4,trump:0xfff2d4,musk:0x725441})[guest]??locals[index]?.gloss??(index===2?0x382622:short?0x4c322a:0x84523a)
   const blush=short?0x995944:0xcc8d70,shade=short?0x814939:0xab6d56
-  // Single skin surface. The nose crest, philtrum, lips and cheek planes
-  // share vertices with the surrounding face. Allocate more arcs to the front.
-  const face=[
+  // The guest models retain the original rings, profile and UVs.
+  const face=guest?[
     [-.021,0,0,.053,0,shade],[-.016,.031,.039,.045,0,blush],
     [-.008,.043,.059,.034],[.001,short?.057:.049,.071,.021],
     [.009,.062,.077,.014],[.017,.066,.081,.013],
@@ -88,41 +187,15 @@ function portrait(b,skin,short,index,guest){
     [.084,.078,.095,.001],[.092,.079,.098,.001],[.101,.079,.098,.001],
     [.117,.079,.098,-.001],[.154,.075,.088,-.005],
     [.171,.064,.073,-.006],[.185,.047,.055,-.007],[.193,.029,.035,-.007],[.197,0,0],
-  ]
-  if(index===5)face.splice(22,0,[.13,.078,.096,-.003],[.143,.077,.093,-.004],[.149,.076,.091,-.005])
-  function arvinProfile(y){
-    return -.013+.032*smoothstep(y,-.02,.08)-.015*smoothstep(y,.098,.194)
-  }
+  ]:profile
   const sections=64
   const bridge=[0,0,0,0,0,0,0,0,0,1,7,17,20,16,12,10,8,7,5,2,0]
   const socket=[0,0,0,0,0,0,0,0,0,0,0,.7,1.3,1.8,1.6,-.6,-2.8,-3.2,-1.7,1.2,.9]
 
-  loft(skin,face,[0,3,14,21,face.length-1],sections,(p,a,i)=>{
+  loft(skin,face,guest?[0,3,14,21,face.length-1]:[0,4,18,26,31],sections,!guest?features(index,short):(p,a,i)=>{
     const theta=a-.56*sin(a), front=max(0,cos(theta)),[y,w,d,z=0]=face[i]
     p[0]=w*sin(theta)
     p[2]=z+d*cos(theta)
-    if(index===5){
-      // Lengthen the lower face, leave room for the eyes below the brow.
-      p[0]*=1.055+.028*(1-smoothstep(y,.018,.062))+.018*Math.exp(-(((y-.06)/.018)**2))
-      p[1]+=arvinProfile(y)
-      p[2]+=.004*front+.002*front*Math.exp(-(((y-.021)/.02)**2))
-    }
-    if(index===1)p[0]*=1+.07*(1-smoothstep(y,.018,.062))
-    if(index===2)p[0]*=1+.035*Math.exp(-(((y-.055)/.023)**2))
-    if(!guest&&index===4&&i<14)p[0]*=1+.065*(1-smoothstep(y,.03,.067))
-    if(index===11)p[0]*=1+.093*(1-smoothstep(y,.025,.095))
-    if(index===0||index>=6&&index!==11){
-      const shape=locals[index]
-      p[0]*=1+shape.jaw*(1-smoothstep(y,.018,.083))
-      p[2]+=shape.brow*front*Math.exp(-(((y-.093)/.024)**2))
-    }
-    if(index===0){
-      // A longer nose bridge and lower face. Keep the
-      // chin and neck rings fixed for the avatar's head-follow shader.
-      p[0]*=.947-.038*smoothstep(y,.028,.06)*(1-smoothstep(y,.06,.092))
-      p[1]+=avatarLift(y)
-      p[2]+=front*(.003*Math.exp(-(((y-.002)/.018)**2))-.002)
-    }
     if(i===0){
       if(index!==0){p[1]-=.006;p[2]+=.006}
       return
@@ -134,27 +207,13 @@ function portrait(b,skin,short,index,guest){
       p[0]*=1+chin*(guest==='musk'?.076:guest==='trump'?.084:guest==='huang'?-.028:0)+cheek*.023-temple*.014
       p[2]+=front*(.003*cheek*sin(theta)**2+.002*temple+(guest==='trump'?.003*chin:0))
     }
-    if(!guest&&index>0){
-      const chin=1-smoothstep(y,.008,.063)
-      const cheek=Math.exp(-(((y-.056)/.019)**2))
-      p[0]*=1+.048*cos(index*2.7)*chin+.029*sin(index*1.7)*cheek
-      p[2]+=front*front*(.0038*sin(index*2.3)*chin+.0025*cos(index)*cheek)
-    }
     const x=abs(p[0])*1000
     const gauss=(center,width)=>Math.exp(-(((x-center)/width)**2))
     const nose=(bridge[i]||0)*gauss(0,i===12?9:8)
     const wing=(i===11||i===12?7:i===10||i===13?3:0)*gauss(11,5)
     const mouth=(i===5?4:i===7?3:i===4?-2:i===6?1:0)*gauss(0,17)
     const orbital=(socket[i]||0)*gauss(32,19)
-    if(index===0){
-      const ridge=(bridge[i]||0)*.89*gauss(0,11.5)
-      const brow=gauss(29,17)*Math.exp(-(((y-.087)/.009)**2))
-      const cheek=gauss(42,19)*Math.exp(-(((y-.056)/.014)**2))
-      const lip=gauss(0,24)*Math.exp(-(((y-.023)/.012)**2))
-      p[2]+=.001*smoothstep(front,0,.4)*(ridge+.74*wing+.37*mouth+4.2*lip+.72*orbital+1.6*brow+1.4*cheek)
-      p[2]+=.014*front*sin(theta)**2
-    }else p[2]+=smoothstep(front,0,.4)*.001*(index===5?
-      (bridge[i]||0)*gauss(0,13)+wing+mouth*.55+orbital*.38:nose+wing+mouth+orbital)+.012*front*sin(theta)**2
+    p[2]+=smoothstep(front,0,.4)*.001*(nose+wing+mouth+orbital)+.012*front*sin(theta)**2
     const jaw=1-smoothstep(y,.018,.05)
     p[0]*=1+(short?.03:-.042)*jaw
     p[1]+=.008*jaw*(1-front)**2
@@ -206,29 +265,23 @@ function portrait(b,skin,short,index,guest){
   })
   let locksStart=face.length*sections
   for(const s of [-1,1]){
-    if(index!==5){
+    if(!guest){
+      locksStart+=pinna(b,s,skin,short)
+      if(!short)locksStart+=dot(0xe4c88c,s*.073,.043,.006,.0033,.004,.0033)
+    }else{
       // Ear with a recessed concha and curved rim.
-      locksStart+=dot(skin,s*.072,.065,-.004,.012,.029,.016,-s*.17)
+      const ear=index===5?.01:index===0?.001:.002
+      locksStart+=dot(skin,s*(.073+ear),.065,-.004,.012,.029,.016,-s*.17)
       const helix=new T.TorusGeometry(1,.21,5,14,4.84)
         .rotateZ(-.32).scale(.011,.02,.012).rotateY(-s*1.25)
-        .rotateZ(-s*.18).translate(s*.0795,.067,-.004)
+        .rotateZ(-s*.18).translate(s*(.0805+ear),.067,-.004)
       b.geometry(helix,false,new T.Color(skin).multiplyScalar(.86))
       locksStart+=helix.attributes.position.count
-      locksStart+=dot(new T.Color(skin).multiplyScalar(.46),s*.079,.067,-.002,.0033,.015,.008,-s*.16)
-      locksStart+=dot(skin,s*.081,.061,.005,.003,.006,.005)
+      locksStart+=dot(new T.Color(skin).multiplyScalar(.46),s*(.081+ear),.067,-.002,.0033,.015,.008,-s*.16)
+      locksStart+=dot(skin,s*(.084+ear),.061,.005,.003,.006,.005)
+      locksStart+=line(new T.Color(skin).multiplyScalar(.64),[[s*(.084+ear),.049,-.004],[s*(.086+ear),.055,-.008],[s*(.087+ear),.069,-.01],[s*(.088+ear),.077,-.002],[s*(.087+ear),.075,.005]],.00155)
       if(!short&&index!==0)locksStart+=dot(0xe4c88c,s*.081,.041,.004,.004,.005,.004)
-      continue
     }
-    locksStart+=dot(skin,s*(index===5?.081:.078),index===5?.067:.058,-.003,.013,.028,.017,-s*.13)
-    locksStart+=dot(shade,s*(index===5?.088:.086),index===5?.069:.06,.003,index===5?.004:.006,.016,.009)
-    if(!short)locksStart+=dot(0xe4c88c,s*.087,.036,.004,.004,.005,.004)
-  }
-  if(index===5){
-    // The buzz cut is shaded directly on the skull at close range.
-    // Keep a dark crown on the untextured distant silhouette.
-    loft(0x48392f,[[.15,.079,.094,-.004],[.175,.068,.078,-.006],
-      [.19,.05,.058,-.007],[.201,0,0,-.007]],[0,1,2,3],0)
-    return [face.length*sections,locksStart]
   }
   // Spectacles are baked into the near face. The clear pair is open
   // inside the rim, so the portrait can blink without transparent sorting.
@@ -242,9 +295,9 @@ function portrait(b,skin,short,index,guest){
     for(const side of [-1,1]){
       const start=points.length/3
       for(let j=0;j<20;j++){
-        const a=tau*j/20,x=.036+.029*cos(a),y=.074+.0205*sin(a)+.002*cos(a)
-        for(const t of [1,.891]){
-          vertex(side*(.036+(x-.036)*t),.074+(y-.074)*t,.116-.28*x,
+        const a=tau*j/20,x=.033+.028*cos(a),y=.083+.018*sin(a)+.0016*cos(a)
+        for(const t of [1,.922]){
+          vertex(side*(.033+(x-.033)*t),.083+(y-.083)*t,.114-.31*x,
             j===2||j===3?0x917456:frame)
         }
         const k=start+j*2,l=start+(j+1)%20*2
@@ -255,9 +308,9 @@ function portrait(b,skin,short,index,guest){
           c.toArray(rgb,rgb.length-3)
         }
       }
-      locksStart+=line(frame,[[side*.064,.079,.098],[side*.08,.079,.065],[side*.085,.077,-.003]],.0018)
+      locksStart+=line(frame,[[side*.061,.086,.095],[side*.077,.089,.056],[side*.078,.093,-.012]],.00135)
     }
-    locksStart+=line(frame,[[-.009,.078,.115],[0,.081,.119],[.009,.078,.115]],.0018)
+    locksStart+=line(frame,[[-.007,.085,.112],[0,.087,.113],[.007,.085,.112]],.00135)
     const glasses=new T.BufferGeometry()
     glasses.setAttribute('position',new T.Float32BufferAttribute(points,3))
     glasses.setAttribute('color',new T.Float32BufferAttribute(rgb,3))
@@ -266,63 +319,7 @@ function portrait(b,skin,short,index,guest){
     b.geometry(glasses,false)
     locksStart+=points.length/3
   }
-  // Swept hairline cut around the ears, low at the nape, high over forehead.
-  if(index===1){
-    // Receding hairline, with a warmer scalp and stubble towards the nape.
-    loft(0x57483c,[[.019,.061,.05,-.055],[.062,.082,.071,-.035],[.126,.081,.099,-.005],[.163,.07,.081,-.008]], [0,2,3],22,(p,a,i,tone)=>{
-      const front=Math.max(0,Math.cos(a))
-      if(front>0){p[2]-=.08*front;p[1]+=.02*front}
-      if(i===3)tone.lerp(new T.Color(skin),.55)
-    })
-    return [face.length*sections,locksStart]
-  }
-  const length=short?.012:index===6?.026:.097
-  if(!guest&&![0,3,7,12].includes(index))loft(hair,[
-    [.041-length,.059,.046,-.06],[.065-length,.08,.063,-.052],
-    [.092,.086,.089,-.024],[.137,.087,.104,-.005],
-    [.167,.083,.101,-.008,-.004,shine],[.194,.058,.075,-.016,-.009],
-    [.206,.018,.021,-.021,-.013],[.207,0,0,-.021,-.013],
-  ],[0,1,3,5,7],40,(p,a,i,tone)=>{
-    const sweep=sin(9*a+i*.77)+.55*cos(16*a+i*.83)
-    const front=max(0,cos(a))
-    if(i===2)p[1]+=.046*front
-    if(!short&&i<2){
-      p[0]*=.82
-      p[1]+=.039
-      p[2]-=.005
-    }
-    if(i===3)p[1]+=.009*sin(a*2)-.011*front+.003*sweep
-    if(i>=2&&i<=5){
-      p[0]+=.002*sweep*sin(a)
-      p[2]+=front*(.003*sweep+.007)
-      p[1]+=short?.006*front:.003*front
-      tone.multiplyScalar(.92+.26*sweep)
-    }
-  })
-  if(index===0){
-    const scalp=new T.Color(skin)
-    // Cropped temples and nape, then a soft mass of curls. Each lock is
-    // baked into the existing head draw. Keep the texture below the hairline.
-    loft(hair,[[.024,.048,.045,-.033],[.056,.073,.07,-.033],
-      [.105,.081,.099,-.005],[.15,.082,.102,-.003],
-      [.169,.087,.104,-.003],[.19,.079,.095,-.004],[.213,.053,.056],[.221,0,0]],
-      [0,2,4,6,7],48,(p,a,i,tone)=>{
-        const front=max(0,cos(a)),wave=sin(17*a+i*1.7)+.62*cos(23*a-i*2.35)
-        if(i<3){
-          p[1]+=(.094-.023*i)*front+.035*abs(sin(a))**4
-          if(i<2){
-            p[1]+=.008*abs(sin(a))
-            tone.lerp(scalp,i===0?.47:.19)
-          }
-        }
-        if(i>2){
-          p[1]+=.006*wave
-          p[0]+=.003*wave*sin(a);p[2]+=.004*wave*cos(a)
-        }
-        tone.multiplyScalar((i<3?1.48:1.19)+.39*wave)
-      })
-    curls(b)
-  }else if(index===7||index===12){
+  if(index===7||index===12){
     // Cropped hair with a visible nape and temples below a close-fitting cap.
     loft(hair,[[.005,.047,.044,-.05],[.033,.079,.062,-.045],[.07,.086,.073,-.032],
       [.119,.089,.092,-.018],[.153,.069,.069,-.01]],[0,2,4],22,
@@ -346,48 +343,7 @@ function portrait(b,skin,short,index,guest){
     loft(hair,[[.008,.054,.04,-.055],[.058,.083,.061,-.049],[.127,.084,.066,-.04]],[0,1,2],16)
   }else if(guest){
     guestHair({line,loft},guest,hair,shine)
-  }else if(short){
-    // Swept forelock silhouettes break up the hairline, following the crown.
-    for(let i=0;i<23;i++){
-      const x=-.063+i*.005
-      const y=.138+.003*sin(2.5*i)+.006*sin(i*.36+index)+.01*abs(x/.063)
-      const depth=.101-6.1*x*x
-      ribbon(i%4===0?shine:hair,[[x,y,depth-.001,0],[x+.005,y+.01,depth+.003,.005,.002],[x+.015,y+.024,depth,.008,.003],[x+.019,y+.039,depth-.034,0]])
-    }
-  }else{
-    if(index===2||index===15){
-      for(const s of [-1,1])loft(hair,[
-        [-.142,0,0,.03,.096*s],[-.111,.021,.039,.008,.092*s],
-        [-.035,.03,.067,-.017,.082*s],[.064,.026,.067,-.03,.076*s],
-        [.123,.023,.052,-.014,.068*s],[.167,.013,.046,-.017,.06*s],[.183,0,0,-.021,.038*s]
-      ],[0,2,4,6],12,(p,a,i,tone)=>tone.multiplyScalar(.94+.3*sin(6*a+.45*i)))
-    }
-    if(index===8||index===14){
-      // A low ponytail tapering into separate ends at the shoulder blades.
-      loft(hair,[[-.166,0,0,-.205],[-.124,.037,.023,-.194],[-.058,.044,.04,-.167],
-        [.018,.037,.042,-.144],[.065,.024,.024,-.124]], [0,2,4],16,
-        (p,a,i,tone)=>{p[0]+=.009*sin(i);tone.multiplyScalar(.92+.26*sin(6*a+i*.7))})
-    }
-    // A low bun, asymmetric fringe and loose strands over the ears.
-    loft(hair,[[.014,0,0,-.116],[.025,.042,.032,-.114],[.056,.061,.054,-.113],[.09,.056,.046,-.104],[.105,.028,.03,-.103],[.109,0,0,-.102]],null,20,(p,a,i,tone)=>{
-      if(i>0&&i<5)tone.multiplyScalar(.9+.38*sin(7*a+.9*i))
-    })
-    for(const s of [-1,1]){
-      if(index===6){
-        for(let i=0;i<8;i++){
-          const x=s*(.069+.0016*i)
-          ribbon(i%3?hair:shine,[[x,.126,.055,.006],[x*1.04,.105,.032,.009,.002],[x*1.08,.085,.001,.005],[x,.062,-.026,0]])
-        }
-        continue
-      }
-      dot(hair,s*.076,.094,.028,.012,.055,.028,s*.06)
-      line(shine,[[s*.073,.128,.057],[s*.083,.084,.04],[s*.079,.05,.028]],.003)
-    }
-    for(let i=0;i<2;i++){
-      const y=.126+i*.006
-      ribbon(hair,[[-.079,y-.026,.043,0],[-.062,y-.018,.081,.008,.003],[-.03,y-.007,.106,.011,.003],[.008,y+.008,.112,.009,.002],[.031,y+.027,.094,0]])
-    }
-  }
+  }else groom(b,loft,identity.style,hair,shine,identity.skinAge,skull,short,skin)
   return [face.length*sections,locksStart]
 }
 
@@ -431,9 +387,10 @@ function folds(p,a,i,tone,s,amount){
   tone.multiplyScalar(1+amountM*36)
 }
 
-const stitched=bone=>({...atelier(bone),line:piping(bone)})
-export function commuterRig(bone,body,index,guest,tailor=false){
-  const local=guest?looks[guest]:locals[index],short=!!guest||closeCut(index),skin=local?.skin??(short?0xc68a67:0xe3ad92)
+export function commuterRig(bone,body,index,guest,tailor=false,identity=outfitProfile(index,guest)){
+  const stitched=bone=>({...atelier(bone,!guest),line:piping(bone)})
+  const local=guest?looks[guest]:locals[index],short=!!guest||closeCut(index)
+  const skin=guest?local.skin:skinTone[identity.face]
   const coat=local?.coat??(short?0x475850:0x785348),shade=local?.shade??(short?0x303935:0x56372e)
   const cloth=local?.cloth??(short?0x364253:0x292a34)
   const seam=short?0x556359:0x90614b
@@ -444,62 +401,36 @@ export function commuterRig(bone,body,index,guest,tailor=false){
   if(index===11)body.scale.set(1.13,.983,1.17)
   const torso=bone(body,0,.91),{loft,line,ribbon}=atelier(torso)
   if(tailor)jacketShape({loft,line:piping(torso),ribbon},coat,shade,index)
-  else loft(coat,[
-    [hem,0,0],[hem+.001,short?.204:.214,short?.165:.179,.006,0,shade],
-    [hem+.023,short?.203:.213,short?.163:.177,.006],[-.015,.198,.151,.002],
-    [.055,.179,.122],[.115,short?.179:.157,.115],
-    [.132,short?.181:.158,.117],[.147,short?.178:.159,.116],
-    [.28,.197,.139],[.34,.208,.137],[.427,.207,.12],
-    [.468,.173,.108,-.009],[.502,.09,.083,-.008],[.506,0,0],
-  ],[0,1,5,9,11,13],24,(p,a,i,tone)=>{
-    if(index===0&&i>0&&i<12){
-        p[0]*=1-.036*sin(i*.27)
-        p[2]+=cos(a)*(.0038*sin(4.2*a+i*.68)+.0023*cos(6*a-i*.51))
-        tone.multiplyScalar((.89+.084*cos(4*a+i*.8)+.06*sin(8*a-i*.3))*(i===6?.79:1))
-    }
-    if(index===5&&i>0&&i<11){
-      p[0]*=.956
-      if(i>=8)p[1]-=.011*abs(sin(a))
-    }
-    if(index===1&&i>0&&i<10){p[2]+=.055*Math.sin(i*.26)*Math.max(0,Math.cos(a))**3;p[0]*=1.043}
-    if(index===11&&i>0&&i<11){
-      const waist=Math.exp(-(((i-5)/3.6)**2))
-      p[0]*=1+.22*waist
-      p[2]+=Math.cos(a)*(.01+.031*waist)
-    }
-    // Soft shoulder slope and side seams, drape carried from yoke to waist.
-    if(i>0&&i<13){
-      const side=abs(sin(a))
-      if(i>=9)p[1]-=.02*side**3
-      if(short&&i>=4&&i<10)p[0]*=1.054
-      if(!short&&i<=3){
-        const tail=i===3?.008:index===11?.033:local?.hem?.014:.067
-        p[1]-=tail
-        p[0]*=1.042
-        p[2]+=tail*.28*cos(a)
-      }
-      if(i>=7&&i<=10)p[0]*=short?1:.965
-      if(i>=2&&i<=10)folds(p,a,i,tone,short?1:-1,.004*side)
-      if(i>=5&&i<=7){
-        p[1]+=.034*sin(2*a-.52)+.013*sin(3*a)
-        p[2]+=(i===6?-.006:.004)*cos(a)
-      }
-      if(i===9)p[1]+=.03*cos(2*a)
-      if(i===8)p[1]-=.025*cos(2*a)
-      tone.multiplyScalar((1-.32*side**6)*(i===6?.82:i===11?.77:1))
-    }
-  })
-  if(index===0){
-    neck(skin,loft)
-  }else loft(skin,[[.447,.099,.074,-.012],[.475,.081,.069,-.009],[.497,.062,.059,-.004],[.533,.052,.054,.001],[.568,.054,.057,.008],[.607,.058,.063,.013]],
+  else panels(torso,stitched(torso),index,!short,coat,shade,hem,!guest)
+  if(!guest)details(torso,stitched(torso),index)
+  if(!guest){
+    const from=torso.vertexCount(),streetFrom=torso.vertexCount(true)
+    // Sternomastoid bands run back towards the ear, diverging from the
+    // collar notch. Let the nape overlap the skull during head turns.
+    loft(skin,[[.438,.104,.076,-.013],[.472,.082,.07,-.009],[.494,.069,.061,-.006],
+      [.511,.057,.055,-.002],[.528,.054,.054,.001],[.541,.053,.055,.003],
+      [.557,.052,.056,.005],[.574,.053,.056,.006],[.592,.056,.058,.007],[.612,.058,.061,.01]],
+      [0,2,4,7,9],22,(p,a,i,tone)=>{
+        const front=max(0,cos(a)),t=(p[1]-.49)/.1
+        const tendon=bell(abs(Math.atan2(sin(a),cos(a)))-.31-1.10*t,.16)
+        const throat=front**8*bell(t-.5,.16)
+        const radial=.0048*tendon+.0036*throat
+        p[0]=(p[0]+sin(a)*radial)*(short?1.043:.91)
+        p[2]+=cos(a)*radial-.003*max(0,t-.65)
+        tone.multiplyScalar((.84+.24*tendon+.092*throat)*(1-.44*front*smoothstep(t,.22,.78)))
+      })
+    torso.node.skinSpan=[from,torso.vertexCount()]
+    torso.node.streetSkin=[streetFrom,torso.vertexCount(true)]
+  }else loft(skin,[[.447,.099,.074,-.012],[.475,.081,.069,-.009],[.497,.062,.059,-.004],[.533,.051,.056,.001],[.568,.058,.059,.006],[.607,.063,.067,.012]],
     [0,2,4,5],20,(p,a,i,tone)=>{
       const tendon=Math.exp(-(((abs(sin(a))-.56-.074*i)/.135)**2))*max(0,cos(a))
-      p[2]+=.005*tendon
-      tone.multiplyScalar((.81-.4*max(0,cos(a))*smoothstep(i,1,4))*(.92+.19*tendon))
+      p[2]+=.005*tendon+.0039*max(0,cos(a))**4*max(0,1-abs(i-3))
+      tone.multiplyScalar((.86-.48*max(0,cos(a))*smoothstep(i,1,4))*(.87+.37*tendon))
     })
   if(guest)jacket(torso,atelier(torso),guest)
   else if(local){
-     tailored(torso,atelier(torso),index)
+     if(index===5)oxford(torso,stitched(torso),coat,shade)
+     else tailored(torso,atelier(torso),index)
      if(index===0)collar(atelier(torso),torso)
   }
   else if(short){
@@ -553,7 +484,7 @@ export function commuterRig(bone,body,index,guest,tailor=false){
     for(const y of [.208,.221])ribbon(0xb98756,[[-.107,y+.01,.174,.002],[-.086,y+.005,.188,.002],[-.062,y,.192,.002],[-.037,y-.005,.187,.002],[-.023,y-.009,.175,.002]])
   }
   const trunk=torso.finish(),head=bone(trunk,0,guest?.554:.56,guest?.026:.025)
-  const areas=portrait(head,skin,short,guest?4:index,guest)
+  const areas=portrait(head,skin,guest||closeCut(identity.face),guest?4:identity.face,guest,identity)
   if(guest){
     const w=guest==='trump'?1.105:guest==='huang'?1.005:1.04
     head.node.scale.set(w/local.scale[0],1.075/local.scale[1],1.045/local.scale[2])
@@ -570,26 +501,9 @@ export function commuterRig(bone,body,index,guest,tailor=false){
   }
   const limbs=[-1,1].map(s=>{
     const thigh=bone(body,s*(tailor?.093:index===11?.098:.089),.91)
-    if(tailor)trouserTop(stitched(thigh),cloth,s,index)
-    else atelier(thigh).loft(cloth,[[-.455,0,0],[-.435,.056,.055],[-.396,.065,.074],[-.238,.078,.085],[-.112,.083,.086],[.017,.079,.077],[.02,0,0]], [0,1,4,6],14,(p,a,i,tone)=>{
-      if(i>=1&&i<=5){
-        p[0]*=i>=3?(index===11?1.23:1.09):1.04
-        folds(p,a,i,tone,s,i<3?.004:.002)
-        tone.multiplyScalar(i===4?.72:1)
-      }
-    })
+    trouserTop(stitched(thigh),cloth,s,index)
     const knee=bone(thigh.finish(),0,-.418)
-    if(tailor)trouserLeg(stitched(knee),cloth,s,index)
-    else atelier(knee).loft(cloth,[[-.409,.049,.055],[-.398,.053,.058],[-.37,.054,.058],[-.348,.056,.063,.004],[-.26,.056,.06],[-.145,.066,.076,-.013],[-.046,.061,.071],[-.014,.066,.071],[.026,.061,.064]], [0,5,8],14,(p,a,i,tone)=>{
-      folds(p,a,i,tone,s,i===4||i===5?.002:.0045)
-      if(i<3){
-        p[0]*=1.16;p[2]*=1.16
-        p[1]+=.011
-        if(i===0){p[0]*=.81;p[2]*=.84}
-      }
-      if(i===1||i===6)tone.multiplyScalar(.77)
-      if(i===8)tone.multiplyScalar(.68)
-    })
+    trouserLeg(stitched(knee),cloth,s,index)
     const foot=bone(knee.finish(),0,-.412)
     atelier(foot).loft(boot,[[-.074,0,0,.048,0,sole],[-.073,.056,.128,.048,0,sole],[-.052,.059,.132,.048,0,sole],[-.051,.059,.132,.048],[-.033,.059,.123,.048],[-.016,.057,.098,.024],[.011,.052,.072],[.065,.047,.057],[.066,0,0]], [0,1,4,7,8],16,(p,a,i,tone)=>{
       // Broader, asymmetrical toe box, narrower heel and raised toe tip.
@@ -601,20 +515,23 @@ export function commuterRig(bone,body,index,guest,tailor=false){
         if(i===6)p[2]*=cos(a)<0?.83:1
       }
     })
-    if(tailor)trainer(stitched(foot),s,index)
-    else if(short)for(let k=0;k<3;k++){
+    if(short)trainer(stitched(foot),s,index)
+    else for(let k=0;k<3;k++){
       const y=.01-.007*k,z=.084+k*.013
       atelier(foot).ribbon(0xb9ae9d,[[-.038,y-.003,z-.02,.002],[0,y,z,.0025],[.038,y-.003,z-.02,.002]])
     }
     const arm=bone(trunk,s*(tailor?.189:index===11?.206:.187),tailor?.407:.42)
-    if(tailor)shoulder(stitched(arm),coat,shade,s,index)
+    if(![1,5].includes(index))shoulder(stitched(arm),coat,shade,s,index)
     else atelier(arm).loft(coat,[[-.338,0,0],[-.321,.047,.048],[-.294,.056,.063],[-.264,.062,.066],[-.25,.06,.062],[-.131,.067,.077],[-.031,.076,.086],[.022,.069,.074,0,-s*.01],[.052,.046,.051,0,-s*.033],[.066,0,0,0,-s*.052]], [0,1,6,8,9],14,(p,a,i,tone)=>{
       if(index===0){
         p[0]*=.978
         p[2]*=1.014
         tone.multiplyScalar((.97+.1*sin(a*5+i)+.09*cos(2*a-i*.74))*(i===4?.811:1))
       }
-      if(index===5){p[0]*=.86;p[2]*=.84}
+      if(index===5){
+        p[0]*=i>=5?.902:.85;p[2]*=i>=5?.936:.85
+        if(i>=6){p[0]-=s*.006;p[1]-=.011*s*sin(a)}
+      }
       if(index===1&&i<=2)tone.set(skin)
       if(index===1&&i===3)tone.set(shade)
       // Blend the deltoid into the fabric yoke rather than a ball cap.
@@ -635,18 +552,13 @@ export function commuterRig(bone,body,index,guest,tailor=false){
     const elbow=bone(arm.finish(),0,-.294)
     if(index===5){
       forearm(atelier(elbow),skin,s,.78)
+      if(!guest){elbow.node.bareCount=elbow.vertexCount();elbow.node.streetBareCount=elbow.vertexCount(true)}
       atelier(elbow).loft(coat,[[-.142,.052,.054,0,0,shade],[-.135,.059,.059],[-.104,.061,.064],[-.092,.057,.063,0,0,shade],[-.067,.064,.071],[.041,.061,.069]], [0,2,5],12,(p,a,i,tone)=>{
         p[1]+=.006*sin(3*a+i*.57);p[0]*=.94;p[2]*=.96
         if(i===1||i===4)tone.multiplyScalar(.94)
       })
     }else if(index===1)forearm(atelier(elbow),skin,s)
-    else if(tailor)sleeve(stitched(elbow),coat,shade,s,index)
-    else atelier(elbow).loft(coat,[[-.26,0,0],[-.257,.042,.046,0,0,shade],[-.219,.045,.049,0,0,shade],[-.214,.051,.054],[-.192,.048,.052],[-.113,.055,.06,-.005],[-.044,.056,.06],[-.016,.058,.063],[.04,.048,.046]], [0,1,6,8],14,(p,a,i,tone)=>{
-      if(i>1)folds(p,a,i,tone,s,i===5?.002:.003)
-      if(i>=4&&i<=7)p[1]+=.018*cos(a+.5)
-      if(i===8){p[0]*=.76;p[2]*=.74}
-      if(i===4||i===7)tone.multiplyScalar(.87)
-    })
+    else sleeve(stitched(elbow),coat,shade,s,index)
     if(index===0){
        const {line,ribbon}=atelier(elbow)
        line(0x1d343c,[[.046*s,-.199,.015],[.055*s,-.13,.019],[.054*s,-.081,.026],[.057*s,-.036,.022]],.0024)
@@ -654,13 +566,47 @@ export function commuterRig(bone,body,index,guest,tailor=false){
        if(s<0)elbow.band(0x9a8358,-.045,-.234,.002,.009,.017,.024)
     }
     const sleeveCount=index===0&&s>0?elbow.indexCount():0
-    if(tailor)relaxedHand(atelier(elbow),skin,s)
+    const handStart=elbow.vertexCount()
+    if(!guest)elbow.node.streetHand=index===1?0:elbow.vertexCount(true)
+    if(index!==11||s<0)relaxedHand(atelier(elbow,false,!guest&&index!==0),skin,s)
     else hand(elbow,skin,s,index===11&&s===1)
-    return {s,sleeveCount,hip:thigh.node,knee:knee.node,foot:foot.finish(),arm:arm.node,elbow:elbow.finish()}
+    if(!guest)elbow.node.skinSpan=[index===1?0:handStart,elbow.vertexCount()]
+    const joints={s,sleeveCount,hip:thigh.node,knee:knee.node,foot:foot.finish(),arm:arm.node,elbow:elbow.finish()}
+    if(!guest&&(index!==11||s<0))handShape(joints,handStart)
+    return joints
   })
   const face=head.finish()
+  if(!guest){
+    // Ease shirt and sleeve widths independently. The elbow, wrist and
+    // bag anchors keep the same length and the same inspection hand range.
+    const build=index===5?1.008:!short?.826:index===1?.966:.938
+    for(const l of limbs){
+      // Shape the sleeve itself. Scaling the shoulder joint also scales
+      // its children, which breaks the visor, grip and reach solvers.
+      const sleeve=l.arm.children.find(m=>m.isMesh)
+      for(const far of [true,false]){
+        l.arm.detail(far)
+        sleeve.geometry.scale(build,1,build)
+      }
+      l.arm.position.x*=index===5?.965:!short?.961:1
+      l.arm.position.y-=index===5?.019:!short?.022:index===0?.009:.014
+      l.hip.scale.x=index===11?1.12:index===5?1.073:1
+    }
+    if(index===5){body.scale.x=.949;face.scale.x*=.844/.949}
+  }
   if(!local)face.scale.set(short?1:.964,1.035,short?1.02:.96)
-  dress(trunk,limbs,face,short,...areas,guest||index,index===0?avatarLift:null)
+  if(identity.dye){
+    body.scale.x*=identity.breadth
+    body.scale.y*=identity.height
+    face.scale.x/=identity.breadth
+    face.scale.y/=identity.height
+    dyeGarment(trunk,identity.dye)
+    for(const l of limbs){
+      dyeGarment(l.arm,identity.dye,true)
+      if(![1,5].includes(index))dyeGarment(l.elbow,identity.dye,true)
+    }
+  }
+  dress(trunk,limbs,face,short,...areas,guest||index,identity)
   return {trunk,limbs,head:face,skin}
 }
 
@@ -669,7 +615,8 @@ export function commuterRig(bone,body,index,guest,tailor=false){
 export function sidewalk(p,player,d,dt,advance,boxes){
   const at=x=>p.direction*((p.walkZ?p.z:x)-p.home[p.walkZ?1:0])
   if(at(p.x)>=p.route-.02)p.direction*=-1
-  const stop=d<2.73
+  const sees=p.guest||!p.mind||p.mind.noticed
+  const stop=d<(sees?2.16:1.04)
   const desired=stop?atan2(player.x-p.x,player.z-p.z):p.walkZ?(p.direction>0?0:PI):p.direction*PI/2
   const delta=wrap(desired-p.angle)
   const turn=clamp(delta,-3.65*dt,3.65*dt)
@@ -677,7 +624,7 @@ export function sidewalk(p,player,d,dt,advance,boxes){
   p.pivot+=abs(turn)
   const s=1-Math.exp(-dt*12)
   p.turn+=(clamp(delta*1.25,-1,1)-p.turn)*s
-  const speed=stop?0:(p.walkSpeed||1.12+.18*cos(p.home[0]))*smoothstep(d,2.65,3.14)*(1-smoothstep(abs(delta),.08,.85))
+  const speed=stop?0:(p.walkSpeed||1.12+.18*cos(p.home[0]))*smoothstep(d,sees?2.08:1.01,sees?2.76:1.34)*(1-smoothstep(abs(delta),.08,.85))
   const dx=p.direction*min(speed*dt,max(0,p.route-at(p.x)))
   const oldX=p.walkZ?p.z:p.x,heading=p.angle
   advance(p,p.walkZ?0:dx,p.walkZ?dx:0,boxes,dt)

@@ -95,26 +95,32 @@ export function attachParkingGlass(owner,line,projections){
   }
   const steel=0x20323b,glass=0x4c7085,H=glassHallHeight
   const side=(a,b,z,h,k,tint,pane=0)=>quad([a,h,z],[b,h,z],[b,k,z],[a,k,z],tint,pane)
-  panel(x+.025,lo,hi,.01,H(lo),H(hi),glass,1)
+  // Cut the glazing itself, including its steel grid. Sliding leaves are
+  // separate from the baked shell so an open door has no terrain triangles.
+  const gate=2.86/1.165
+  panel(x+.025,lo,hi,gate,H(lo),H(hi),glass,1)
+  for(const [a,b] of [[lo,-67.7],[-65.7,-63.3],[-61.3,hi]]){
+    panel(x+.025,a,b,.01,gate,gate,glass,1)
+    panel(x,a,b,.08,.17,.17,steel)
+  }
   for(let z=lo;z<=hi;z+=1){
     const w=(z-lo)%4===0?.077:.023
-    panel(x,Math.max(lo,z-w),Math.min(hi,z+w),.01,H(z)-.02,H(z)-.02,steel)
+    const door=Math.abs(z+66.7)<1||Math.abs(z+62.3)<1
+    panel(x,Math.max(lo,z-w),Math.min(hi,z+w),door?gate:.01,H(z)-.02,H(z)-.02,steel)
   }
-  for(const y of [.08,3,6,9])panel(x,lo,hi,y,y+.09,y+.09,steel)
-  for(const z of [(lo+hi)/2-2.2,(lo+hi)/2+2.2]){
-    for(const delta of [-1.6,-.8,0,.8,1.6])panel(x,z+delta-.045,z+delta+.045,.01,2.88,2.88,0x547078)
-    panel(x,z-1.65,z+1.65,2.78,2.96,2.96,0x49616c)
-    panel(x,z-1.6,z+1.6,1.14,1.215,1.215,0xa7bab8)
-  }
+  for(const y of [gate,3,6,9])panel(x,lo,hi,y,y+.09,y+.09,steel)
   panel(x,lo,hi,10.76,H(lo),H(hi),steel)
   quad([x,.01,hi],[-95,.01,-55],[-95,H(-55),-55],[x,H(hi),hi],glass,2)
   for(const z of [-55,-73]){
     const sign=Math.sign(z+64),a=sign>0?-95:x,b=sign>0?-57:-53,h=H(z)
-    side(a,b,z,.01,h,glass,2)
-    for(let i=a;i<b;i+=2)side(i,i+.096,z+sign*.025,.01,h,steel)
-    for(const y of [.02,3,h-.18])side(a,b,z+sign*.03,y,y+.17,steel)
-    side(-84,-80,z+sign*.045,.015,2.95,0x243947)
-    for(let i=-84;i<=-80;i++)side(i,i+.07,z+sign*.065,.015,3,0x879594)
+    const sill=2.86/(1+.165*29/42)
+    side(a,b,z,sill,h,glass,2)
+    for(const [l,r] of [[a,-83.3],[-80.7,b]]){
+      side(l,r,z,.01,sill,glass,2)
+      side(l,r,z+sign*.03,.02,.19,steel)
+    }
+    for(let i=a;i<b;i+=2)side(i,i+.096,z+sign*.025,Math.abs(i+82)<1.4?sill:.01,h,steel)
+    for(const y of [sill,3,h-.18])side(a,b,z+sign*.03,y,y+.17,steel)
     // Shallow curved canopy over the gap between each pair.
     for(let i=0;i<10;i++){
       const point=(j,y)=>[-82+2.55*Math.cos(j*Math.PI/10),y,z+sign*(.09+1.68*Math.sin(j*Math.PI/10))]

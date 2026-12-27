@@ -1,0 +1,153 @@
+// Normal points from the approaching body into the obstacle. Solve in the
+// ground plane, then use the lost normal velocity to excite suspension/roll.
+const {abs,min,max,cos,sin,sign,PI,exp}=Math
+const clip=(x,l)=>max(-l,min(l,x))
+const projection=(c,s,h,d,x,z)=>abs(c*x-s*z)*h+abs(s*x+c*z)*d
+// A bus, open frame or hull can lose control and bend without spawning
+// car doors, windshield debris or a sedan's roof-over-wheels tumble.
+export const openFrame=m=>!!(m.bike||m.bus||m.boat||m.forklift)
+export function shock(m,part,controlled){
+  const {loss,torque,lateral,dir}=part
+  const severity=clip((loss-.85)/max(3,min(14,m.spec.top*.7)),1)
+  if(severity<=0)return
+  const limit=m.bus?.64:m.boat?2.45:m.forklift?2.1:4.2
+  const side=sign(torque||lateral||-m.steering||dir)
+  const yaw=side*limit*severity*min(1,.32+abs(lateral)+abs(torque)/limit)
+  m.unsteady=max(m.unsteady,severity*(m.bus?.51:.68))
+  if(controlled)m.hitYaw=clip(torque+yaw,limit)
+  else m.yawRate=clip(torque+yaw,limit)
+  if(m.boat){
+    m.pitch-=.088*severity*sign(m.speed||1)
+    m.roll=clip(m.roll+side*severity*.28,.42)
+  }else if(!m.bus){
+    m.rate=-1.42*severity
+    m.bank=side*severity*(m.bike?3.3:1.55)
+  }
+}
+// Contact at the nearest edge of the overlap, including rotated doors. The
+// standing player's axis-aligned slices are only a broad phase for cars.
+export function boxContact(m,x,z,a,hit){
+  const b=hit.vehicle&&!hit.vehicle.bus?hit.vehicle:null
+  const ca=cos(a),sa=sin(a),cb=b?cos(b.angle):1,sb=b?sin(b.angle):0
+  const dx=(b||hit).x-x,dz=(b||hit).z-z
+  const h=m.length*.5,w=m.width*.5,l=(b?b.length:hit.w)*.5,d=(b?b.width:hit.d)*.5
+  let best=Infinity,nx,nz
+  function axis(u,v){
+    const t=dx*u+dz*v
+    const penetration=projection(ca,sa,h,w,u,v)+projection(cb,sb,l,d,u,v)-abs(t)
+    if(penetration<=0)return false
+    if(penetration<best){best=penetration;nx=u*(sign(t)||1);nz=v*(sign(t)||1)}
+    return true
+  }
+  if(!axis(cb,-sb)||!axis(sb,cb)||!axis(ca,-sa)||!axis(sa,ca))return null
+  const q=contact(m,nx,nz,dx,dz,projection(cb,sb,l,d,-nz,nx))
+  q.depth=best
+  return q
+}
+export function contact(m,nx,nz,dx=0,dz=0,radius=50){
+  const c=cos(m.angle),s=sin(m.angle)
+  const reach=projection(c,s,m.length/2,m.width/2,nx,nz)
+  const half=projection(c,s,m.length/2,m.width/2,-nz,nx)
+  const centre=dz*nx-dx*nz
+  // Use the exposed corner for an oblique contact, and the centre of
+  // pressure where two flat faces meet.
+  const forward=c*nx-s*nz,side=s*nx+c*nz
+  const corner=abs(side*forward)<.09?0:
+    -sign(forward)*side*m.length*.5+sign(side)*forward*m.width*.5
+  const arm=clip(centre+clip(corner-centre,radius),half)
+  return {nx,nz,x:m.x+nx*reach-nz*arm,z:m.z+nz*reach+nx*arm}
+}
+export function trafficVelocity(m){
+  if(m.pilot&&m.lane&&!m.lane.parked){
+    m.vx=cos(m.angle)*m.lane.velocity
+    m.vz=-sin(m.angle)*m.lane.velocity
+    m.lane.parked=true;m.lane.velocity=0
+  }
+}
+// Coordinate the kinematic lane pilot only after an actual collision.
+// Restitution applies to the relative normal speed, never to the tangent.
+export function resolveImpact(a,b,q,rigid=true){
+  if(b)trafficVelocity(b)
+  const {nx,nz,x,z}=q
+  const vx=a.vx-(b?.vx||0),vz=a.vz-(b?.vz||0)
+  const closing=vx*nx+vz*nz
+  if(closing<=.002)return null
+  const tangent=vz*nx-vx*nz
+  const ma=a.spec.mass,mb=b?b.spec.mass:Infinity
+  const pair=b&&!b.bus&&!a.bus
+  const total=rigid&&!a.bike&&!b?.bike&&!a.boat&&!a.forklift&&!b?.forklift&&(pair?closing>=32:closing>=27)
+  const restitution=total?.39:closing<1.6?.01:rigid?.205:.12
+  const impulse=(1+restitution)*closing/(1/ma+1/mb)
+  const brush=clip(tangent/(1/ma+1/mb),impulse*(total?.24:.08))
+  const jx=nx*impulse-nz*brush,jz=nz*impulse+nx*brush
+  function apply(m,dir,mass){
+    const loss=impulse/mass
+    const arm=(z-m.z)*nx-(x-m.x)*nz
+    const lateral=nx*sin(m.angle)+nz*cos(m.angle)
+    m.vx+=dir*jx/mass;m.vz+=dir*jz/mass
+    // Metal catching the road removes convoy momentum in a total loss.
+    // Even a stationary target recoils away from the contact, with the
+    // lighter body travelling farther. Keep the sliding component.
+    if(pair&&total){
+      const recoil=min(13,loss*.39)
+      const delta=dir*recoil-(m.vx*nx+m.vz*nz)
+      m.vx+=nx*delta;m.vz+=nz*delta
+    }
+    const torque=clip(dir*arm*loss*5.2/(m.length**2+m.width**2),total?4.6:2.55)
+    return {m,loss,torque,arm,lateral:dir*lateral,dir}
+  }
+  const first=apply(a,-1,ma),second=b&&apply(b,1,mb)
+  return {first,second,closing,tangent,total}
+}
+// The same HP event goes through the normal 6A counter. Never heal,
+// double-charge on a bounce or make a mechanical crash a fatal hit.
+export function crashHealth(hp,loss,total){
+  if(hp<=0)return hp
+  if(total)return min(10,hp)
+  return max(1,hp-min(49,Math.round(max(0,loss-7)**1.39*.66)))
+}
+export function destabilise(m,hit,total,closing){
+  if(openFrame(m)||m.tumble||m.inverted||m.stunt||m.wrecked&&!m.totaled)return false
+  const {loss,arm,lateral,torque,dir}=hit
+  const trip=min(1,abs(lateral)*.69+abs(arm)*.54)
+  if(!total&&(loss<12||trip<.29&&loss<22||closing<14))return false
+  const up=min(10.3,(total?5.3:1.55)+loss*.115+trip*2.35)
+  const side=sign(lateral||torque||dir)
+  m.tumble={angle:0,omega:side*min(8.7,(total?3.9:.34)+trip*4.3+loss*.038),
+    t:0,direction:sign(m.speed||1),impactYaw:m.angle}
+  m.airTime=0;m.up=up;m.alt=0;m.yawRate=clip(torque+side*trip*.84,4.6)
+  m.turn=m.steering=m.hitYaw=m.roll=m.pitch=m.skid=m.load=0
+  m.slide=m.braking=false
+  return true
+}
+// Integrate gravity and angular momentum. Ground contact dissipates spin,
+// and the resting basin depends on the angle actually reached at landing.
+// A wider wheel-base basin favours an upright landing without forcing one.
+export function settle(m,h){
+  const f=m.tumble
+  if(!f)return false
+  f.t+=h
+  if(f.rest===undefined){
+    m.alt+=h*(m.up-h*6.5);m.up-=h*13
+    f.angle+=h*f.omega;f.omega*=exp(-h*.19)
+    m.pitch=f.direction*min(.42,m.alt*.4)*sin(f.t*4.2)
+    if(m.alt<=0){
+      m.alt=0
+      const angle=f.angle+f.omega*.055
+      const flat=Math.round(angle/(2*PI))*2*PI
+      f.rest=abs(angle-flat)>(m.totaled?1.87:2.90)?flat+sign(angle-flat)*PI:flat
+      f.omega*=.22;m.up=0;m.spring=-.6;m.pitch=0
+    }
+  }else{
+    f.omega+=((f.rest-f.angle)*146-19*f.omega)*h
+    f.angle+=h*f.omega
+    if(abs(f.angle-f.rest)<.012&&abs(f.omega)<.1){
+      m.inverted=cos(f.rest)<0;m.tumble=null;m.alt=m.up=0
+      m.yawRate=m.pitch=m.roll=m.turn=m.steering=0
+      m.rest=.42
+      m.speed=m.vx*cos(m.angle)-m.vz*sin(m.angle)
+      return true
+    }
+  }
+  return false
+}

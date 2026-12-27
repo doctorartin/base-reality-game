@@ -1,50 +1,89 @@
-import {hasSeenTip, rememberTip} from './tip-preference.js'
-import { threshold } from './control.js'
 import { controlsUsed, event, journey } from './community.js'
+import { lessons } from './teaching.js'
 
-const dot = document.getElementById('touch-anchor')
-const arrow = document.getElementById('touch-heading')
+const el=id=>document.getElementById(id)
+const walkHint=el('walkHint')
+let storage
+try{storage=window.localStorage}catch{}
+const coach=lessons(storage)
+const sticks=[el('moveStick'),el('lookStick')]
+const cues=[...sticks,el('zoomCue'),el('aimCue')]
+let walked=false,reportedMove=false,visible=-1,layout=''
+walkHint.hidden=controlsUsed.touch
 
-const tip = document.getElementById('moveTip')
-const walkHint = document.getElementById('walkHint')
-const touch = controlsUsed.touch
-tip.hidden = !touch || hasSeenTip()
-walkHint.hidden = touch
-document.getElementById('mapKey').hidden = touch
-let walked = false
-// Only the manual locomotion branches call this, after collision resolution.
-// Compare one step, never two arbitrary frames spanning a respawn or map jump.
+// Only manual locomotion after collision resolution retires the desktop hint.
 export function walkedStep(x, z, player, dx, dz) {
   if (walked || !(dx || dz) || Math.hypot(player.x-x,player.z-z) <= .0001) return
-  walked = true
-  walkHint.hidden = true
-  dismissTip()
-  journey.move()
-  event('first_move')
+  walked=true
+  walkHint.hidden=true
+  // Restoring the visual hint must not count another first movement.
+  if(!reportedMove){
+    reportedMove=true
+    journey.move()
+    event('first_move')
+  }
 }
-export function dismissTip() {
-  if (tip.hidden) return
-  tip.hidden = true
-  rememberTip()
+// The knobs are visual only. Leave the entire half-screen available for
+// drags, and don't let a stationary press on a visible knob hit a bystander.
+export function onStick(point) {
+  const i=point.x<innerWidth/2?0:1
+  if(visible<0||!(visible&(1<<i)))return false
+  // A second tap can arrive before the first release has rendered.
+  if(sticks[i].style.left)return false
+  const r=sticks[i].getBoundingClientRect()
+  return Math.hypot(point.x-r.left-r.width/2,point.y-r.top-r.height/2)<=r.width*.62
 }
-tip.onclick = dismissTip
+export function activate(){coach.activate()}
+export function used(feature){coach.used(feature)}
+export function cycleHint(){
+  if(coach.progress.cycle>=3)return ''
+  return controlsUsed.touch?'Tap yourself to switch gear':'Click your avatar or press Q to switch gear'
+}
+export function restore(){
+  coach.restore()
+  walked=false
+}
+// Each thumb owns the spot where it first touched the canvas, even when
+// the drag crosses the midline. Only the raised cap travels from this base.
+function displace(node,p,axis) {
+  if(!p){
+    if(node.style.left){
+      node.style.left=node.style.top=''
+      node.style.removeProperty('--travel')
+      node.classList.remove('floating')
+    }
+    return
+  }
+  if(node.style.left!==p.sx+'px'||node.style.top!==p.sy+'px'){
+    node.style.left=p.sx+'px'
+    node.style.top=p.sy+'px'
+    node.classList.add('floating')
+  }
+  const x=axis==='speed'?0:p.x-p.sx
+  const y=axis==='wheel'?0:p.y-p.sy
+  const reach=Math.min(.58,21/(Math.hypot(x,y)||1))
+  const travel='translate3d('+Math.round(x*reach)+'px,'+Math.round(y*reach)+'px,0)'
+  if(node.style.getPropertyValue('--travel')!==travel)node.style.setProperty('--travel',travel)
+}
 
-// Both centers stay at touch-down. Only the rotation follows the input.
-export function showAnchor({originX, originY}) {
-  dot.style.transform = `translate(${originX}px, ${originY}px) translate(-50%, -50%)`
-  dot.hidden = false
-  arrow.hidden = true
-}
-
-export function drawArrow({originX, originY, x, y}) {
-  const dx = x - originX
-  const dy = y - originY
-  const neutral = Math.hypot(dx, dy) <= threshold
-  if (arrow.hidden !== neutral) arrow.hidden = neutral
-  if (!neutral) dismissTip()
-  if (!neutral) arrow.style.transform = `rotate(${Math.atan2(dx, -dy)}rad)`
-}
-
-export function clearAnchor() {
-  dot.hidden = arrow.hidden = true
+export function frame(dt,context) {
+  const touch=controlsUsed.touch
+  const {drive,zoom,aim,ready,gesture}=context
+  const {left,right,held,first,wheel}=gesture
+  if(walkHint.hidden!==!!(walked||touch||drive))walkHint.hidden=walked||touch||drive
+  const mode=drive?(wheel?'split':'drive'):'walk'
+  if(mode!==layout){
+    layout=mode
+    el('touchGuides').dataset.mode=mode
+  }
+  // A removed weapon or a car transition must not advertise a stale action.
+  if(cues[3].hidden===aim)cues[3].hidden=!aim
+  if(cues[2].hidden===zoom)cues[2].hidden=!zoom
+  const flags=coach.tick(dt,{drive,touch,ready,held,left:left?.moved,right:right?.drag,first,zoom,aim})
+  if(flags!==visible){
+    visible=flags
+    for(let i=0;i<cues.length;i++)cues[i].classList.toggle('shown',!!(flags&(1<<i)))
+  }
+  if(flags&1)displace(sticks[0],left,wheel?'speed':'')
+  if(flags&2)displace(sticks[1],right,drive?'wheel':'')
 }

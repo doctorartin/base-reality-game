@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {grip} from './gestures.js'
+import {hold} from './human/contact.js'
 import {pose} from './people.js'
 import {sound} from './soundscape.js'
 const {cos,sin,PI,atan2}=Math
@@ -10,24 +11,26 @@ const smooth=T.MathUtils.smoothstep,mix=T.MathUtils.lerp
 export function doorwayRig(v,target,portal){
  const bus=v.bus,side=bus?portal.side:Math.sign((target.x-v.x)*sin(v.angle)+(target.z-v.z)*cos(v.angle))||1
  const root=bus?(portal.u< -1.475?v.tail:v.front):v.mesh
- const along=bus?portal.u+(root===v.tail?1.475:0):.33
+ const cab=v.kind==='van'||v.kind==='truck'
+ const along=bus?portal.u+(root===v.tail?1.475:0):cab?(v.kind==='truck'?1.21:.94):.33
  root.updateWorldMatrix(true,true)
  const inverse=root.matrixWorld.clone().invert(),saved=[]
  const trim=0x14202b,chrome=0xc3cfce
  let paint=0x466278
  root.traverse(m=>{
    if(!m.visible||!m.isMesh||m.name==="Focus contour"||m.isInstancedMesh||Array.isArray(m.material))return
-   if(m.material.color&&saved.length===0)paint=m.material.color.getHex()
+   if(m.material.color&&saved.length===0)paint=root.userData.panelColor??m.material.color.getHex()
    const toPanel=inverse.clone().multiply(m.matrixWorld)
    const mat=m.material.clone()
    saved.push([m,m.material,mat])
-   mat.customProgramCacheKey=()=>bus?'entry-bus':'entry-car'
+   mat.customProgramCacheKey=()=>bus?'entry-bus':cab?'entry-cab':'entry-car'
    mat.onBeforeCompile=shader=>{
      shader.uniforms.panelTransform={value:toPanel}
      shader.uniforms.panelCoord={value:new T.Vector2(along,side)}
      shader.vertexShader='uniform mat4 panelTransform; varying vec3 panelPoint;\n'+shader.vertexShader.replace('#include <project_vertex>',
        'panelPoint=(panelTransform*vec4(transformed,1.)).xyz;\n#include <project_vertex>')
      const cut=bus?'abs(panelPoint.z-panelCoord.x)<.64 && panelPoint.x*panelCoord.y>.49 && panelPoint.y>.29 && panelPoint.y<2.48':
+       cab?'abs(panelPoint.x-panelCoord.x)<.612 && panelPoint.z*panelCoord.y>.38 && panelPoint.y>.63 && panelPoint.y<1.96':
        'abs(panelPoint.x-panelCoord.x)<.612 && panelPoint.z*panelCoord.y>.38 && panelPoint.y>.29 && panelPoint.y<1.416'
      shader.fragmentShader='uniform vec2 panelCoord; varying vec3 panelPoint;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>',
        '#include <clipping_planes_fragment>\nif ('+cut+') discard;')
@@ -55,10 +58,11 @@ export function doorwayRig(v,target,portal){
      box(leaf,.058*side,1.17,-s*.245,.035,1.05,.029,0xece597)
    }
  }else{
-   box(assembly,along,.85,side*.4,1.28,1.17,.03,trim)
+   box(assembly,along,cab?1.291:.85,side*.4,1.28,cab?1.367:1.17,.03,trim)
    box(assembly,along,.307,side*.67,1.24,.048,.58,0x313e45)
    const leaf=new T.Group();assembly.add(leaf);leaves.push(leaf)
-   leaf.position.set(.946,0,side*.88)
+   leaf.position.set(along+.616,cab?.28:0,side*(cab?.938:.88))
+   if(cab)leaf.scale.y=1.18
    box(leaf,-.616,.611,0,1.235,.621,.078,paint)
    box(leaf,-.616,.607,-side*.055,1.17,.49,.032,trim)
    box(leaf,-.966,.793,side*.047,.165,.044,.035,chrome)
@@ -68,8 +72,9 @@ export function doorwayRig(v,target,portal){
  }
  const a=v.angle+(bus&&root===v.tail?v.bend:0)
  const nx=(bus?-side:side)*sin(a),nz=(bus?-side:side)*cos(a)
- const px=bus?portal.x:v.x+.24*cos(a)+nx*.9,pz=bus?portal.z:v.z-.24*sin(a)+nz*.9
- const grab=v.pilot
+ const px=bus?portal.x:v.x+(along-.09)*cos(a)+nx*.9,pz=bus?portal.z:v.z-(along-.09)*sin(a)+nz*.9
+ const handle=bus?null:new T.Vector3()
+  const grab=v.pilot
  let thud=false
  function animate(p,t,entering){
    // Time runs backwards on a stationary exit.
@@ -103,7 +108,8 @@ export function doorwayRig(v,target,portal){
      }
      if(!thud&&t>.6){sound.play('thud',v);thud=true}
    }
-   return {sit,reach:smooth(t,.035,.15)*(1-smooth(t,.32,.49)),pull,open,bus,side}
+   if(handle)leaves[0].localToWorld(handle.set(-.966,.793,side*.047))
+   return {t,sit,reach:smooth(t,.035,.15)*(1-smooth(t,.32,.49)),pull,open,bus,side,handle}
  }
  return {animate,close(){
    for(const [m,old,mat] of saved){m.material=old;mat.dispose()}
@@ -111,7 +117,7 @@ export function doorwayRig(v,target,portal){
    assembly.traverse(m=>{if(m.isMesh){m.geometry.dispose();m.material.dispose()}})
  }}
 }
-export function boardingPose(p,{sit,reach,pull,bus,side,locked,tug:strain}){
+export function boardingPose(p,{t=0,sit,reach,pull,bus,side,locked,tug:strain,handle}){
  if(locked){
    p.trunk.rotation.x+=.34*reach-.17*strain
    p.trunk.rotation.y+=.21*reach
@@ -128,14 +134,28 @@ export function boardingPose(p,{sit,reach,pull,bus,side,locked,tug:strain}){
    return
  }
  const swing=sin(PI*sit),tug=sin(PI*pull)
- p.body.position.y+=bus?.4*sit:-.39*sit
- p.trunk.rotation.x+=.23*reach+.58*swing-.24*tug
+ p.nwPose=true
+ p.body.position.x+=side*(.041*reach-.055*swing)
+ p.body.position.z+=.134*reach+.052*swing
+ p.body.position.y+=bus?.4*sit:-.39*sit-.126*reach
+ p.trunk.rotation.x+=.44*reach+.54*swing-.24*tug
+ p.trunk.rotation.z+=side*(.126*reach-.194*swing)
  p.trunk.rotation.y+=side*(.4*reach-.73*tug)
  for(const l of p.limbs){
-   const hold=l.s===side?reach:0
-   l.arm.rotation.x-=1.35*hold+1.22*tug+.47*swing
-   l.elbow.rotation.x-=.22*hold+1.19*tug+.58*swing
+   const lead=l.s===side?reach:0
+   l.arm.rotation.x-=1.35*lead+1.22*tug+.47*swing
+   l.elbow.rotation.x-=.22*lead+1.19*tug+.58*swing
+   if(handle&&lead){
+     hold(l,handle,lead,.71,-.51)
+     l.grip?.(.66*reach)
+   }
    l.hip.rotation.x-=bus?swing*(.59+l.s*.36):1.24*sit+.41*l.s*swing
    l.knee.rotation.x+=bus?swing*(.84+l.s*.46):1.45*sit
+   const step=sin(PI*smooth(t,.015,.25))*l.s*side
+   const into=swing*l.s*side
+   l.hip.rotation.x-=.39*reach+.21*step
+   l.knee.rotation.x+=.774*reach+.27*Math.max(0,step)+.31*Math.max(0,into)
+   l.hip.rotation.z+=l.s*(.084*reach+.243*swing)
+   if(l.foot)l.foot.rotation.x-=.377*reach+.29*step+.34*swing
  }
 }

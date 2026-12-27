@@ -8,7 +8,7 @@ const aliases={
   brush:'wipe',pet:'cloth',sit:'cloth',apple:'leaves',spin:'swish',switch:'click',
   chime:'bell',ring:'bell',tune:'bell',gun:'pop',punch:'thud',fall:'land'
 }
-const loops=new Set(['motor','rolling','skid','fire','air','winch'])
+const loops=new Set(['motor','electric','diesel','rolling','skid','fire','air','winch'])
 // Surface response: weight, edge, grit, low resonance (Hz), room return.
 const soles={
   stone:   [1,   1,   .34,  156, .035],
@@ -60,6 +60,27 @@ function planted(s,p,dt,mode,walking){
   if(floor(before)===floor(s.beatPhase))return false
   s.side=(floor(s.beatPhase)&1)?1:-1
   return true
+}
+export function engineNote(v,speed,accel){
+  if(!v||v.bike&&v.kind!=='motorcycle'&&v.kind!=='scooter'||v.wrecked||v.inverted||v.tumble)return null
+  const load=clamp(max(v.load||0,accel))
+  if(v.boat||v.kind==='motorcycle'){
+    const high=v.kind!=='speedboat'
+    return {bed:'motor',volume:.114+.143*load+.044*clamp(speed/17),
+      rate:(high?1.52:1.04)+load*.43+clamp(speed/(v.boat?19:37))*(high?1.63:1.14)}
+  }
+  if(v.bus||v.kind==='truck'||v.kind==='van'){
+    const gear=speed>15?3:speed>9?2:speed>4?1:0
+    return {bed:'diesel',volume:.22+.093*load,rate:.82+load*.34+speed*[.25,.148,.098,.064][gear]}
+  }
+  if(v.spec?.kind==='petrol'||v.kind==='estate'||v.kind==='compact'||v.kind==='police'){
+    const gear=speed>33?4:speed>22?3:speed>13?2:speed>6?1:0
+    return {bed:'motor',volume:.14+.12*load+.043*clamp(speed/17),
+      rate:.94+load*.49+speed*[.30,.18,.124,.088,.067][gear]}
+  }
+  const sport=v.spec?.kind==='sport'
+  return {bed:'electric',volume:clamp(speed/2)*(.049+.093*load+.05*clamp(speed/22)),
+    rate:(sport?.82:.61)+speed*(sport?.041:.048)+load*.24}
 }
 export function bake(context,kind){
   const [base,surface='stone',gait]=kind.split(':')
@@ -144,6 +165,32 @@ export function bake(context,kind){
       knock(rifle?.83:.226,.09,2200)
       break
     }
+    case 'paintball':
+      tone(0,.134,.37,612,142);noise(.024,.147,.46,660,2240,.01)
+      break
+    case 'bow':
+      noise(0,.19,.24,770,5560,.007)
+      tone(0,.26,.29,389,126,.005,3.8);tone(.018,.38,.14,772,413)
+      break
+    case 'shotgun':
+      knock(0,1.04,104);noise(0,.32,.71,76,2270,.001)
+      noise(.012,.43,.46,355,7300,.004);tone(.063,.41,.42,128,65)
+      knock(.44,.19,729)
+      break
+    case 'minigun':
+      for(const t of [0,.072]){
+        knock(t,.48,172);noise(t,.093,.37,415,4960,.001)
+        tone(t,.129,.19,244,91);tone(t+.019,.088,.085,1312,864)
+      }
+      break
+    case 'extinguisher':
+      knock(0,.28,1063);noise(.014,.68,.38,1200,7780,.028)
+      noise(.065,.48,.21,286,1780,.06)
+      break
+    case 'toolkit':
+      for(let i=0;i<5;i++)knock(.034*i,.23,1200+i*104)
+      tone(.18,.22,.076,1934,1104)
+      break
     case 'puff':
       knock(0,1,87)
       noise(.012,.52,.78,40,790)
@@ -293,6 +340,18 @@ export function bake(context,kind){
       noise(.069,.31,.16,980,6780,.135,2.66)
       break
     case 'brake':noise(0,.38,.2,1300,6800,.023,3.8);tone(.02,.22,.039,1210,980,.03);break
+    case 'electric':
+      // Motor and reduction gear harmonics. No idle layer on an EV.
+      for(const [f,v] of [[95,.16],[190,.30],[380,.115],[760,.06],[950,.045]])
+        tone(0,2.08,v,f,f,.001,0)
+      noise(0,2.08,.055,236,1900,.001,0)
+      break
+    case 'diesel':
+      for(const [f,v] of [[18,.45],[36,.53],[54,.36],[90,.23],[108,.21],[144,.11],[198,.07]])
+        tone(0,2.08,v,f,f,.001,0)
+      for(let i=0;i<36;i++)noise(i/18,.08,.102,63,496,.004,3)
+      noise(0,2.08,.19,98,510,.001,0)
+      break
     case 'motor':
       // A periodic firing order, with half-order pulses and a little intake noise.
       for(const [f,v] of [[24,.31],[48,.47],[72,.16],[96,.19],[144,.14],[192,.085],[288,.046],[336,.037],[480,.024]])
@@ -530,7 +589,7 @@ function mixer(){
     for(const car of outside.fleet){
       const data=cars.get(car)||{}
       const broken=!!car.wrecked,tyres=car.tyres?.size||0
-      if(!inside&&broken&&!car.bike){
+      if(!inside&&broken&&!car.bike&&!car.totaled){
         if(!data.broken){
           play('explosion',car,1,.86,.052)
           if(car.bus){play('explosion',car,.78,1.19,.28);play('explosion',car,.84,.83,.57)}
@@ -551,8 +610,8 @@ function mixer(){
     if(phase!==previous.phase){
       if(phase==='water')play('water',null,1.22,.77)
       if(phase==='diving'||phase==='tumble'){play('swish');play('land',null,1,.88,.46)}
-      if(phase==='entering'||phase==='exiting')play(vehicle.bike?'metal':'door',null,.87,vehicle.bus?.76:1)
-      if(phase==='driving')play(vehicle.bike?'click':'door',null,.76,1.09)
+      if(phase==='entering'||phase==='exiting')play(driver?.boat?'water':vehicle.bike||driver?.forklift?'metal':'door',null,.87,vehicle.bus?.76:1)
+      if(phase==='driving')play(driver?.boat?'water':vehicle.bike||driver?.forklift?'click':'door',null,.76,1.09)
     }
     if(phase==='diving'||phase==='water'||driver?.wrecked)driver=null
     const v=inside?null:driver||near
@@ -560,26 +619,31 @@ function mixer(){
     const accel=v&&v===previous.car?clamp((speed-previous.speed)/max(.001,dt*11)):0
     const total=v?(driver?1:best*.7):0
     const pan=driver?0:spatial(near,6).pan
-    if(v&&(v.bike||v.tyres?.size)){
+    if(v?.boat){
+      const wash=(previous.roll||0)+speed*dt
+      if(wash>6)play('water',v,.24,.89)
+      previous.roll=wash%6
+    }else if(v&&(v.bike&&v.kind!=='scooter'&&v.kind!=='motorcycle'||v.tyres?.size)){
       // Freewheel clicks on bikes, a wheel-speed knock on a damaged tyre.
       const period=v.bike?.43:2.08
       const roll=(previous.roll||0)+speed*dt
       if(roll>=period)play(v.bike?'click':'thud',v,v.bike?.21:.35,v.bike?1.57:1.28)
       previous.roll=roll%period
     }else previous.roll=0
-    const gear=speed>14?2:speed>7?1:0
-    const rpm=.94+accel*.43+speed*[.226,.141,.106][gear]
-    const braking=!!(v&&v.braking&&speed>3)
-    const slip=v&&speed>3?clamp((v.slide?1:0)+(braking?.34:0)+abs(v.steering||0)*speed*.038):0
-    if(braking&&!previous.braking)play('brake',v,.73,v.bus?.79:1.1)
-    bed('motor',v&&!v.bike?(.19+.067*accel+.075*clamp(speed/17))*total:0,rpm*(v?.bus?.74:1),pan)
-    bed('rolling',clamp(speed/16)*.155*total,.67+speed*.048,pan)
-    bed('skid',slip*.122*total,.78+.23*slip+.007*speed,pan)
+    const note=engineNote(v,speed,accel)
+    const braking=!!(v&&!v.boat&&v.braking&&speed>3)
+    const slip=v&&!v.boat&&!v.bike&&speed>3?clamp((v.skid||0)+(braking?.19:0)):0
+    if(braking&&!previous.braking)play('brake',v,.37,v.bus?.79:v.bike?1.67:1.1)
+    for(const kind of ['motor','electric','diesel'])
+      bed(kind,note?.bed===kind?note.volume*total:0,note?.rate||1,pan)
+    const rolling=v&&!v.boat&&!v.tumble&&!v.inverted
+    bed('rolling',rolling?clamp(speed/(v.bike?5:21))*(v.bike?.077:.155)*total:0,.67+speed*.04,pan)
+    bed('skid',slip*.235*total,.81+.32*slip+.006*speed,pan)
     const stats=vehicle.stats
     if(stats){
       const prior=previous.stats||{}
-      if(stats.impacts>prior.impacts||stats.shelters>prior.shelters)play('crash',v,.63)
-      if(stats.scrapes>prior.scrapes)play('scrape',v)
+      if(stats.shelters>prior.shelters)play('crash',v,.63)
+      if(stats.shattered>(prior.shattered||0))play('glass',v,.82,.92)
       if(stats.panes>prior.panes)play('glass',v)
       if(stats.rails>prior.rails||stats.signs>prior.signs||stats.bikes>prior.bikes)play('metal',v)
       if(stats.trees>prior.trees)play('wood',v)

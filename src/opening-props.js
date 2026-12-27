@@ -93,7 +93,7 @@ export function roadster(world,driver,pose,stock,pavements){
   const source=world.fleet.find(m=>!m.bus&&!m.bike&&!m.lane&&!m.stock&&!m.tesla)
   for(const node of source.mesh.children){
     if(node.isInstancedMesh||!node.isMesh||!node.visible||node===source.dent||node.name==='Focus contour')continue
-    const copy=new T.Mesh(node.geometry,node.material)
+    const copy=new T.Mesh(node.userData.undamaged||node.geometry,node.material)
     copy.position.copy(node.position);copy.scale.copy(node.scale);copy.quaternion.copy(node.quaternion)
     copy.receiveShadow=true;mesh.add(copy)
   }

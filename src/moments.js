@@ -51,6 +51,7 @@ export function sharing(el,journey,send,inbound){
     if(offered||seen)return
     offered=id
     el('shareLabel').textContent=moments[id][1]
+    el('shareRoof').setAttribute?.('aria-label','Share '+moments[id][1])
     cue.hidden=false
     seen=true
     try{sessionStorage.setItem(sessionKey,'1')}catch{}

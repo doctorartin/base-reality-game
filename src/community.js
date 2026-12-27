@@ -46,10 +46,10 @@ export async function api(url,body){
     throw Error('This playtest keeps changes in this tab.')
   }
   if(location.protocol==="file:")throw Error("Community features require the hosted game")
-  const res=await fetch('/api/'+url,{headers:{...headers,'Content-Type':body instanceof Uint8Array?'application/zip':'application/json'},method:body?'POST':'GET',body:body instanceof Uint8Array?body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(body instanceof Uint8Array?35000:8000)})
+  const res=await fetch('/api/'+url,{keepalive:url==='play/commit',headers:{...headers,'Content-Type':body instanceof Uint8Array?'application/zip':'application/json'},method:body?'POST':'GET',body:body instanceof Uint8Array?body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(body instanceof Uint8Array?35000:8000)})
   if(!res.headers.get('content-type')?.includes('application/json'))throw Error('Community service offline')
   const data=await res.json()
-  if(!res.ok)throw Error(data.error||'Try again later.')
+  if(!res.ok)throw Object.assign(Error(data.error||'Try again later.'),{status:res.status})
   return data
 }
 export function event(kind,area=''){
@@ -84,7 +84,7 @@ function profile(show=false){
     find('badgeColor').value=p.color
     find('handle').value=p.handle
   }
-  find('profileCopy').textContent=pending?pending.label+' is a private preview. '+(world.signed?(p?'Publish to add it to the shared map under your handle.':'Save your player, then publish the block for everyone.'):'Sign in to save your player, then publish this block.'):(world.signed?'Your public handle credits your builds. Drag the player to turn. Each new area earns 100 XP.':'Sign in with ChatGPT to choose your handle and backpack, save XP and publish areas.')
+  find('profileCopy').textContent=pending?pending.label+' is a private preview. '+(world.signed?(p?'Publish to add it to the shared map under your handle.':'Save your player, then publish the block for everyone.'):'Sign in to save your player, then publish this block.'):(p?'Your cash, karma and two gear slots are saved. Drag the player to turn.':world.signed?'Choose a handle to save cash, karma and both gear slots and publish areas.':'Guests can play freely. Sign in and create a player to keep cash, karma and gear across visits.')
 }
 function openProfile(){
   profile(true)
@@ -160,6 +160,7 @@ export function bindCommunity(player){
     e.preventDefault()
     try{
       world.profile=await api('profile',{handle:find('handle').value.trim().replace(/^@/,''),color:getColor()})
+      world.onEnrolled?.()
       profile(true)
       if(pending)find('playNow').scrollIntoView({block:'nearest'})
       find('profileState').textContent=pending?'Player saved. Tap Publish to add '+pending.label+' to the map.':'Profile saved'

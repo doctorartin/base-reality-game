@@ -51,7 +51,7 @@ export function streetPlan(detail,open){
 // The author chooses density, never object coordinates, meshes or code.
 // Use the game's parked car meshes with independent collisions and seats.
 export function expansionLife(outside){
-  const models=outside.fleet.filter(m=>!m.bus&&!m.bike&&!m.lane).map(m=>m.mesh.children.filter(c=>c.isMesh&&!c.isInstancedMesh&&c.visible))
+  const models=outside.fleet.filter(m=>!m.kind&&!m.bus&&!m.bike&&!m.lane).map(m=>m.mesh.children.filter(c=>c.isMesh&&!c.isInstancedMesh&&c.visible))
   const streets=new Set()
   return function populate(unit,root,barriers,vehicle){
     const detail=root.userData.streetLife
@@ -75,7 +75,7 @@ export function expansionLife(outside){
       mesh.position.set(x,0,z);mesh.rotation.y=angle
       // Geometry and materials are shared. Damage and lamps are added by ride.
       for(const src of models[(vehicles.length+streets.size)%models.length]){
-        const copy=new T.Mesh(src.geometry,src.material)
+        const copy=new T.Mesh(src.userData.undamaged||src.geometry,src.material)
         copy.position.copy(src.position);copy.quaternion.copy(src.quaternion);copy.scale.copy(src.scale)
         copy.receiveShadow=true;mesh.add(copy)
       }

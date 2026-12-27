@@ -273,12 +273,27 @@ export function attachApproaches(owner,palette,connected=false){
   mesh.receiveShadow=true
   mesh.castShadow=true
   owner.add(mesh)
-  walls.push({x:-96.91,z:-64.5,w:.18,d:17,h:9},
-    {x:30.97,z:-58.95,w:.26,d:28.08,h:9},
-    {x:31.2,z:-64,w:.18,d:4,h:3.1})
-  // Side returns and the projected glass toes share the visible plans.
-  walls.push({x:-75.5,z:-55.1,w:39,d:.2,h:10.9},{x:-75,z:-72.9,w:44,d:.2,h:11.35},
-    {x:31.54,z:-93,w:.24,d:30,h:8})
+  walls.push({x:30.97,z:-58.95,w:.26,d:28.08,h:9},
+    {x:31.2,z:-64,w:.18,d:4,h:3.1},{x:31.54,z:-93,w:.24,d:30,h:8})
+  // Match the four sliding openings in station-parking-glass. The leaves
+  // have live proxies so the street, camera and traffic see the same state.
+  function wall(across,at,start,end,opens){
+    const mid=(start+end)/2,span=end-start
+    const box=across?{x:mid,z:at,w:span,d:.2}:{x:at,z:mid,w:.2,d:span}
+    const walkThrough=opens?{nx:across?0:-1,nz:across?Math.sign(at+64):0}:null
+    walls.push({...box,h:opens?2.85:10.9,...(opens?{hallDoor:true,walkThrough}:{})})
+  }
+  wall(false,-96.91,-73,-67.7)
+  wall(false,-96.91,-67.7,-65.7,connected)
+  wall(false,-96.91,-65.7,-63.3)
+  wall(false,-96.91,-63.3,-61.3,connected)
+  wall(false,-96.91,-61.3,-56)
+  for(const [z,l,r] of [[-55.1,-95,-57],[-72.9,-97,-53]]){
+    wall(true,z,l,-83.3)
+    wall(true,z,-83.3,-80.7,connected)
+    wall(true,z,-80.7,r)
+  }
+  // Returns and the projected glass toes share the visible plans.
   for(const [x,z,w,d] of [[-69,-77.25,6,8.5],[-91,-76.5,6,7],[-92,-51.5,6,7],[-69.5,-51.25,7,7.5]])
     walls.push({x,z,w,d,h:3})
   return walls

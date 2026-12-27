@@ -1,7 +1,7 @@
 // Arcade impulse in the ground plane. Keep the existing driving controller
 // authoritative; loose vehicles get the normal impulse and a bounded yaw torque.
 const {abs,min,max,sign,hypot,PI}=Math
-const mass=m=>m.bus?5:m.bike?.19:1
+const mass=m=>m.spec?.mass??(m.bus?14:m.bike?.098:1.75)
 export function transfer(a,b,nx,nz,px,pz){
   const closing=(a.vx-b.vx)*nx+(a.vz-b.vz)*nz
   if(closing<=.002)return 0

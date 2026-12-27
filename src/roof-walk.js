@@ -1,3 +1,4 @@
+import {climbPipe} from './human/traverse.js'
 import fixture from './shell-scope.json' with {type:'json'}
 import {intersects} from './layout.js'
 
@@ -93,6 +94,7 @@ export function roofWalk(player,outside){
       arm.rotation.z=-s*.18*weight
       blend(elbow,-.79+.2*s*step)
     }
+    climbPipe(player,px,pz,weight*climb)
   }
   function reset(){
     if(active){

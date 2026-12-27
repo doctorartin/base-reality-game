@@ -67,9 +67,7 @@ export function tailored(torso,work,index){
       line(shade,[[s*.098,.037,.106],[s*.145,-.028,.116]],.004)
     }
     line(0x543b28,[[.107,.479,.07],[.087,.39,.123],[.041,.31,.149],[-.046,.134,.127],[-.12,.016,.133]],.012)
-    torso.band(0x936545,-.128,-.012,.15,.197,.139,.065,-.14,true)
-    torso.band(0x724b34,-.124,.016,.185,.199,.073,.018,-.14,true)
-    torso.band(0xad8a57,-.128,-.019,.194,.028,.022,.007,-.14)
+    // The fitted leather bag and clasp are part of the near jacket.
   }else{
     // Ribbed crew neckline, hem and cuffs.
     loft(shade,[[.45,.107,.081,.027],[.485,.087,.082,.017],[.502,.064,.069,.008]],[0,1,2],20,

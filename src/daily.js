@@ -1,32 +1,40 @@
+import {errand,approaching} from './human/routines.js'
+import {react} from './human/state.js'
 import {seating} from './seat.js'
 import {intersects} from './layout.js'
 const {hypot,cos,sin,atan2,random,min,max}=Math
 const dist=(a,b)=>hypot(a.x-b.x,a.z-b.z)
 const face=(a,b)=>atan2(b.x-a.x,b.z-a.z)
-const busy=p=>p.guided||p.action||p.flee>0||p.bump||p.angry||p.dog
+const busy=p=>p.guided||p.action||p.flee>0||p.bump||p.ragdoll||p.angry||p.dog
 const smooth=x=>x*x*(3-2*x)
 
 // A route remains the commuter's home. Errands borrow the same seat,
 // bicycle, body and controls as the player. No extra crowd models.
 export function routines({people,boxes,fleet},vehicle){
  function setup(p){
-  p.walkSpeed=.91+random()*.5
+  p.commute=errand(p,people,boxes,fleet)
+  if(!p.track)p.walkSpeed=.98+random()*.42
   p.delay=2+random()*7
-  function leave(){
+  // Determine the standing mark without releasing a reserved seat/bike.
+  // Action selection can fail after testing this mark against the crowd.
+  function departure(){
     if(p.cycle){
       const {bike,side}=p.cycle
-      bike.rider=null
-      // An interrupted cyclist must finish outside the bicycle proxy.
       for(const s of [side,-side]){
         const x=bike.x-sin(bike.angle)*s*1.5,z=bike.z-cos(bike.angle)*s*1.5
-        if(clear(x,z,.62,.62,bike)){p.x=x;p.z=z;break}
+        if(clear(x,z,.62,.62,bike))return {x,z}
       }
+      return null
     }
-    if(p.resting){
-      p.resting.reset()
-      const x=p.x+sin(p.angle)*.88,z=p.z+cos(p.angle)*.88
-      if(clear(x,z,.62,.62))Object.assign(p,{x,z})
-    }
+    if(!p.resting?.active)return p
+    const x=p.x+sin(p.angle)*.88,z=p.z+cos(p.angle)*.88
+    return clear(x,z,.62,.62)?{x,z}:null
+  }
+  p.dailyExit=departure
+  function leave(mark=departure()){
+    if(p.cycle)p.cycle.bike.rider=null
+    if(p.resting)p.resting.reset()
+    if(mark&&mark!==p){p.x=mark.x;p.z=mark.z}
     if(p.chat?.with.chat?.with===p)p.chat.with.chat=null
     p.chat=p.resting=p.outing=p.cycle=null
     p.wait=0
@@ -34,14 +42,14 @@ export function routines({people,boxes,fleet},vehicle){
   p.leaveDaily=leave
   function clear(x,z,w,d,ignore){
     const area={x,z,w,d}
-    return !boxes.some(b=>!b.broken&&b!==ignore&&b.vehicle!==ignore&&intersects(area,b))&&
+    return !boxes.some(b=>!b.broken&&(!ignore||b!==ignore&&b.vehicle!==ignore)&&intersects(area,b))&&
       !people.some(q=>q!==p&&!q.hidden&&Math.abs(q.x-x)<w/2+.39&&Math.abs(q.z-z)<d/2+.39)
   }
   function choose(player){
     p.delay=8+random()*11
-    p.walkSpeed=.88+random()*.53
+    if(!p.track)p.walkSpeed=.97+random()*.45
     if(dist(p,player)<2.7)return
-    if(!p.armed&&vehicle&&random()<.58){
+    if(!p.track&&!p.armed&&vehicle&&random()<.58){
       for(const bike of fleet){
         if(!vehicle.canBorrow(bike)||dist(p,bike)>8||dist(player,bike)<4)continue
         const dx=cos(bike.angle),dz=-sin(bike.angle)
@@ -51,7 +59,7 @@ export function routines({people,boxes,fleet},vehicle){
         p.outing={x,z,bike,time:8};return
       }
     }
-    if(!p.armed&&random()<.55){
+    if(!p.track&&!p.armed&&random()<.55){
       const b=boxes.find(b=>b.kind==='bench'&&b.seat!=null&&!b.broken&&!b.taken&&dist(p,b)<5&&
         sin(b.seat)*(p.x-b.x)+cos(b.seat)*(p.z-b.z)>.6&&dist(b,player)>3)
       if(b){
@@ -59,16 +67,22 @@ export function routines({people,boxes,fleet},vehicle){
         return
       }
     }
-    const q=people.find(q=>q!==p&&q.daily&&q.g.visible&&!busy(q)&&!q.resting&&!q.chat&&!q.cycle&&!q.outing&&
+    const q=!p.armed&&!p.guest&&people.find(q=>q!==p&&q.daily&&!q.armed&&!q.guest&&!q.commute&&q.g.visible&&!busy(q)&&
+      Math.abs((p.level||0)-(q.level||0))<.39&&!q.resting&&!q.chat&&!q.cycle&&!q.outing&&
       dist(p,q)>1&&dist(p,q)<2.85&&clear((p.x+q.x)/2,(p.z+q.z)/2,.4,.4,q))
     if(q){
       const time=4+random()*3
       p.chat={with:q,time,lead:true};q.chat={with:p,time,lead:false}
       q.delay=10+random()*10
-    }else if(random()<.53)p.wait=.65+random()*2.4
+    }else if(random()<.53){
+      p.wait=.65+random()*2.4
+      if(p.armed)p.stopFor=p.wait
+      else if(p.wait>2.42&&!p.guest&&p.mind?.mood==='rest')react(p,'phone',p.wait-.1)
+    }
   }
   p.daily=(dt,player,crowd)=>{
-    if(!p.chat&&!p.resting&&!p.outing&&!p.cycle&&(p.delay-=dt)<=0)choose(player)
+    if(!p.commute&&!p.chat&&!p.resting&&!p.wait&&!p.outing&&!p.cycle&&(p.delay-=dt)<=0)choose(player)
+    if(p.stopFor>0)p.stopFor-=dt
     if(p.cycle){
       const c=p.cycle,b=c.bike,dx=cos(b.angle),dz=-sin(b.angle)
       if(b.retired||b.hitTime||b.airTime||b.vx||b.vz||b.rider!==p){leave();return false}
@@ -132,12 +146,26 @@ export function routines({people,boxes,fleet},vehicle){
       }
       return true
     }
-    if(p.wait>0){p.wait-=dt;p.pace=0;return true}
+    if(p.wait>0){p.wait=Math.max(0,p.wait-dt);p.pace=0;return true}
+    if(p.commute)return p.commute(player,dt,crowd,clear)
+    if(p.track&&(p.routeScan=(p.routeScan||0)-dt)<=0){
+      p.routeScan=.22
+      const q=p.track[p.dest],k=(p.walkSpeed||1)/Math.max(.5,dist(q,p))
+      if(approaching(p,fleet,(q.x-p.x)*k,(q.z-p.z)*k)){p.wait=.24;p.pace=0;return true}
+    }
     return false
   }
   p.dailyPose=()=>{
-    if(p.resting)p.resting.pose()
+    if(p.resting){
+      p.resting.pose()
+      if(p.resting.stage==='rest'&&p.mind&&p.mind.mood==='rest'&&p.wait>4.65&&!p.resting.looked){
+        p.resting.looked=true
+        react(p,'phone',3.76)
+      }
+    }
     if(p.chat){
+      p.trunk.rotation.y+=.124*sin(p.chat.time*2.35)
+      p.trunk.rotation.z+=.05*cos(p.chat.time*2.18)
       const t=p.chat.time,turn=(Math.sin(t*1.5)>0)===p.chat.lead
       if(p.head)p.head.rotation.x+=.062*sin(t*5)
       const arm=p.limbs[+p.chat.lead]
@@ -162,5 +190,5 @@ export function routines({people,boxes,fleet},vehicle){
     }
   }
  }
- return ()=>{for(const p of people)if(p.walker&&p.head&&!p.daily&&!p.dog)setup(p)}
+ return ()=>{for(const p of people)if((p.walker||p.track)&&p.head&&!p.daily&&!p.dog)setup(p)}
 }

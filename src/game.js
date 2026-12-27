@@ -1,13 +1,21 @@
-import {bindStudio,openStudio,identify,afterStart,studioOpen} from './creator/studio.js'
+import {api as gameApi} from './community.js'
+import {world as communityState} from './shared.js'
+import {playMap} from './play/map-play.js'
+import {discovery} from './play/discovery.js'
+import {stores} from './play/stores.js'
+import {progression} from './play/progress.js'
+import {challenges} from './play/challenges.js'
+import {bindStudio,openStudio,identify,afterStart,studioOpen,canBuildInterior} from './creator/studio.js'
 import {sharedMap} from './creator/runtime.js'
 import {draftViews,inspectionTools} from './creator/views.js'
-import {requested,classic} from './creator/store.js'
+import {requested,classic,pack} from './creator/store.js'
 import {fieldPose} from './central/field-motion.js'
 import {crowdPass} from './central/crowd-pass.js'
 import {travellerPose} from './central/avatar.js'
 import {prepareStation,stationWeather} from './central/render-station.js'
 import {routines} from './daily.js'
-import {evasion,escapeEncounter,escapeHearts} from './evasion.js'
+import {evasion,escapeEncounter} from './evasion.js'
+import {statFeedback} from './stat-feedback.js'
 import {radar} from './radar.js'
 import {sound} from './soundscape.js'
 import {gestures} from './gestures.js'
@@ -15,6 +23,7 @@ import {propPlay} from './prop-play.js'
 import {downpipes} from './downpipes.js'
 import {terrain} from './terrain.js'
 import {vaulting} from './vault.js'
+import {runningLedge} from './ledges.js'
 import {grapple} from './grapple.js'
 import {bindCommunity,controlsUsed,event,entryPlan,journey,sharingLoop,shared,escapeTest} from './community.js'
 import {action,choice,personChoice,actionHints} from './interaction.js'
@@ -44,8 +53,16 @@ import {intersects} from './layout.js'
 import { seating } from './seat.js'
 import {arcade,ranged} from './arcade.js'
 import { wallet } from './wallet.js'
+import {equipment} from './play/gear.js'
+import {lineTarget} from './play/roof-lines.js'
+import {roofPickups} from './play/roof-pickups.js'
+import {lineReach} from './play/line-range.js'
+import {onAvatar,dousing,automatic,aimable,club} from './play/gear-rules.js'
 import {splash} from './splash.js'
+import { chase } from './chase-camera.js'
+import { crashHealth } from './impact.js'
 import { ride } from './ride.js'
+import {boardName,districtFleet,startFleet,startPoint,swimPose} from './play/mobility.js'
 import {play} from './play-options.js'
 import {outline,chooseContact,focusAngle} from './focus.js'
 import { contributions } from './contributions.js'
@@ -60,7 +77,7 @@ import { actor, pose } from './people.js'
 import { keepsakes } from './keepsakes.js'
 import { advance, dist, social, orbit, interactionView, reach, arcadeReach, vistaReach, clearTag, unobstructed } from './motion.js'
 import { controls } from './controls.js'
-import { Budget, density, stairs } from './crowd.js'
+import { Budget, density, sightActors, stairs } from './crowd.js'
 import { limits } from './draft.js'
 import { station, junction, credit, inJunction } from './blocks.js'
 import { onBlock, built, installFootprint } from './exterior.js'
@@ -74,6 +91,10 @@ import { appendQuay, outdoors, shellPalette, waitingRoom } from './world.js'
 import { atStation } from './station-approaches.js'
 import { attachStationExterior } from './station-exterior.js'
 import { slot,validate } from './layout.js'
+import {walkIns} from './rooms/walk-in.js'
+import {shoulderRig} from './rooms/shoulder-camera.js'
+import {chooseFloor} from './lift-picker.js'
+import {protectProps} from './rooms/strike-ray.js'
 import { cityEntrances,closestDoor,sightDoor } from './entrances.js'
 import {interiorKit} from './interior-kit.js'
 import {windowPlay} from './window-play.js'
@@ -89,6 +110,7 @@ import {parking,copyVehicle} from './malmo/parking.js'
 import {southMap} from './malmo/cartography.js'
 import {market} from './malmo/stall.js'
 import {district as makeMalmo} from './malmo/model.js'
+import {stationPlay} from './malmo/station-play.js'
 import {pin as malmoPin,edge as malmoEdge} from './malmo/places.js'
 import {S,stockholmStop,nearestStop,landingAt} from './stockholm/places.js'
 import {districtPlay,bounds as stockholmBounds,ground as stockholmFloor} from './stockholm/play.js'
@@ -149,6 +171,17 @@ async function start() {
   const balance = wallet(play.wallet)
   const rewards=prizes(outside,player,balance,notify,updateStats)
   const props=play.wallet && keepsakes(outside.scene,player,balance,outside.people,outside.boxes)
+  const params=new URLSearchParams(location.search)
+  const privatePlay=document.body.dataset.creatorPreview!==undefined
+  // A clean private start with temporary gear cannot earn, share or
+  // modify an account. Regular course starts always use the real ledger.
+  const rehearsal=privatePlay&&!requested&&!location.hash&&
+    /^\?try=(equipment|cafe|arms|dealer|sports|cart|football|bench|tools|grapple|carry|range|splash|throw|utility|grip|scope)$/.exec(location.search)?.[1]
+  const practice=classic||escapeTest||params.has('draft')||location.origin==='https://draft.invalid'||
+    privatePlay&&['try','drive','rooms','playtest','study'].some(k=>params.has(k))
+  const activity=progression({api:gameApi,balance,props,notify,update:updateStats,practice,
+    inviteCode:params.get('challenge'),placeId:params.get('build'),registered:()=>!!communityState.profile})
+  communityState.onEnrolled=activity.enroll
   const bins=[[-66,-8,'armor'],[-46,4,'coins'],[-18,4,'kit'],[14,6,'armor'],[34,-8,'coins'],[50,4,'kit'],[62,6,'armor'],[-34,4],[26,4]].map(([x,z,reward])=>{
     const model=litterBin()
     model.position.set(x,0,z)
@@ -160,7 +193,7 @@ async function start() {
   el('wallet').hidden = !play.wallet
   const glass=windowPlay(player,outside),roof=roofWalk(player,outside),deck=landing(outside.scene)
   const streetFX=streetPlay(outside,player)
-  const vista=props?.rooftop(0,-100,0),vistaFX=vistaPlay(outside)
+  const vistaFX=vistaPlay(outside)
   const artActions=objectActions()
   const hook=grapple(outside,player)
   let routeFocus=null,artFocus,roomArt,sitePlan,falling=null
@@ -181,26 +214,47 @@ async function start() {
   const seat=seating(player),spray=splash(outside.scene)
   let pickup=false,order=null
   const populate=expansionLife(outside)
-  const vehicle = play.car && ride(outside,player,notify,(car,occupied)=>{
-    if(!toys.crash(car))return false
-    if(occupied){
-      hp=0;player.action='down';player.g.visible=true;player.t=0;release();hud()
-      notify('Fatal crash · Tap Reset',Infinity)
-    }
-    return true
+  const follow=chase()
+  const vehicle = play.car && ride(outside,player,notify,(_car,loss,total)=>{
+    const after=crashHealth(hp,loss,total)
+    if(after!==hp){hp=after;updateStats()}
   },camera)
-  let board = false, playful=null
+  let board = false, playful=null, mooring=null
   // The station and installed quay share the same walkable ground guard.
   const vault=vaulting(player),groundMesh=terrain(outside.block,outside.boxes)
   const lowerStep=descent(player,groundMesh)
   const drains=downpipes(outside,player,groundMesh)
   const toys=arcade(outside,player,safeStep,vehicle,vistaFX,p=>{
-    reactions.witness(p);balance.social(false,p);props.drop(p,false);updateStats()
+    reactions.witness(p);balance.social(false,p)
+    if(!p.armsDealer)props.drop(p,false)
+    outside.onTag?.(p,'puff');updateStats()
   },artActions.box)
   el('carHelp').hidden = !play.car
   el('canalHelp').hidden = !play.dive
-  el('leaveCar').onclick = leaveVehicle
+  const exitButton=el('leaveCar')
+  let exitPress
+  exitButton.onpointerdown=e=>{
+    if(exitPress?.active){exitPress.cancelled=true;return}
+    exitPress={id:e.pointerId,x:e.clientX,y:e.clientY,active:true,
+      cancelled:input.pinching||input.looking||e.button!==0}
+    exitButton.setPointerCapture(e.pointerId)
+  }
+  exitButton.onpointermove=e=>{
+    if(exitPress?.id===e.pointerId&&Math.hypot(e.clientX-exitPress.x,e.clientY-exitPress.y)>8)
+      exitPress.cancelled=true
+  }
+  exitButton.onpointerup=e=>{
+    if(exitPress?.id!==e.pointerId)return
+    exitButton.onpointermove(e)
+    exitPress.active=false
+  }
+  exitButton.onpointercancel=()=>{exitPress=null}
+  exitButton.onclick=e=>{
+    if(!e.detail||exitPress&&!exitPress.cancelled&&!exitPress.active)leaveVehicle()
+    exitPress=null
+  }
   function leaveVehicle() {
+    if(!paused()&&rail?.driving){rail.leaveCab();release();return}
     if (!paused() && vehicle && vehicle.exit()) release()
   }
   const pavements = walkingBoxes(outside.boxes)
@@ -211,9 +265,15 @@ async function start() {
   const stall=props?market(outside.scene,player,balance,props,el,release,updateStats):null
   let stallTarget=false
   const picker = el('picker')
-  let north,stockActive=false,stockHome,malmo,loadingSouth
+  let north,stockActive=false,stockHome,malmo,loadingSouth,rail
   // Seeing a landmark across the harbour must not increase arcade reach.
-  const actionRange=()=>stockActive?720:high?.district?Math.hypot(player.level,130):130
+  const actionRange=()=>{
+    if(stockActive)return 720
+    // Measure the Vista ray from the actual eye, including on walk-in roofs
+    // and parapets where no legacy district landing is mounted.
+    if(balance.equipped==='vista'&&player.level>1)return Math.hypot(camera.position.y,130)
+    return high?.district?Math.hypot(player.level,130):130
+  }
   function respectKits(){
     if(!malmo)return
     const units=streets.filter(u=>u.loaded)
@@ -223,6 +283,13 @@ async function start() {
   async function loadSouth(){
     malmo=outside.malmo=await (loadingSouth??=makeMalmo(outside))
     if(!malmo.registered&&props){props.leaves.park([],malmo.items.bins);malmo.registered=true}
+    homes.bind(malmo)
+    rail??=stationPlay(malmo,outside,player,(x,z)=>{
+      const landing={x,z,w:.68,d:.68}
+      return malmo.nav.safe(x,z,0,.34)&&!groundMesh.solid(x,z,0,.32)&&
+        !pavements.some(b=>!b.broken&&intersects(landing,b))&&
+        !outside.people.some(p=>Math.hypot(x-p.x,z-p.z)<.75)
+    },(angle,tilt)=>{displayYaw=yaw=angle;pitch=tilt},notify)
     malmo.life??=pedestrians(malmo,outside)
     respectKits()
     if(vehicle&&!malmo.fleet){
@@ -230,20 +297,30 @@ async function start() {
       exteriorBarriers.push(...bays)
       outside.boxes.push(...bays)
       pavements.push(...bays)
+      districtFleet(vehicle,malmo,false,[exteriorBarriers,pavements])
     }
-    map.south=await southMap()
+    vendors.city('malmo')
+    const [south]=await Promise.all([southMap(),malmo.life.warm()])
+    map.south=south
   }
-  const stockLift=el('stockLift')
+  const stockLift=el('stockLift'),floorPicker=el('floorPicker')
+  let pendingLift
+  function selectFloor(options){
+    release()
+    chooseFloor(floorPicker,options)
+  }
+  function cancelLiftTap(){
+    if(pendingLift)clearTimeout(pendingLift.timer)
+    pendingLift=null
+  }
   function liftAction(){
-    if(!stockActive||inside||!hp||falling||player.action||seat.active||vehicle.active||
+    if(!stockActive||inside||homes.inside||!hp||falling||player.action||seat.active||vehicle.active||
       input.pinching||overview>.1||lens||order||balance.picking||gesture.active)return null
     const end=liftAt(player.x-S,player.z-S,player.level)
     return end&&!outside.people.some(p=>p.angry)?end:null
   }
-  stockLift.onclick=()=>{
-    if(paused())return
-    const here=liftAction()
-    if(!here)return
+  function rideStockholm(here){
+    if(paused()||liftAction()!==here)return
     const dest=otherFloor(here)
     if(!arriveStockholm({...dest,spawn:[dest.x+S,dest.z+S]})){
       notify('Landing busy · Try again in a moment',1800)
@@ -252,7 +329,19 @@ async function start() {
     stockLift.hidden=true
     notify(dest.name+(dest.y>0?' · Lookout':' · Street level'),1700)
   }
+  stockLift.onclick=e=>{
+    const here=liftAction(),again=here===pendingLift?.here
+    cancelLiftTap()
+    if(paused()||!here)return
+    if(again||e?.shiftKey){
+      const other=otherFloor(here),upper=here.y?here:other
+      selectFloor({current:here.y?'roof':0,groundName:(here.y?other:here).name,
+        upperName:upper.name==='Mosebacke'?'Skywalk':'Lookout',choose:()=>rideStockholm(here)})
+    }else if(!e?.detail)rideStockholm(here)
+    else pendingLift={here,timer:setTimeout(()=>{pendingLift=null;rideStockholm(here)},300)}
+  }
   function leaveStockholm(){
+    cancelLiftTap()
     if(!stockActive)return
     stockActive=false;stockHome=null;stockLift.hidden=true
     north.select(false);map.invalidate()
@@ -275,9 +364,12 @@ async function start() {
       if(!north){
         if(!first)await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))
         north=await districtPlay(outside,camera,vehicle,map)
+        homes.bind(north.city,true)
+        vendors.city('stockholm')
         exteriorBarriers.push(...north.apron)
         outside.boxes.push(...north.apron)
         pavements.push(...north.apron)
+        districtFleet(vehicle,north.city,true,[exteriorBarriers,pavements,north.apron])
       }
       return arriveStockholm(stop)
     }catch(error){
@@ -286,11 +378,41 @@ async function start() {
       return false
     }
   }
-  const map = await makeMap(outside.scene,function spawnHere(x,z){
+  let visitGround
+  const map = await makeMap(outside.scene,visitGround=function spawnHere(x,z,approach){
     // Spawn at a tested landing in the selected block. A green roof,
     // canal boundary or moved car never becomes a spawn point.
-    if(inside||falling||vehicle.active||balance.picking||player.action||!hp||
+    if(inside||falling||vehicle.active||rail?.active||balance.picking||player.action||!hp||
       outside.people.some(p=>p.angry))return false
+    // Free map picks use the selected building's walk-up or clear ground.
+    // Test against today's colliders before moving anyone. Named visits keep
+    // their authored camera, floor and opening logic below.
+    let pickedYaw
+    if(approach){
+      const look=(u,v)=>Math.hypot(u-approach.goal[0],v-approach.goal[1])<.2?-.57:Math.atan2(u-approach.goal[0],v-approach.goal[1])
+      if(approach.city==='stockholm'){
+        const targets=approach.spots.map(spawn=>({spawn,y:0,yaw:look(...spawn),pitch:.08}))
+        const tryOther=ok=>ok||!!north&&targets.slice(1).some(arriveStockholm)
+        return north?targets.some(arriveStockholm):startStockholm(targets[0]).then(tryOther)
+      }
+      if(approach.city!=='malmo')return false
+      if(!malmo)return loadSouth().then(()=>spawnHere(x,z,approach))
+      // Check the point first, then a short ring around each possible
+      // entrance. Reject water, unfinished ground, walls and occupied spots.
+      search:for(const radius of [0,.83,1.8,3.8,6.6,10.5,15]){
+        for(const [a,b] of approach.spots)for(let j=0;j<(radius?14:1);j++){
+          const u=a+radius*Math.cos(j*Math.PI/7),v=b+radius*Math.sin(j*Math.PI/7)
+          if(!malmo.nav.safe(u,v,0,.43)||malmo.nav.ground(u,v)!=null||
+            (u>71.16&&u<98.84&&v>-43&&v<59&&(v<12.35||v>31.65))||
+            groundMesh.solid(u,v,0,.36)||created.clear(u,v)===false)continue
+          const actor={x:u,z:v,w:.82,d:.82}
+          if(pavements.some(p=>!p.broken&&intersects(actor,p))||
+            outside.people.some(p=>Math.hypot(u-p.x,v-p.z)<.83))continue
+          x=u;z=v;pickedYaw=look(x,z);break search
+        }
+      }
+      if(pickedYaw==null)return false
+    }
     const stop=landingAt(x,z)
     if(stop){
       if(entryPlan.play&&stop.id==='STO-SERGELS-TORG'){
@@ -301,7 +423,7 @@ async function start() {
       return north?arriveStockholm(stop):startStockholm(stop)
     }
     const stopM=malmoPin(x,z)
-    if(!stopM&&!onBlock(x,z)&&!installedStreet(x,z)&&!(installed&&inQuay(x,z)))return false
+    if(!approach&&!stopM&&!onBlock(x,z)&&!installedStreet(x,z)&&!(installed&&inQuay(x,z)))return false
     if(!malmo)return loadSouth().then(()=>spawnHere(x,z))
     if(stopM&&!malmo.nav.safe(x,z))return false
     const atCentral=entryPlan.play&&x===-6&&z===10
@@ -312,7 +434,7 @@ async function start() {
     leaveStockholm()
     leaveRoof();seat.reset();release();gaze.reset()
     pickup=board=false;near=null;zoomed=overview=0;opening=false
-    displayYaw=yaw=stopM?.yaw??installedStreet(x,z)?.viewYaw ?? (inQuay(x,z)?-2.65:-.57)
+    displayYaw=yaw=pickedYaw??stopM?.yaw??installedStreet(x,z)?.viewYaw ?? (inQuay(x,z)?-2.65:-.57)
     pitch=stopM?.pitch??installedStreet(x,z)?.viewPitch??.12
     Object.assign(player,{x,z,level:0,angle:yaw+Math.PI,pace:0,dive:0,swimming:false})
     if(atCentral){placeOpening(openingPose({city:'malmo'}));startMeeting('malmo')}
@@ -320,9 +442,10 @@ async function start() {
   })
   map.places=created
   canvas.addEventListener('webglcontextrestored', () => { restoreSun = true;map.invalidate() })
-  player.nwField='player'
-  const resident=outside.people[3]
-  if(resident?.home[0]===-17&&resident?.home[1]===8)resident.nwField='walker'
+  // Sole samples are visual only. The existing navigation and collision
+  // code still owns the single supported level and the movement trajectory.
+  player.shoeFloor=(x,z,h)=>inside?h:homes.inside?homes.inside.live.shoeFloor(x,z,h):stockActive?stockholmFloor(x,z,h):
+    malmo?.nav.ground(x,z)??Math.max(stairs(x,z),groundMesh.height(x,z,h+.225))
   const startPatrol=outside.people.length
   const patrol=patrols(outside,player)
   const testPatrol=escapeTest?outside.people.slice(startPatrol):null
@@ -330,12 +453,12 @@ async function start() {
   const drawPeople=crowdPass(outside,camera,player,renderer)
   const routinesToday=routines(outside,vehicle)
   const dodge=evasion(player,outside.scene)
-  const hearts=escapeTest?escapeHearts(el('hp'),player,camera):null
+  const counters=statFeedback(el,player,camera)
   let armor=0
   const compass=radar(map,player,outside.people)
-  const reactions = social(player, outside.people, outside.boxes, (attacker,bullet=false,arcade=false) => {
+  function receiveHit(attacker,bullet=false,arcade=false){
     if(attacker)compass.warn(attacker)
-    if(bullet&&!dodge.fire(attacker,arcade))return null
+    if(bullet&&!dodge.fire(attacker,arcade,!!attacker?.armsDealer))return null
     const loss=arcade?(bullet?10:5):20
     if(armor>0){
       armor=Math.max(0,armor-loss);hud();sound.play('armor')
@@ -345,17 +468,22 @@ async function start() {
     if(hp<=loss||balance.item?.id!=='wallet')balance.cancel()
     hp = Math.max(0, hp - loss)
     hud()
-    if(!hearts||!hp)notify(hp ? 'Hit!  −20 health' : 'Knocked out. Tap Reset.', hp ? 850 : Infinity)
+    if(!hp)notify('Knocked out. Tap Reset.',Infinity)
     return hp === 0
-  },(hug,person,special,origin)=>{
+  }
+  const reactions = social(player, outside.people, outside.boxes,receiveHit,(hug,person,special,origin)=>{
     const moment=tour?.contact(hug,person,special,gesture.kind==='slam',origin)
     if(!moment)journey.action(hug?'hug':gesture.kind==='slam'?'slam':special&&ranged(balance.equipped)?'shoot':'attack')
     health.discover(hug?'hug':'attack')
     if(!hug&&special&&ranged(balance.equipped))health.discover('shoot')
     balance.social(hug,person)
+    if(!hug){
+      outside.onTag?.(person)
+      if(balance.equipped==='crowbar')sound.play('metal',person,.86,.72)
+    }
     // A wallet next to the key ring competes for the same tap.
     const droppedKeys=moment?.endsWith('-punch')
-    if(!hug&&props&&!droppedKeys){
+    if(!hug&&props&&!droppedKeys&&!person.armsDealer){
       const trick=special&&ranged(balance.equipped)
       if(trick)toys.impact(balance.equipped,person)
       const item=props.drop(person,special&&!trick)
@@ -399,8 +527,9 @@ async function start() {
   const objects=propPlay({p:player,outside,gesture,seat,vehicle,streetFX,props,balance,reactions,notify,updateStats,
     boxes:pavements,safe:safeStep,heal(){hp=Math.min(100,hp+8);hud()}})
   function perform(kind,point,effect,opts){
-    if(gesture.start(kind,point,inside?boxes:pavements,effect,opts))release()
-    else notify('Step closer for a clear approach',1100)
+    if(gesture.start(kind,point,inside?boxes:pavements,effect,opts)){release();return true}
+    notify('Step closer for a clear approach',1100)
+    return false
   }
   let lastStreet=[-6,10]
   let unbuilt = false,
@@ -408,6 +537,98 @@ async function start() {
     displayYaw = 0
   const doors=cityEntrances()
   const layouts=new Map()
+  const nearRig=shoulderRig()
+  const homes=walkIns(outside,player,key=>key===slot||layouts.has(key)||!!created.roomKey(key))
+  const hatchGear=roofPickups({props,player,balance,blocked:hook.blocked,visible:homes.visible})
+  const takeSniper=action('take','Equip sniper')
+  let pointedRifle=false
+  outside.buildings=homes.hits
+  outside.surfaceFeedback=edit=>{
+    if(!edit)return
+    if(edit.glass)sound.play('glass',edit.point)
+    else sound.play('metal',edit.point)
+    notify(edit.label,770)
+  }
+  outside.buildingImpact=event=>outside.surfaceFeedback(homes.hits.vehicle(event))
+  let homeAction=null,gearTarget=null,walkLine=null
+  function lineFloor(x,z,top){
+    const custom=created.clear(x,z)
+    const feet=custom!=null?0:stockActive?stockholmFloor(x,z,0):malmo?.nav.ground(x,z)??
+      Math.max(stairs(x,z),onBlock(x,z)?groundMesh.height(x,z,.24):0)
+    if(!Number.isFinite(feet)||Math.abs(feet)>.65)return null
+    if(!(custom??(stockActive?north.safe(x,z,feet):malmo?.nav.safe(x,z,feet,.35)??onBlock(x,z))))return null
+    if(!stockActive&&!created.remote&&onBlock(x,z)&&groundMesh.solid(x,z,feet,.26,false,top-feet+1.62))return null
+    if(outside.people.some(q=>q.g.visible&&Math.abs(q.level-feet)<1&&Math.hypot(q.x-x,q.z-z)<.64))return null
+    if(outside.fleet.some(q=>!q.retired&&q.mesh?.visible&&Math.hypot(q.x-x,q.z-z)<1.6))return null
+    return feet
+  }
+  const gear=equipment({outside,player,pavements,balance,props,seat,vehicle,toys,camera,notify,perform,vistaFX,
+    visible:target=>homes.visible(target),
+    // A continuous walk-in and a roof can overlap the original solid
+    // building footprint. Their live floors/panels replace that rectangle.
+    layered:()=>!!(homes.inside||high),
+    safe(x,z,level=player.level,fromX=player.x,fromZ=player.z){
+      if(inside)return false
+      if(high)return (high.district?high.tread(x,z,level,.29)!=null:
+        high.supports?high.supports(x,z):groundMesh.tread(x,z,level,.29)!=null)&&!hook.blocked(x,z)
+      const floor=homes.step(x,z,level,.21,fromX,fromZ)
+      if(floor!==null)return floor!==false&&Math.abs(floor-level)<.29
+      return safeStep(x,z)
+    },
+    lineRevision:()=>homes.lineRevision,
+    mounted:()=>(high?.returnLine||high?.balcony)&&!hook.top?high:walkLine&&walkLine.walkIn===homes.inside?.b.id?walkLine:null,
+    roofTarget(){
+      if(inside||roof.active||hook.moving||falling||drains.moving||vault.active||trip||player.swimming)return null
+      return lineTarget({player,yaw:displayYaw,pitch,homes,asset:created.current,high,clear:lineFloor,
+        legacy(dx,dz){
+          if(stockActive||created.remote||!onBlock(player.x,player.z))return null
+          const top=groundMesh.climb(player,dx,dz,lineReach)
+          return top&&onBlock(top.x,top.z)?top:null
+        }})
+    },
+    onRoof(target,origin){
+      const prior=walkLine||high
+      walkLine=high=null;hook.reset();player.rooftop=false
+      if(!target.down||target.balcony||target.walkIn){
+        // Reversing a line must cross the same sill and return to the
+        // earlier floor or deck. Keep the chain local to this ascent.
+        const back=!target.down?{...origin,lip:target.lip,anchor:target.anchor,down:true,
+          via:target.via?.slice().reverse(),valid:target.exitValid,
+          resume:origin.level>1?prior:null}:null
+        const post=target.resume||{...target,returnLine:back}
+        if(post.walkIn)walkLine=post
+        else{
+          high=post
+          if(!post.balcony)hook.mount(high)
+          player.rooftop=true
+        }
+      }else if(target.resume){
+        if(target.resume.walkIn)walkLine=target.resume
+        else{high=target.resume;player.rooftop=true}
+      }
+      pitch=(target.opening||target.balcony||target.resume?.opening||target.resume?.balcony) ? .035 : .27
+    },
+    offence(actor,id){
+      if(actor){
+        reactions.witness(actor)
+        if(!actor.armsDealer)props?.drop(actor,false)
+        outside.onTag?.(actor,id)
+      }else reactions.claim(null)
+      balance.social(false,actor);updateStats()
+    },
+    aiming:()=>!!lens,
+    fireContinuous(id,target,point){
+      if(!toys.canPlay(id))return false
+      if(!lens&&target?.cargo&&gear.act('gear:shoot',target))return
+      if(!lens&&target?.g&&target.action!=='fall'&&contactAngle(target)!==null&&gear.strikeActor(target,id,point))return
+      shotDirection(target?.g||target?.cargo?null:target)
+      const hit=vistaFX.pick(camera,actionRange(),true,lookVector)
+      if(gear.fireRay(id,camera.position,lookVector,actionRange(),hit)){
+        player.pulse=.32
+        player.angle=displayYaw+Math.PI
+      }
+    }
+  })
   let doorway,editing
   let room,
     inside = false,
@@ -455,23 +676,60 @@ async function start() {
     noticeUntil = 0
   const keys = new Set(),
     budget = new Budget()
-  let lens=0,inspect=0,shade=0
+  let lens=0,inspect=0,shade=0,cartView=0
   const reticle=document.createElement('div')
   reticle.id='reticle'
   reticle.hidden=true
   canvas.after(reticle)
   const freePulse={free:true}
   const lookVector=new T.Vector3()
+  const actorView={camera,point:new T.Vector3()}
+  let materialHint='',lastHint=-Infinity
+  function aimMaterial(){
+    const t=performance.now()
+    if(t-lastHint>142){
+      lastHint=t
+      const contact=homes.hits.trace(camera.position,camera.getWorldDirection(lookVector),actionRange())
+      materialHint=contact?.slab?contact.slab.k===contact.slab.b.floors?' · Roof':' · Floor':contact?.face?contact.face.glass?' · Glass':contact.p?.kind==='door'?' · Door':' · Wall':''
+    }
+    return materialHint
+  }
+  function pointerRay(point){
+    // A tap on the visible surface can address it directly. The button,
+    // a thumb-zone action and a scoped shot keep the central reticle.
+    if(point&&!point.direct&&!lens&&Number.isFinite(point.x+point.y)){
+      lookVector.set(2*point.x/innerWidth-1,1-2*point.y/innerHeight,.6)
+        .unproject(camera).sub(camera.position).normalize()
+      return true
+    }
+    return false
+  }
+  function shotDirection(point){
+    if(pointerRay(point)){
+      const hit=homes.hits.trace(camera.position,lookVector,actionRange())
+      if(hit?.face||hit?.sealed)return true
+    }
+    camera.getWorldDirection(lookVector)
+  }
   let zoomed = 0,
     opening = false
   const paused = () =>
-    studioOpen() || stall?.open || reporting() || el('playerCard').open || !picker.hidden || editor.open || guide.open || opening || document.hidden
+    floorPicker.open || studioOpen() || stall?.open || reporting() || el('playerCard').open || !picker.hidden || editor.open || guide.open || opening || document.hidden
   const health=playHealth(canvas,version,event,{paused})
   sound.onFailure(()=>health.issue('audio'))
+  function canZoom(){
+    return !inside&&!roof.active&&!high&&!player.action&&!vehicle.active&&!rail?.active
+  }
+  function canAim(){
+    return !rail?.active&&aimable(balance.equipped)&&!gear.occupied&&!inside&&!player.swimming&&!seat.active&&!vehicle.active&&!balance.picking&&
+      !gesture.active&&hp>0&&!hook.moving&&!falling&&!zoomed&&!opening&&(!unbuilt||player.rooftop)&&!roof.view
+  }
   function zoom(delta) {
-    if (inside || roof.active || high || player.action || vehicle.active) return
+    if(!canZoom())return
     order=null
-    zoomed = clamp(zoomed + delta, 0, 1)
+    const before=zoomed
+    zoomed=clamp(zoomed+delta,0,1)
+    return ['zoom',zoomed-before]
   }
   function turn(dx) {
     yaw -= dx * (+el('sense').value / 100) * 0.0175
@@ -480,20 +738,58 @@ async function start() {
   const zoomScale=()=>1+inspect*2.35+(balance.equipped==='vista'?6.5:1.45)*lens
   let interaction=null, aim=null, pointed=false
   const hints=actionHints(el)
-  const openAction=action('open','Open door'), buildAction=action('build',classic?'Edit room':'Build interior')
+  const openAction=action('open','Open door'), buildAction=action('build',classic?'Edit room':'Build true interior')
+  const interiorButton=el('trueInterior')
+  let interiorDoor=null,linkedGeneric=null
+  interiorButton.addEventListener('click',()=>{
+    if(!interiorDoor||paused()||!canBuildInterior(interiorDoor))return
+    if(inside&&linkedGeneric===interiorDoor&&!trip){
+      release()
+      return openStudio({door:interiorDoor})
+    }
+    if(interiorDoor===doorway)openRoom(false)
+  })
   const propUse=op=>['sit','polish','spin','fruit','clean','locate'].includes(op.id)
   function menuForTarget(){
+    if(hp&&vehicle.forkTarget)return choice(vehicle.occupied,
+      action('hoist',vehicle.occupied.loadItem?'Lower load':'Lift load'),action('exit','Exit forklift'))
     if(!hp||order||player.action||gesture.active||trip||falling||balance.picking||hook.moving||
       dodge.rolling||lowerStep.active||drains.moving||vault.active||vehicle.active||seat.active)return null
+    if(mooring){
+      const step=action('ladder',player.swimming?'Climb out':'Swim')
+      if(board?.boat)return choice(board,action('board',boardName[board.kind]),step)
+      if(!board)return choice(mooring,step)
+    }
+    if(vendors.focus)return vendors.focus.menu
+    if(gear.moving||homes.inside?.live.car?.exitPath)return null
+    if(pointedRifle)return choice(pickup,takeSniper,homeAction?action('roomUse',homeAction.label):null)
+    if(!inside&&(!zoomed||balance.equipped==='grapple')&&!opening&&overview<.32&&!player.swimming){
+      const free=!pickup&&!creatorTarget&&!tourTarget&&!stallTarget&&!board&&!doorway&&!homeAction&&
+        !routeFocus&&!pipe&&!pet&&!pane&&!artFocus
+      const gearMenu=gear.menu({target:gearTarget,near,street:selectedProp,board,free,drop:canDrop()&&!lens})
+      if(gearMenu)return gearMenu
+    }
+    if(homeAction){
+      const f=homeAction
+      if(pickup&&pickup===hatchGear.item)return choice(pickup,action('roomUse',f.label),takeSniper)
+      if(balance.equipped==='vista'&&playful===freePulse&&f.target===homes.inside?.live.hatch)
+        return choice(f.target,action('fire','Fire'),action('roomUse',f.label))
+      return choice(f.target,action('roomUse',f.label==='Open door'&&balance.equipped==='crowbar'?'Pry door':f.label),f.alternate?action('roomOther',f.alternate):null)
+    }
     if(creatorTarget)return creatorTarget.menu
     if(stallTarget)return stall.menu
     if(tourTarget)return tour.menu(tourTarget)
     if(routeFocus){
       const inspect=action('inspect','Inspect')
-      if(routeFocus==='hook')return choice(hook.highlight,action('hook',hook.down?'Rappel':'Grapple up'),inspect)
-      if(routeFocus==='return')return choice(deck.mesh,action('return','Return to lobby'),inspect)
+      if(routeFocus==='hook'){
+        const use=action('hook',hook.down?'Rappel':'Grapple up')
+        const line=!hook.down&&gear.returnPoint
+        return line?choice(line,action('gear:hook','Rappel'),use):choice(hook.highlight,use,inspect)
+      }
+      const floors=action('floors','Choose floor')
+      if(routeFocus==='return')return choice(deck.mesh,action('return','Return to lobby'),floors)
       const lift=routeFocus==='lift'
-      const other=lift?action('tag','Tag lift',-1):action('slide','Slide rail')
+      const other=lift?sitePlan?floors:action('tag','Tag lift',-1):action('slide','Slide rail')
       return sitePlan?choice(routeFocus,action('up',lift?'Ride lift':'Climb stairs'),other):choice(routeFocus,other)
     }
     if(artFocus){
@@ -514,38 +810,57 @@ async function start() {
     }
     if(pane){
       if(pane.broken)return choice(pane,action('repair','Repair'),action('rattle','Rattle'))
-      return choice(pane,action('knock',balance.equipped==='bat'?'Crack':'Knock'),action('wave','Wave'))
+      return choice(pane,action('knock',balance.equipped==='bat'||balance.equipped==='crowbar'?'Crack':'Knock'),action('wave','Wave'))
     }
     if(doorway)return choice(doorway,openAction,doorway.placeRoof?null:created.roomKey(doorway.slot)?action('build','View build'):buildAction,doorway.label)
     if(pickup){
       const p=pickup
-      if(p.shrub&&!p.claimed)return choice(p,action('search',p.bin?'Search bin':'Search leaves'))
+      if(p.shrub&&!p.claimed)return choice(p,action('search',p.bin?'Search bin':'Search leaves'),
+        p.bin&&dist(player,p.container)<=2.39?action('gear:tipBin','Push bin'):null)
       const take=action('take',p.id==='wallet'?'Take wallet':p.supply?'Collect '+p.label:'Equip '+p.label,p.find||p.claimed?0:-1)
-      if(p===vista&&high&&dist(player,high)<1.12)return choice(p,take,action('return','Return to lobby'))
+      if(p.hatch)return choice(p,takeSniper,high&&high===sitePlan&&dist(player,high)<1.12?action('return','Return to lobby'):null)
       return choice(p,take,p.find?null:action('give','Return',1))
     }
     if(board?.tesla&&board.locked)return choice(board,action('tryDoor','Try door'),null,'Tesla · Locked')
     if(board?.tesla)return choice(board,action('board','Drive Tesla'),null,'Roadster · Impact flip')
-    if(board)return choice(board,action('board',board.bike?'Ride bike':board.bus?'Board bus':
-      board.pilot?'Take car':'Drive car',board.pilot?-1:0))
+    if(board)return choice(board,action('board',boardName[board.kind]||
+      (board.bike?'Ride bike':board.bus?'Board bus':board.pilot?'Take car':'Drive car'),board.pilot?-1:0))
     if(near){
       const weapon=ranged(balance.equipped)?'Fire '+balance.equipment.label:balance.equipment?.branch?'Swing branch':
-        balance.equipped==='bat'?'Bat bonk':''
+        balance.equipped==='bat'?'Bat bonk':balance.equipped==='crowbar'?'Swing crowbar':''
       if(player.rooftop)return choice(near,action('attack',weapon,balance.equipped==='puff'?0:-1))
       const note=near.guest?names[near.guest]:dist(player,near)>=reach&&!ranged(balance.equipped)?'Walk to pedestrian':''
+      if(near.armsDealer&&weapon)return choice(near,action('attack',weapon,-1))
       return personChoice(near,weapon,reactions.asked,balance.rewardAvailable(near)?1:0,note,balance.equipped==='puff')
     }
     if(selectedProp)return objects.actions(selectedProp)
     const drop=canDrop()&&!lens?action('drop','Drop '+balance.equipment.label):null
     if(playful){
       const hit=playful!==freePulse&&playful!==toys.floor
-      return choice(playful,action('fire',balance.equipped==='puff'?'Pulse':'Fire',hit?-1:0),hit?null:drop)
+      const label=balance.equipped==='puff'?'Pulse':'Fire'
+      return choice(playful,action('fire',label+(lens?aimMaterial():''),hit?-1:0),hit?null:drop)
     }
     return drop?choice(balance.equipment,drop):null
   }
   // An unmarked stretch of ground has no standing selection. Reuse the
   // surface ray only on press, never as a full-scene raycast every frame.
+  const cycleChoice=choice(player,action('cycleGear','Switch gear'))
+  function canCycle(){
+    return !rail?.active&&!!(balance.small||balance.big)&&!balance.loan&&!gear.occupied&&!balance.picking&&
+      hp>0&&!paused()&&!zoomed&&!lens&&overview<.32&&!vehicle.active&&!player.swimming&&!seat.active&&
+      !order&&!gesture.active&&!player.action&&!trip&&!hook.moving&&!drains.moving&&!falling&&!vault.active&&!dodge.rolling
+  }
+  function cycleGear(){
+    if(!canCycle()||!balance.cycle())return
+    gear.stop();inspect=0;aim=null
+    cue.used('cycle')
+    sound.play('click')
+    notify(balance.equipment?.label||'Unarmed',830)
+  }
   function offer(point){
+    if(rail?.active)return interaction
+    if(point?.flag)return choice(point.flag,action("activity","View activity"))
+    if(point?.avatar&&canCycle())return cycleChoice
     if(interaction)return interaction
     if(!point||point.secondary||scenery!==streetFX||balance.equipped||order||player.action||gesture.active)return null
     if(!Object.hasOwn(point,'surface')){
@@ -563,25 +878,48 @@ async function start() {
     return point.surface
   }
   function aimAt(p,press=false){
+    if(press&&(!p.mouse||vendors.focus)&&interaction){
+      // A gesture on the action labels addresses the current outline, even
+      // when a different person or some paving is behind the right rail.
+      const rail=el('actionHint').getBoundingClientRect()
+      if(p.x>=rail.left-10&&p.x<=rail.right+10&&p.y>=rail.top-8&&p.y<=rail.bottom+8){
+        if(aim)aim.until=performance.now()+620
+        p.direct=true
+        return
+      }
+    }
     aim=p&&!lens&&!zoomed&&(!inside||created.current)&&!player.rooftop&&!vehicle.active?
-      {x:2*p.x/innerWidth-1,y:1-2*p.y/innerHeight,until:p.mouse?Infinity:performance.now()+470}:null
+      {x:2*p.x/innerWidth-1,y:1-2*p.y/innerHeight,until:p.mouse?Infinity:performance.now()+620}:null
     if(press){
+      if(aim&&!balance.equipped&&!p.secondary&&!games.active&&!player.action&&!gesture.active){
+        p.flag=markers.flag(p.x,p.y,camera)
+        if(p.flag){p.direct=true;aim=null;return}
+      }
+      // A deliberate tap high above a nearby entrance must not be pulled
+      // down to the automatic Open action. Keep explicit door/prop hits.
+      if(aim&&ranged(balance.equipped))aim.building=shotDirection(p)
       targets(0)
       // Tapping the thumb zone keeps the facing target. A direct touch on
       // another eligible object explicitly selects that object.
-      if(aim&&!pointed&&!p.mouse){aim=null;targets(0)}
+      if(!p.secondary&&canCycle()&&onAvatar(player,camera,p.x,p.y,innerWidth,innerHeight,
+        gearTarget?.mesh||board?.mesh||near?.body||pickup?.mesh||artFocus)){
+        p.avatar=p.direct=true;aim=null;return
+      }
+      p.direct=!!(aim&&pointed&&interaction)
+      if(aim&&!aim.building&&!pointed&&!p.mouse){aim=null;targets(0)}
     }
   }
   function flick(x,y){
-    if(inside||high||roof.active||player.swimming||vehicle.active||vault.active||lowerStep.active||
+    if(inside||high||roof.active||player.swimming||vehicle.active||rail?.active||gear.occupied||vault.active||lowerStep.active||
       gesture.active||seat.active||balance.picking||trip||drains.moving||player.action||!hp||!dodge.alert)return false
     if(!dodge.begin(x,y,displayYaw))return false
     order=null;lens=0;health.discover('dodge');journey.action('dodge');sound.play('roll');return true
   }
   const input = controls(canvas, {
-    immediate:()=>!!lens&&playful===freePulse,
+    immediate:()=>!!lens&&(playful===freePulse||automatic(balance.equipped)),
     cue,
-    driving:()=>vehicle.active,
+    driving:()=>vehicle.active||!!rail?.driving,
+    driveTask:()=>interaction?.primary?.id==='hoist'?interaction:null,
     flick,
     begin(driver) {
       driver.yaw = driver.target = -yaw
@@ -600,19 +938,23 @@ async function start() {
     },
     zoom,
     magnify(delta){
-      if(zoomed||inside||vehicle.active||player.swimming||seat.active)return
+      if(zoomed||inside||vehicle.active||rail?.active||player.swimming||seat.active)return
       if(!balance.equipped){
+        const before=inspect
         inspect=clamp(inspect+delta,0,1)
         if(inspect<.03)inspect=0
-        return
+        return ['zoom',inspect-before]
       }
-      if(!ranged(balance.equipped))return
+      if(!canAim())return
       order=null
+      const before=lens
       lens=clamp(lens+delta,0,1)
       if(lens<.03)lens=0
+      return ['aim',lens-before]
     },
     paused,
     look(dx, dy) {
+      if(rail?.driving)return
       if(vehicle.active)return vehicle.look(dx,dy)
       const gain=Math.min(1,.17+Math.hypot(dx,dy)*.065)/zoomScale()*(input.precise&&!lens?.69:1)
       yaw -= dx * (+el('sense').value / 100) * 0.0175*gain
@@ -621,10 +963,80 @@ async function start() {
     exit: leaveVehicle,
     aim:aimAt, offer,
     movingAim:()=>encounter?.active,
-    runningTap: focus => (encounter?.active&&board&&focus===board) || focus===freePulse || (focus===playful&&!!focus) || (focus===near&&!!near&&(encounter?.active||ranged(balance.equipped))),
+    runningTap: focus => focus===player||gear.firing||focus===balance.equipment&&automatic(balance.equipped)||(encounter?.active&&board&&focus===board) || focus===freePulse || (focus===playful&&!!focus) || (focus===near&&!!near&&(encounter?.active||ranged(balance.equipped))),
     act(op,point) {
       const id=op.id
+      if(!paused()&&id==='hoist')return vehicle.hoist()
+      if(!paused()&&id==='exit')return leaveVehicle()
       if(paused()||dodge.rolling||lowerStep.active||gesture.active||drains.moving||vault.active||vehicle.active||player.action||balance.picking||!hp||order||trip||falling||hook.moving)return
+      if(id.startsWith('rail:')){
+        if(rail?.act(id,point?.choice?.target||interaction?.target,displayYaw)){
+          release();sound.play('click')
+        }
+        return
+      }
+      if(rail?.active)return
+      if(id==="activity")return games.inspect(point?.flag||point?.choice?.target)
+      if(id==='ladder'){
+        if(vehicle.marina.climb(mooring))release()
+        return
+      }
+      if(id==='purchase'){
+        vendors.purchase(point?.choice?.target||interaction?.target)
+        return
+      }
+      if(id==='cycleGear')return cycleGear()
+      if(id.startsWith('gear:')){
+        const target=point?.choice?.target||interaction?.target
+        if(gear.act(id,target,point)){
+          if(id==='gear:hook'){
+            journey.action('grapple')
+            if(gear.rappelling){
+              // Turn over the ledge with the climber before dropping. An
+              // outward view would trap the boom in the wall behind them.
+              release()
+              yaw=player.angle-Math.PI+.45
+              pitch=.41
+            }
+          }
+          if(id==='gear:start'||id==='gear:shoot'){journey.action('shoot');health.discover('shoot')}
+          if(id==='gear:drop')journey.action('drop')
+          if(gear.occupied)lens=inspect=0
+        }
+        return
+      }
+      if(id==='roomUse'||id==='roomOther'){
+        const f=homeAction,other=id==='roomOther'
+        if(!f)return
+        if(other&&f.picker)return selectFloor(f.picker)
+        if(other&&f.build){
+          doorway=f.anchor
+          return openRoom(false)
+        }
+        const run=other?f.other:f.run
+        if(!run)return
+        if(other?f.strikeOther:f.strike){
+          return perform('smash',f.point,()=>{
+            const edit=run()
+            if(edit?.label)outside.surfaceFeedback(edit)
+            else if(edit)sound.play(f.target.kind==='window'?'glass':'metal',f.point)
+          },{stationary:true})
+        }
+        if(!other&&f.label==='Open door'&&balance.equipped==='crowbar'){
+          // Use the ordinary door toggle, including clearance, reservation
+          // and lock checks. No new way into protected authored rooms.
+          return perform('smash',f.point,()=>{
+            if(run()===false)notify('Step clear of the door',1100)
+            else sound.play('metal',f.point,.73,.75)
+          },{stationary:true})
+        }
+        if(run()===false)notify(f.picker?'Move inside the lift':'Step clear of the door',1100)
+        else {
+          if(f.picker)release()
+          sound.play('click')
+        }
+        return
+      }
       if(creatorTarget&&(id==='make'||id==='change')){
         const target=creatorTarget,asset=created.current,other=id==='change'
         if(target.native&&asset){
@@ -671,6 +1083,14 @@ async function start() {
             release();lens=0;displayYaw=yaw=heading;player.angle=heading+Math.PI;pitch=.21
           }
           return
+        }
+        if(id==='floors'&&sitePlan){
+          const down=routeFocus==='return',site=sitePlan
+          return selectFloor({current:down?'roof':0,groundName:'Lobby',choose:stop=>{
+            if(site!==sitePlan||paused())return
+            if(stop==='roof'&&!down)ascend('lift')
+            else if(stop===0&&down)descend()
+          }})
         }
         if(id==='tag'){
           room.tag??=inkSurface(room.scene,{x:.934,signY:1.41,z:-1.185,normal:new T.Vector3(0,0,1),inkWidth:.761,inkHeight:.55,attach:room.tagDoor})
@@ -753,7 +1173,7 @@ async function start() {
         return
       }
       if(id==='drop'){
-        if(canDrop()&&balance.drop(player)){
+        if(canDrop()&&balance.drop(gear.dropPoint())){
           journey.action('drop')
           release()
           notify('Item dropped',850)
@@ -761,9 +1181,10 @@ async function start() {
         return
       }
       if(pickup){
-        if(id==='return'&&pickup===vista&&high&&Math.hypot(high.x-player.x,high.z-player.z)<1.12)return descend()
-        if(player.rooftop&&pickup===vista){
-          if(balance.start('claim',vista)){pickup=false;release()}
+        if(id==='return'&&pickup.hatch&&high&&high===sitePlan&&dist(player,high)<1.12)return descend()
+        if(pickup===hatchGear.item){
+          if(id==='take'&&hatchGear.take(pickup)){pickup=false;release()}
+          else notify('Make room to swap equipment',1100)
           return
         }
         if(pickup.shrub&&!pickup.claimed){
@@ -773,6 +1194,7 @@ async function start() {
           return
         }else if(props.closest(dropX,pickup)!==pickup)return
         if(balance.start(id==='give'?'return':'claim',pickup)){pickup=false;release()}
+        else notify('Make room to swap equipment',1100)
         return
       }
       if(board){
@@ -789,18 +1211,21 @@ async function start() {
       }
       if(playful===freePulse){
         if(!ranged(balance.equipped))return
-        camera.getWorldDirection(lookVector)
         const kind=balance.equipped
         if(!toys.canPlay(kind))return notify('Recharging…',350)
-        const hit=(lens||kind==='vista')?vistaFX.pick(camera,actionRange(),kind!=='puff'):null
-        if(hit&&kind==='puff'?toys.impact(kind,hit.p):toys.spark(kind,camera.position,lookVector,actionRange(),hit)){
+        // A visible costume can have a building behind it. Let the same
+        // nearest-surface test resolve tapped and centred Vista shots.
+        const range=actionRange()
+        let hit=kind==='vista'&&pointerRay(point)&&vistaFX.pick(camera,range,true,lookVector)
+        if(!hit){
+          const wall=shotDirection(point)
+          if(kind==='bow'||kind==='paintball'||!wall&&(lens||kind==='vista'))
+            hit=vistaFX.pick(camera,range,kind!=='puff',lookVector)
+        }
+        if(hit&&kind==='puff'?toys.impact(kind,hit.p):gear.fireRay(kind,camera.position,lookVector,range,hit)){
           journey.action('shoot')
           health.discover('shoot')
           if(kind!=='puff'&&toys.result==='tyre')notify('Tyre hit',750)
-          if(hit&&kind!=='puff'&&toys.result==='actor'){
-            vistaFX.hit(hit);reactions.witness(hit.p)
-            balance.social(false,hit.p);props.drop(hit.p,false);updateStats()
-          }
           player.pulse=.32
           player.angle=displayYaw+Math.PI
         }
@@ -810,7 +1235,7 @@ async function start() {
         if(seat.active||player.swimming)return
         if(!toys.canPlay('puff'))return notify('Recharging…',450)
         if(playful!==toys.floor&&carOffset(playful)===null)return
-        if(playful===toys.floor)camera.getWorldDirection(lookVector)
+        if(playful===toys.floor)shotDirection(point)
         if(playful===toys.floor?toys.spark('puff',camera.position,lookVector,actionRange()):toys.impact('puff',playful,displayYaw)){
           journey.action('shoot')
           player.pulse=.32
@@ -818,14 +1243,15 @@ async function start() {
         }
         return
       }
-      if(near)interact(id==='hug'||id==='plead')
+      if(near)interact(id==='hug'||id==='plead',point)
     },
   })
   function canDrop(){
-    return balance.equipped && !inside && !zoomed && !opening && overview<.32 &&
+    return balance.equipped && !balance.loan && !inside && !zoomed && !opening && overview<.32 &&
       !player.action && !balance.picking && !order && !seat.active && !player.swimming && hp>0
   }
   function release() {
+    gear.stop()
     order=null
     input.reset()
     inspect=0
@@ -838,24 +1264,237 @@ async function start() {
     noticeUntil = performance.now() + ms
   }
   function updateStats(){
-    el('cash').textContent=balance.cash>=1000000?Math.floor(balance.cash/1000000)+'M'+(balance.cash%1000000?'+':''):balance.cash
-    el('cash').title='$'+balance.cash.toLocaleString('en-US')
-    el('karma').textContent=(balance.karma>0?'+':'')+balance.karma
-    el('karma').className=balance.karma<0?'minus':balance.karma>0?'plus':''
+    counters.sync(hp,balance)
     if(play.wallet)el('balance').textContent=balance.summary
   }
   function hud() {
     el('armorMeter').hidden=!armor
     el('armor').textContent=armor
-    if(hearts)hearts.sync(hp)
-    else el('hp').textContent = hp
     updateStats()
     el('street').textContent = inside ? editing.label : 'Skeppsbron'
     el('city').textContent = inside ? 'Private preview' : 'Malmö Central'
     el('exit').hidden = !inside
   }
+  const vendors=stores({outside,player,balance,props,homes,gear,notify,
+    retaliate:p=>receiveHit(p,true),
+    vitals:()=>({hp,armor}),consume(heal,protection){
+      hp=Math.min(100,hp+heal)
+      armor=Math.min(100,armor+protection)
+      if(protection)sound.play('armor')
+      hud()
+    }})
   stopInput = release
-  function reset() {
+  // Private playtest links enter the normal game on foot. They never
+  // compete with a draft, map destination, shared moment or sign-in.
+  let driveStop=null
+  function roomProp(){
+    if(testRoom==='chain'||testRoom==='balcony'){
+      balance.restore({small:null,big:'grapple',cash:0,karma:0},props.make)
+      if(testRoom==='chain'){
+        // Private rehearsal only. Use three ordinary launcher contacts
+        // against the resident façade. No scripted landings or movement.
+        homes.update(.02,true)
+        const a=homes.active.get('malmo:552874')
+        const ray=new T.Vector3(-Math.sin(driveStop.yaw),0,-Math.cos(driveStop.yaw))
+        if(a)for(const k of [1,2,3]){
+          a.load(k)
+          outside.scene.updateMatrixWorld()
+          const eye=new T.Vector3(player.x,a.plan.floor(k)+1.55,player.z)
+          const hit=homes.hits.trace(eye,ray,4.2)
+          if(hit)homes.hits.effect(hit,'puff')
+        }
+      }
+      return
+    }
+    const id=testRoom==='glass'?'pop':['pulse','masonry','corner','slab','roof'].includes(testRoom)?'puff':null
+    if(!id)return
+    const piece=props?.items.find(i=>i.id===id&&i.find&&i.state==='ground')
+    if(piece){piece.state='taken';balance.equipBranch(piece)}
+  }
+  function stageRooms(){
+    if(!testRoom||!(stockActive?north:malmo)||created.current)return
+    if(testRoom==='roofledge'){
+      const b=homes.roofs(-109,225).find(b=>b.id==='malmo:552874'),unit=b?.plant?.[0]
+      if(!unit)return
+      const yaw=unit.angle
+      driveStop={x:unit.x+2.8*Math.sin(yaw),z:unit.z+2.8*Math.cos(yaw),
+        pitch:.23,yaw,angle:yaw+Math.PI,roomY:b.top}
+      placeOpening(driveStop)
+      malmo.update(player,camera,0,true)
+      homes.update(.02,true)
+      return true
+    }
+    if(testRoom==='chain'||testRoom==='balcony'){
+      const [x,z,yaw]=testRoom==='chain'?[-81.28121685,224.2687818,Math.atan2(.993453,.11424)]:
+        [189.10253,-22.26551,1.533202]
+      driveStop={x,z,pitch:-.36,yaw,angle:yaw+Math.PI}
+      placeOpening(driveStop)
+      malmo.update(player,camera,0,true)
+      roomProp()
+      return true
+    }
+    if(['hatch','slab','roof'].includes(testRoom)){
+      // Real exchange, upper storey. The doors, geometry, controls and
+      // game clock are the ordinary ones. Only the initial view changes.
+      const hatch=testRoom==='hatch',yaw=hatch?Math.PI+.145:0
+      driveStop={x:hatch?47.395:47,z:hatch?49.085:45.25,roomY:4.29,
+        pitch:hatch?-.21:testRoom==='roof'?-.545:.53,yaw,angle:yaw+Math.PI}
+      roomProp()
+      placeOpening(driveStop)
+      malmo.update(player,camera,0,true)
+      return true
+    }
+    const [u,v,nx,nz]={
+      ledge:[-1062.9458,1347.0943,.9999607,-.0088638],
+      block:[-84.321696,228.204017,.993453,.11424],station:[0,1.15,0,1],
+      glass:[13,.05,0,1],masonry:[-171.34555,312.08368,-.13263,.99117],pulse:[-83.836,223.975,.993453,.11424],
+      corner:[51.72,38.13,.77,-.638],stockholm:[8069.5,7848.5,-.99071,-.13598],tower:[-865.574338,1270.661551,.644431,.764663]
+    }[testRoom==='lift'?'tower':testRoom]
+    const yaw=Math.atan2(nx,nz)
+    const testing=['glass','pulse','masonry','corner'].includes(testRoom)
+    const gaps=testRoom==='glass'?[4.45,4.6,4.3]:testing?[7.2,6.45,5.2,3.8,2.25]:[2.26,1.89,1.52,1.22]
+    for(const gap of gaps){
+      const x=u+nx*gap,z=v+nz*gap
+      if(!safeStep(x,z))continue
+      driveStop={x,z,pitch:testRoom==='glass'?-.071:testRoom==='masonry'?-.022:testRoom==='corner'?-.061:testing?.038:.115,yaw,angle:yaw+Math.PI}
+      roomProp()
+      placeOpening(driveStop)
+      if(!stockActive)malmo.update(player,camera,0,true)
+      if(testRoom==='lift'){
+        homes.update(.02,true)
+        const tower=[...homes.active.values()].find(a=>a.plan.cab&&a.plan.topFloor===53)
+        if(tower){
+          const {cab,call}=tower.plan,heading=Math.atan2(cab.x-call.x,cab.z-call.z)
+          driveStop={...cab,roomY:tower.b.base,yaw:heading,angle:heading+Math.PI,pitch:.1}
+          placeOpening(driveStop)
+          homes.update(.02,true)
+        }
+      }
+      return true
+    }
+  }
+  function stageDrive(){
+    const atStation=privatePlay&&!location.hash&&!requested&&/^\?try=(hall|train)$/.exec(location.search)?.[1]
+    if(atStation&&rail&&!stockActive){
+      driveStop=rail.start(atStation)
+      if(driveStop&&safeStep(driveStop.x,driveStop.z)){
+        placeOpening(driveStop)
+        malmo.update(player,camera,0,true)
+      }
+      return
+    }
+    const route=document.body.dataset.creatorPreview!==undefined&&!location.hash&&
+      /^\?drive=(sport|ev|petrol|impact|contact|bus|wall|compact|estate|police|van|truck|motorcycle|scooter|forklift|speedboat|jetski)$/.exec(location.search)?.[1]
+    if(!route||stockActive||!malmo||created.current)return
+    if(!['sport','ev','petrol','impact','contact','bus','wall'].includes(route)){
+      driveStop=startPoint(vehicle,outside,route,safeStep)
+      if(driveStop)placeOpening(driveStop)
+      return
+    }
+    const id=route==='bus'?'bus-14':route==='petrol'?'MMA-car-7':route==='ev'?'car-11':'car-13'
+    const car=outside.fleet.find(m=>m.id===id)
+    if(!car)return
+    if(route==='wall'){
+      // Reposition a parked car for this private start only. Enter and
+      // drive under normal player control, including the regular Reset.
+      const angle=Math.atan2(.11424,-.993453),c=Math.cos(angle),s=Math.sin(angle)
+      const x=-83.836-c*9.45,z=223.975+s*9.45
+      if(malmo.nav.car(car,x,z,c,s)||!safeStep(x-s*1.82,z-c*1.82))return
+      Object.assign(car.home,{x,z,angle})
+      vehicle.reset()
+    }
+    const {x,z,angle:a}=car.home
+    const yaw=a+Math.PI
+    const side=car.bus?2.35:1.82,c=Math.cos(a),s=Math.sin(a)
+    for(const offset of car.bus?[2.81,7.84,-3.08,-7.09]:[0]){
+      const u=x+c*offset-s*side,w=z-s*offset-c*side
+      if(safeStep(u,w)){
+        const facing=car.bus&&!car.doorSide?yaw-Math.atan2(offset,side):yaw
+        driveStop={x:u,z:w,pitch:.17,yaw:facing,angle:facing+Math.PI}
+        break
+      }
+    }
+    if(!driveStop)return
+    if(route==='contact'){
+      // Private repeatable start only. The player still enters and drives.
+      // No scripted collision, change of speed or alternate response path.
+      const regular=outside.people.find(p=>p.outfit===6&&!p.armed&&!p.guest)
+      if(regular){
+        regular.leaveDaily?.()
+        const home=[x+18.3,z+.31,-Math.PI*.48]
+        Object.assign(regular,{home,x:home[0],z:home[1],angle:home[2],walker:false,
+          track:null,daily:null,dailyPose:null,pace:0,turn:0})
+        pose(regular)
+      }
+    }
+    if(route==='impact'){
+      // One existing parked hatch across the test run. Nothing scripted
+      // after that: ordinary steering, brakes, geometry and impulses.
+      const hatch=outside.fleet.find(m=>m.id==='car-12')
+      const target={x:60.5,z:z-1.25,angle:Math.PI+.055}
+      if(hatch&&!malmo.nav.car(hatch,target.x,target.z,Math.cos(target.angle),Math.sin(target.angle))&&
+          !outside.boxes.some(b=>!b.broken&&!b.fragment&&Math.abs(b.x-target.x)<b.w*.5+2.42&&Math.abs(b.z-target.z)<b.d*.5+1.25)){
+        Object.assign(hatch.home,target)
+        vehicle.reset()
+      }
+    }
+    placeOpening(driveStop)
+  }
+  const games=challenges({
+    activity,outside,player,vehicle,pavements,reactions,notify,
+    sound:key=>sound.play(key,player),warn:()=>dodge.warn(),releaseActor:p=>drawPeople.release(p),
+    alive:()=>hp>0,
+    outdoor:()=>!inside&&!homes.inside&&!trip&&!high&&!player.swimming&&!roof.active&&!rail?.active,
+    eligible:(r,asset)=>asset?created.current===asset:!created.remote&&stockActive===(r.city==='stockholm'),
+    voluntary:()=>!!input.gesture.left||keys.has('KeyW')||keys.has('KeyS')||keys.has('KeyA')||keys.has('KeyD'),
+    free:(own,retry)=>!paused()&&!inside&&!homes.inside&&!trip&&!high&&!player.swimming&&!roof.active&&
+      !!(hp||retry)&&(!player.action||!hp)&&!seat.active&&!gesture.active&&!balance.picking&&!dodge.rolling&&
+      !gear.occupied&&!gear.firing&&!falling&&!vault.active&&!drains.moving&&!input.pinching&&(!vehicle.active||own&&vehicle.occupied===own)&&
+      !encounter?.active&&(retry||!outside.people.some(p=>p.angry)),
+    sight(p){
+      const eye={x:p.x,y:1.31+(p.level||0),z:p.z},y=.95+(player.level||0)
+      if(!unobstructed(eye,player,outside.boxes,null,y))return false
+      if(created.current){
+        const n=Math.ceil(Math.hypot(p.x-player.x,p.z-player.z)/.33)
+        for(let i=1;i<n;i++)if(created.current.clear(p.x+(player.x-p.x)*i/n,p.z+(player.z-p.z)*i/n)===false)return false
+      }
+      return stockActive?north.sight(eye,player,y):malmo?.nav.sight(eye,player,y)!==false
+    },
+    clear(x,z,own,other){
+      const onStreet=created.clear(x,z)
+      if(!(onStreet??(stockActive?north.safe(x,z,0):malmo?.nav.safe(x,z,0,.4))))return false
+      if(onStreet==null&&!stockActive&&groundMesh.solid(x,z,0,.36))return false
+      return !pavements.some(p=>!p.broken&&(!p.vehicle||p.vehicle!==own&&p.vehicle!==other)&&
+        Math.abs(p.floor||0)<1.9&&Math.abs(p.x-x)<p.w*.5+.35&&Math.abs(p.z-z)<p.d*.5+.35)
+    },
+    stage(row,retry){
+      if(retry&&!hp)reset(true)
+      release();gaze.reset();seat.reset()
+      pickup=board=near=false;zoomed=overview=lens=0
+      const goal=row.points[1]
+      displayYaw=yaw=Math.atan2(row.x-goal.x,row.z-goal.z)
+      pitch=.11
+      Object.assign(player,{x:row.x,z:row.z,angle:yaw+Math.PI,level:0,pace:0})
+      map.invalidate()
+      sharingLoop.dismiss()
+    }
+  })
+  const markers=discovery({scene:outside.scene,player,games,vendors,
+    visible:()=>!inside&&!homes.inside&&!rail?.active&&!high&&!player.swimming&&!roof.active&&!trip&&hp>0,
+    eligible(row,shop){
+      if(row.place)return row.place===created.current?.place?.id
+      return !created.remote&&stockActive===(row.city==='stockholm')&&
+        (!shop||!created.roomKey(row.door.slot)&&!layouts.has(row.door.slot))
+    }
+  })
+  outside.onTag=(p,id=balance.equipped)=>{vendors.guard.tag(p,id);games.tag(p)}
+  function reset(replaying=false) {
+    cancelLiftTap()
+    if(floorPicker.open)floorPicker.close()
+    if(replaying!==true)games.reset()
+    rail?.reset()
+    gear.reset();gearTarget=null
+    homes.reset();hatchGear.reset();homeAction=walkLine=null
     leaveRoof();objects.reset();artActions.reset();streetFX.reset();glass.reset()
     created.primary?.asset?.street?.reset()
     visit.restart()
@@ -881,26 +1520,32 @@ async function start() {
     room?.tag?.reset();dodge.reset();armor=0
     if(dog){dog.rotation.z=dogDown=0;releaseLead(dogWalker,false)}
     hp = 100
-    hearts?.reset(hp)
+    vendors.reset()
     stall?.reset();stallTarget=false
     balance.reset()
     rewards.reset()
     props?.reset()
+    activity.reset()
+    counters.reset(hp,balance)
     if(stockActive&&!arriveStockholm(stockHome))leaveStockholm()
     if(tour){
       tour.reset()
       if(!stockActive&&!tour.stock)placeOpening(openingPose({city:'malmo'}))
     }
     if(encounter&&!stockActive)startEscape()
+    if(driveStop&&(!stockActive||testRoom==='stockholm')){placeOpening(driveStop);roomProp()}
     sharingLoop.dismiss()
     hud()
     notify('')
   }
   reset()
-  bindStudio(release)
+  bindStudio(release,playMap({vendors,games,activity,created,visitGame}))
+  if(!classic)el('globe').setAttribute('aria-controls','creatorMap')
   el('reset').onclick = ()=>{reset();if(created.primary)arriveBuild(created.primary)}
   el('loadPhase').textContent='Connecting shared streets…'
   await (account??bindCommunity(player))
+  const invitation=await activity.load()
+  counters.reset(hp,balance)
   await contributions({resolve:map.open.resolve,
     release,notify,
     checkShellPlacement(unit){
@@ -939,6 +1584,7 @@ async function start() {
       groundMesh.invalidate()
       artActions.add(mesh,barriers)
       populate(unit,mesh,barriers,vehicle)
+      protectProps(barriers,mesh)
       if(mesh.userData.localFleet){
         vehicle?.attachFleet?.(mesh.userData.localFleet,barriers)
         // Pedestrians on the museum street and by the open bike rack, outside the
@@ -1010,22 +1656,29 @@ async function start() {
       displayYaw=yaw=stop?.yaw??installedStreet(...landing)?.viewYaw ?? -2.65
       pitch=stop?.pitch??installedStreet(...landing)?.viewPitch??.12
       Object.assign(player,{x:landing[0],z:landing[1],level:0,angle:yaw+Math.PI,pace:0})
-      if(!hp)hp=100
+      if(!hp){hp=100;counters.reset(hp,balance)}
       hud()
     }
   })
   function placeOpening(pose){
     displayYaw=yaw=pose.yaw;pitch=pose.pitch
-    Object.assign(player,{x:pose.x,z:pose.z,level:0,angle:pose.angle,pace:0})
+    Object.assign(player,{x:pose.x,z:pose.z,level:pose.roomY??0,angle:pose.angle,pace:0})
   }
   function startEscape(){
     encounter=escapeEncounter(player,testPatrol,outside.boxes,groundMesh,malmo?.nav,vehicle,dodge,notify,outside.people)
     placeOpening(encounter.origin)
     reactions.rehearse(encounter)
   }
+  const testRoom=document.body.dataset.creatorPreview!==undefined&&!location.hash&&
+    /^\?rooms=(block|station|stockholm|tower|glass|pulse|masonry|corner|hatch|slab|roof|chain|balcony|ledge|roofledge|lift)$/.exec(location.search)?.[1]
+  const registry=classic?null:pack('registry').then(r=>homes.register(r.cities)).catch(()=>{})
   const destination=await created.source()
+  const courseId=!requested&&privatePlay&&params.get('course')
+  const startCity=invitation?.city||(courseId&&games.routes.find(q=>q.id===courseId)?.city)
+  if(startCity==='malmo'||rehearsal)initialStock=null
+  if(startCity==='stockholm'||testRoom==='stockholm')initialStock=stockholmStop('STO-SERGELS-TORG')
   if(destination?.site?.city==='stockholm')initialStock=stockholmStop('STO-SERGELS-TORG')
-  const planPose=!requested&&entryPlan.play?openingPose(entryPlan):null
+  const planPose=!requested&&!testRoom&&!startCity&&entryPlan.play?openingPose(entryPlan):null
   if(initialStock&&!location.hash?.startsWith('#return/')){
     el('loadPhase').textContent='Opening '+initialStock.label+'…'
     if(await startStockholm(planPose?{...initialStock,...planPose}:initialStock,true))event('spawn',initialStock.id)
@@ -1042,7 +1695,9 @@ async function start() {
     startMeeting(entryPlan.city,entryPlan.moment)
   }
   if(entryPlan.missing)notify('That moment is no longer available. You’re in '+(stockActive?'Stockholm.':'Malmö.'),6500)
+  if(testRoom)await registry
   if(escapeTest)startEscape()
+  else if(!stageRooms())stageDrive()
   for (const [id, d] of [
     ['closer', -0.5],
     ['further', 0.5],
@@ -1056,11 +1711,14 @@ async function start() {
   window.addEventListener('resize', release)
   el('globe').onclick = () => {
     if (paused() || inside || input.pinching) return
+    if(rail?.active)return notify('Leave the train to open Map',1350)
     release()
+    if(!classic)visit.add('atlas_opened')
     if(created.remote){
       const {site,place}=created.current
-      openStudio(place.draft||place.study?{ll:site.mark,point:site.mark,size:site.selection.size,mode:'area'}:{})
+      openStudio(place.draft||place.study?{ll:site.mark,existing:{selection:site.selection,name:place.name}}:{})
     }
+    else if(!classic)openStudio({city:stockActive?'stockholm':'malmo'})
     else map.open(player.x, player.z, true)
     event('map')
     health.discover('map')
@@ -1089,6 +1747,7 @@ async function start() {
   }
   el('here').onclick = () => {
     if (input.pinching) return
+    if(!classic)return el('globe').click()
     release()
     opening = true
   }
@@ -1100,12 +1759,18 @@ async function start() {
       return
     }
     if (!e.repeat) {
+      if(e.code==='KeyQ'&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.target?.isContentEditable&&
+        !/^(?:INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName))return cycleGear()
       if(e.code==='Space'&&encounter?.active){
         const x=keys.has('KeyD')-keys.has('KeyA'),y=keys.has('KeyW')-keys.has('KeyS')
         if(flick(x,y||(!x?1:0)))e.preventDefault()
         return
       }
       if (e.code === 'KeyH' || e.code === 'KeyP') interact(e.code === 'KeyH')
+      if(e.code==='KeyZ'&&canAim()&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.target?.isContentEditable&&
+        !/^(?:INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName)){
+        order=null;lens=lens?0:1;return
+      }
       if (e.code === 'Equal' || e.code === 'Minus') zoom(e.code === 'Equal' ? -0.25 : 0.25)
     }
     if(/^Key[WASD]$|^Arrow/.test(e.code))aim=null
@@ -1123,6 +1788,10 @@ async function start() {
     el('keyboardMode').setAttribute('aria-pressed',String(!touch))
     el('touchMode').setAttribute('aria-pressed',String(touch))
     el('guide').dataset.controls=touch?'touch':'keyboard'
+  }
+  el('restoreGuides').onclick=()=>{
+    cue.restore()
+    guide.close()
   }
   el('touchMode').onclick=()=>showControls(true)
   el('keyboardMode').onclick=()=>showControls(false)
@@ -1148,9 +1817,9 @@ async function start() {
     guide.close()
   }
   for (const b of document.querySelectorAll('.close')) b.onclick = () => b.closest('dialog').close()
-  function interact(hug) {
-    if (input.pinching || paused() || (player.rooftop&&hug)) return
-    if (inside || seat.active || balance.picking || vehicle.active || player.swimming || !hp) return visit.action(hug, 'unavailable')
+  function interact(hug,point) {
+    if (input.pinching || paused() || gear.occupied || (player.rooftop&&hug)) return
+    if (inside || seat.active || balance.picking || vehicle.active || rail?.active || player.swimming || !hp) return visit.action(hug, 'unavailable')
     if (player.action||vault.active) return visit.action(hug, 'busy')
     if(order||near&&contactAngle(near)===null)return
     if(near&&dist(player,near)>=reach&&(hug||!ranged(balance.equipped))){
@@ -1169,6 +1838,13 @@ async function start() {
       if(toys.impact('puff',near)){journey.action('shoot');player.pulse=.32;visit.action(false)}
       return
     }
+    if(!hug&&near&&!near.guest&&ranged(balance.equipped)){
+      if(automatic(balance.equipped))gear.act(gear.firing?'gear:stop':'gear:start',near,point)
+      else if(gear.strikeActor(near,balance.equipped,point)){
+        journey.action('shoot');health.discover('shoot');visit.action(false)
+      }
+      return
+    }
     if (!reactions.start(near, hug, balance.equipped==='vista'?'vista':ranged(balance.equipped)?'pop':balance.equipped))
       return visit.action(hug, outside.people.some((p) => p.angry) ? 'chase' : 'no_target')
     if(!hug&&ranged(balance.equipped))player.pulse=.32
@@ -1184,8 +1860,8 @@ async function start() {
       const off=d.lip+.64
       Object.assign(player,{x:d.x+d.nx*off,z:d.z+d.nz*off,level:0,angle:yawIn+Math.PI,pace:0})
       yaw=displayYaw=yawIn;pitch=.12
-      malmo.update(player,camera,0,true)
-      editing=malmo.access.catalog.get(d.slot)||doors.find(o=>o.slot===d.slot)
+      if(!stockActive)malmo.update(player,camera,0,true)
+      editing=created.entrances.find(o=>o.slot===d.slot)||malmo?.access.catalog.get(d.slot)||doors.find(o=>o.slot===d.slot)
       if(!editing||editing.district?.covered)throw Error('This door is unavailable. You’re outside the building.')
       preview(JSON.stringify({version:1,slot:d.slot,items:[]}),res)
     }else{
@@ -1201,10 +1877,13 @@ async function start() {
     release()
     editing=doorway
     const slot=editing.slot
-    if(editing.placeRoof)return preview(JSON.stringify({version:1,slot,items:[]}))
-    if(!enter&&!classic&&(/^(mma\.|city\.|malmo-c\.|MMA-(?:EBBAS-HUS|REACH-NEPTUNIGATAN-1)\.entry\.)/.test(slot))){
-      return openStudio({door:editing})
+    if(enter&&!created.roomKey(slot)&&!layouts.has(slot)){
+      const portal=rail?.hall(editing)
+      if(portal){portal.open();sound.play('click');return}
+      const opening=homes.door(editing)
+      if(opening)return opening.a.panels.toggle(opening.p,player)
     }
+    if(!enter&&!classic&&canBuildInterior(editing))return openStudio({door:editing})
     if(enter&&created.roomKey(slot)){
       if(enteringPlace)return
       enteringPlace=true
@@ -1215,10 +1894,11 @@ async function start() {
       }catch{notify('Unable to load this interior · Try again',2500);return}
       finally{enteringPlace=false}
     }
+    if(editing.placeRoof)return preview(JSON.stringify({version:1,slot,items:[]}),null,true)
     kit.open(editing,layouts.get(editing.slot))
     if(enter&&editor.open)el(el('roomResume').hidden?'try':'roomResume').click()
   }
-  function preview(raw,sharedRoom=null) {
+  function preview(raw,sharedRoom=null,generic=false) {
     let result
     try {
       result = validate(raw.raw||raw,editing.slot)
@@ -1234,13 +1914,16 @@ async function start() {
     if(!sharedRoom&&layouts.get(editing.slot)!==raw)clearArt(layouts.get(editing.slot)?.group)
     roomArt=raw.group
     if(roomArt){room.scene.add(roomArt);artActions.add(roomArt,raw.walls,true)}
-    sitePlan=editing.placeRoof?editing.placeRoof():editing.district?malmo.access.landing(editing,malmo):lookout(editing,outside.block,groundMesh)
+    sitePlan=editing.generated?null:editing.placeRoof?editing.placeRoof():editing.district?malmo.access.landing(editing,malmo):lookout(editing,outside.block,groundMesh)
     room.lift(0,0)
     room.route(!!sitePlan,null)
     room.assemble(result.items)
     const chamber=created.furnish(sharedRoom,room)
     el('exit').textContent=editing.placeRoof||sharedRoom&&!sharedRoom.place.draft?'Exit to street':'Exit preview'
-    if(!sharedRoom&&!editing.placeRoof)layouts.set(editing.slot,raw)
+    // Never reserve a generic visit as an authored room. A streamed
+    // building can supply the in-place route on a subsequent visit.
+    linkedGeneric=generic&&!classic&&canBuildInterior(editing)?editing:null
+    if(!sharedRoom&&!editing.placeRoof&&(!generic||classic))layouts.set(editing.slot,raw)
     boxes = result.boxes.map((b,i) => ({ ...b, x: b.x - 4, z: 3 - b.z,
       seat:result.items[i].id==='bench'?Math.PI-result.items[i].rotation*Math.PI/180:undefined }))
     if(sharedRoom)boxes.push(...chamber.blocks)
@@ -1303,11 +1986,6 @@ async function start() {
     yaw=displayYaw=site.yaw;pitch=site.pitch??.32
     hud()
   }
-  function offerVista(){
-    if(high&&!high.museum&&vista&&vista.state==='ground'){
-      Object.assign(vista,{x:player.x-1.28*Math.sin(yaw),z:player.z-1.28*Math.cos(yaw),level:player.level,age:1})
-    }
-  }
   el('exit').onclick = () => {
     if(trip)return
     gesture.reset();seat.reset()
@@ -1333,12 +2011,60 @@ async function start() {
     return !!(unit&&!unit.connected)||!!(installed&&inQuay(x,z))
   }
   function safeStep(x,z){
+    const landing=homes.step(x,z,player.level)
+    if(landing!==null)return landing!==false
     if(stockActive)return created.clear(x,z)??north.safe(x,z,player.level)
     return !(x>71.16&&x<98.84&&z>-43&&z<59&&(z<12.35||z>31.65))&&districtStep(x,z)
   }
+  function runAtLedge(dx,dz,boxes,force,fenceOnly=false){
+    const target=runningLedge(player,dx,dz,{homes,high,force,fenceOnly,asset:created.current,boxes,street:lineFloor,
+      nav:!stockActive&&!created.remote?malmo?.nav:null,
+      surface:!stockActive&&onBlock(player.x,player.z)?groundMesh:null,
+      blocked:(x,z)=>!safeStep(x,z)})
+    if(!target)return false
+    if(target.arc)return vault.begin(dx,dz,boxes,null,target.arc)
+    return vault.climb(target,landing=>{
+      if(high?.perch&&!landing.back&&(!landing.high||landing.high!==high.perch.from.high)){
+        walkLine=null;hook.reset();roof.abandon();deck.show(null)
+        if(landing.fall){
+          falling={height:player.level,dx:0,dz:0,t:0}
+          player.pace=0;lens=0;release()
+          return
+        }
+      }
+      high=landing.high
+      player.rooftop=!!high
+    })
+  }
   let jam=0
+  // The shaft stops at the last occupied floor. A roof ride continues
+  // through the same gate, stair treads and hatch as a manual ascent.
+  // Never teleport across a damaged slab or lock out directional input.
+  function finishRide(cab,dt){
+    const path=cab.exitPath
+    while(path.length&&Math.hypot(path[0].x-player.x,path[0].z-player.z)<.012)path.shift()
+    if(!path.length){
+      cab.exitPath=null
+      notify('Roof',950)
+      return false
+    }
+    const dx=path[0].x-player.x,dz=path[0].z-player.z,m=Math.min(1,dt*2.9/Math.hypot(dx,dz))
+    const y=homes.step(player.x+dx*m,player.z+dz*m,player.level)
+    if(y===null||y===false){
+      cab.exitPath=null
+      notify('Roof route blocked',1400)
+      return false
+    }
+    advance(player,dx*m,dz*m,[],dt,()=>true)
+    player.level=y
+    const turn=Math.atan2(-dx,-dz)-yaw
+    yaw+=Math.atan2(Math.sin(turn),Math.cos(turn))*(1-Math.exp(-dt*6))
+    pitch+=(.11-pitch)*(1-Math.exp(-dt*5))
+    return true
+  }
   function move(dt) {
     dodge.tick(dt)
+    if(gear.moving){vehicle.idle(dt);gear.pull(dt);return}
     if(dodge.rolling&&hp){
       vehicle.idle(dt)
       dodge.move(dt,pavements,(x,z)=>safeStep(x,z)&&!groundMesh.solid(x,z,player.level,.26)&&
@@ -1391,7 +2117,7 @@ async function start() {
       if(!step)room.lift(smooth(.12,.29)-smooth(.53,.67),travel)
       player.level=step?1.72*smooth(.52,1):.08*smooth(.3,.5)+travel*2.35
       player.angle=Math.PI;player.pace=step||t<.53?.75:0;player.stride+=dt*8
-      if(t===1){arrive(trip.site);offerVista()}
+      if(t===1)arrive(trip.site)
       return
     }
     if(high&&!falling){
@@ -1421,27 +2147,34 @@ async function start() {
       }
       if(!player.level){
         hook.reset()
+        player.fallSpeed=Math.min(13,11.6*f.t)
         hp=landingHealth(f.height,hp)
         const shallow=hp>0
         if(shallow)lowerStep.land()
         high=falling=null;player.rooftop=false;roof.abandon()
         player.action=shallow?'':'down';player.t=0
         player.pace=0;deck.show(null);hud()
-        notify(shallow?'Hard landing · '+hp+' HP':'Fell from the roof · Tap Reset',shallow?1800:Infinity)
+        if(!shallow)notify('Fell from the roof · Tap Reset',Infinity)
       }
       return
     }
     if(high){
       if(balance.picking||!hp||player.action)return
       const [x,z]=input.motion(dt)
-      const speed=keys.has('ShiftLeft')?1:.52
+      const speed=keys.has('ShiftLeft')||keys.has('ShiftRight')?1:.52
       const side=x+speed*(keys.has('KeyD')-keys.has('KeyA')),forward=z+speed*(keys.has('KeyW')-keys.has('KeyS'))
       const pace=5/Math.max(1,Math.hypot(side,forward))
       const dx=(side*Math.cos(yaw)-forward*Math.sin(yaw))*pace,dz=(-side*Math.sin(yaw)-forward*Math.cos(yaw))*pace
       const stepX=dx*dt,stepZ=dz*dt,beforeX=player.x,beforeZ=player.z
+      if(high.perch){
+        player.pace=0
+        if(!lens&&runAtLedge(stepX,stepZ,pavements,Math.hypot(side,forward)))vault.move(dt)
+        return
+      }
       const floor=(x,z,level,reach)=>high.district?high.tread(x,z,level,reach):high.platform&&high.supports(x,z)?high.level:groundMesh.tread(x,z,level,reach)
       const base=floor(player.x,player.z,player.level,.48)
       if(base!==null)player.level=base
+      if(!lens&&Math.hypot(side,forward)>.79&&runAtLedge(stepX,stepZ,pavements)){vault.move(dt);return}
       if(!high.platform&&lowerStep.start(stepX,stepZ,true,pavements,safeStep)){lowerStep.move(dt);return}
       if(!lens&&Math.hypot(side,forward)>.18&&!high.platform){
         const ahead=floor(player.x+stepX,player.z+stepZ,player.level,.27+Math.hypot(stepX,stepZ)*1.6)
@@ -1459,6 +2192,7 @@ async function start() {
       // along vertical walls and allow movement out of a tight corner.
       const count=Math.max(1,Math.ceil(Math.hypot(stepX,stepZ)/.085))
       const canMove=(x,z)=>{
+        if(balance.equipped==='grapple'&&pitch>.18&&floor(x,z,player.level,.43)==null)return false
         if(high.district){
           const h=high.tread(x,z,player.level,.29)
           if(h===null){
@@ -1525,7 +2259,6 @@ async function start() {
         }
         yaw=displayYaw=ebbaPerch.angle-Math.PI
         pitch=.41
-        offerVista()
       }
       if(!roof.active&&!high){
         yaw=displayYaw=ebbaPerch.angle
@@ -1536,6 +2269,8 @@ async function start() {
     if (balance.picking) return
     if (!hp || ['hug', 'strike','plead'].includes(player.action)) return
     if (input.mapPinching || opening) return
+    if(rail?.crossing)return rail.cross(dt)
+    if(rail?.driving)return rail.run(dt,input.motion(dt,true)[1]+keys.has('KeyW')-keys.has('KeyS'))
     if (vehicle.active) {
       const [x,y] = input.motion(dt,true)
       let steer=x+keys.has('KeyD')-keys.has('KeyA'),power=y+keys.has('KeyW')-keys.has('KeyS')
@@ -1559,27 +2294,45 @@ async function start() {
     const strength = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0.52
     const right = sx + strength * (keys.has('KeyD') - keys.has('KeyA'))
     const forward = sz + strength * (keys.has('KeyW') - keys.has('KeyS'))
+    const cab=homes.inside?.live.car
+    if(cab?.exitPath&&cab.phase==='idle'){
+      if(Math.hypot(right,forward)>.13||lens||gear.occupied||order||player.action)cab.exitPath=null
+      else if(finishRide(cab,dt))return
+    }
     const canalWalk=!inside&&!stockActive&&malmo?.nav.ground(player.x,player.z)!=null
     const stairsWalk=canalWalk||!inside&&Math.abs(player.x)<4.4&&player.z>.58&&player.z<5.68
-    const speed = ((inside || player.swimming ? 2.45 : stairsWalk?2.16:5 + overview * 4) * dt) / Math.max(1, Math.hypot(right, forward))
+    const indoors=homes.inside?.plan
+    const stairFlight=indoors?.locate(player.x,player.z,player.level).zone==='stairs'
+    const pace=player.swimming?2.45:stairFlight?2.16:inside||homes.inside?5:stairsWalk?2.16:5+overview*4
+    const speed = pace * dt / Math.max(1, Math.hypot(right, forward))
     const dx = speed * (right * Math.cos(yaw) - forward * Math.sin(yaw))
     const dz = speed * (-right * Math.sin(yaw) - forward * Math.cos(yaw))
+    if(rail?.active)return rail.walk(dx,dz,dt)
+    if(gear.riding){
+      if(hp)gear.drive(dt,dx,dz)
+      return
+    }
     if(encounter?.active){encounter.dx=dx;encounter.dz=dz}
-    const [l, r, t, b] = stockActive?stockholmBounds:inside ? [-3.61, 3.61, -2.61, 2.61] : limits
+    if(!inside&&player.swimming&&vehicle.marina.swim(dx,dz,dt))return
+    const [l, r, t, b] = inside ? [-3.61, 3.61, -2.61, 2.61] : stockActive?stockholmBounds:limits
     const { x, z } = player
     const collisions = inside || player.swimming
       ? boxes
       : [
           ...(stockActive?north.apron.filter(b=>Math.abs(player.level-(b.floor||0))<.75&&
               Math.abs(b.x-x)<12&&Math.abs(b.z-z)<12):
-            pavements.filter(b=>!player.level||b.vehicle||b.channel||b.h>player.level+.075||!b.h||b.kind||b.rack||b.rail)),
+            pavements.filter(b=>(!player.level||b.vehicle||b.channel||b.h>player.level+.075||!b.h||b.kind||b.rack||b.rail)&&
+              !(homes.nearby&&homes.converted(b)))),
           ...outside.people
             .filter((p) => p.g.visible && !p.walker && p.action !== 'fall' && (!stockActive||Math.abs(p.level-player.level)<.65))
             .map((p) => ({ x: p.x, z: p.z, w: 0.49, d: 0.49 })),
         ]
+    if(stockActive&&!inside&&!player.swimming)collisions.push(...outside.cargo)
     const streetClear=inside||player.swimming?null:(u,v)=>{
-      const ground=stockActive?safeStep(u,v):districtStep(u,v)
+      const landing=homes.step(u,v,player.level)
+      const ground=landing!==null?landing!==false:stockActive?safeStep(u,v):districtStep(u,v)
       const okay=ground&&!collisions.some(o=>!o.broken&&Math.abs(o.x-u)<o.w/2+.3&&Math.abs(o.z-v)<o.d/2+.3)
+      if(okay&&landing!==null)player.level=landing
       if(inspectAsset&&!okay&&!inspectReject){
         inspectReject={at:inspectAsset.here(u,v),reason:ground?'occupied':inspectAsset.contact(u,v)}
       }
@@ -1606,19 +2359,21 @@ async function start() {
     }
     const walking=!inside&&!player.swimming&&!seat.active&&!lens&&overview<.1
     const force=Math.hypot(right,forward)
-    if(!stockActive&&!inside&&!seat.active&&!player.swimming&&!stairsWalk&&lowerStep.start(dx,dz,false,collisions,safeStep)){lowerStep.move(dt);return}
-    if(!stockActive&&walking&&!stairsWalk&&force>.36){
+    if(walking&&(!stairsWalk||homes.inside)&&force>.79&&!gear.occupied&&runAtLedge(dx,dz,collisions)){vault.move(dt);return}
+    if(!homes.inside&&!stockActive&&!inside&&!seat.active&&!player.swimming&&!stairsWalk&&lowerStep.start(dx,dz,false,collisions,safeStep)){lowerStep.move(dt);return}
+    if(!homes.inside&&!stockActive&&walking&&!stairsWalk&&force>.36){
       const dive=force>.79&&bridgeDive(player,dx,dz,collisions)
       const clearVault=(x,z)=>safeStep(x,z)&&!groundMesh.solid(x,z,player.level+1.4,.21,true)
       if(vault.begin(dx,dz,collisions,clearVault,dive)){vault.move(dt);return}
       const landing=(x,z,h)=>safeStep(x,z)&&!collisions.some(b=>!b.broken&&
         (!b.h||b.vehicle||b.channel||b.h>h+.12)&&intersects({x,z,w:.52,d:.52},b))
       if(vault.climb(groundMesh.ledge(player,dx,dz,landing))){vault.move(dt);return}
+      if(force>.79&&!gear.occupied&&runAtLedge(dx,dz,collisions,force,true)){vault.move(dt);return}
     }
-    if(seat.update(dt,dx,dz,inside?boxes:stockActive?collisions:malmo?.nearby(x,z,pavements)||pavements,
+    if(!gear.occupied&&!homes.inside&&seat.update(dt,dx,dz,inside?boxes:stockActive?collisions:malmo?.nearby(x,z,pavements)||pavements,
       inside?[]:stockActive?outside.people.filter(p=>Math.abs(player.level-(p.level||0))<.75):outside.people,
       !player.action&&!player.swimming&&overview<.1&&(inside||!outside.people.some(p=>p.angry))))return
-    if(!inside&&(stockActive||created.added)){
+    if(!inside&&(homes.inside||stockActive||created.added)){
       advance(player,dx,dz,collisions,dt,streetClear)
       cue.walkedStep(x,z,player,dx,dz)
       if(visit.enabled)visit.step(x,z,player.x,player.z)
@@ -1628,8 +2383,14 @@ async function start() {
     const step = inside ? advance : moveOutside
     let u=clamp(x + dx, l, r) - x,v=clamp(z + dz, t, b) - z
     if(!inside&&!player.swimming&&!canalWalk){
-      const blocked=(x,z)=>groundMesh.solid(x,z,player.level,.235,true)||
-        groundMesh.height(x,z,player.level+1.79)>player.level+.245
+      const blocked=(x,z)=>{
+        if(homes.nearby){
+          const h=homes.step(x,z,player.level)
+          if(h!==null)return h===false
+        }
+        return groundMesh.solid(x,z,player.level,.235,true)||
+          groundMesh.height(x,z,player.level+1.79)>player.level+.245
+      }
       if(u&&blocked(x+u,z))u=0
       if(v&&blocked(x+u,z+v))v=0
     }
@@ -1655,7 +2416,7 @@ async function start() {
     point.set(p.x,y,p.z,1).applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix)
     if(point.w<=0||Math.abs(point.z)>point.w||Math.abs(point.x)>=point.w||Math.abs(point.y)>=point.w)return null
     if(player.rooftop)return clearTag(player,p,outside.boxes)?focusAngle({x:point.x/point.w,y:point.y/point.w,w:point.w},camera,halfHeight,aim):null
-    if(stockActive?!north.sight(camera.position,p,y):!inside&&malmo&&!malmo.nav.sight(camera.position,p,y,p.box?.districtProp))return null
+    if(!inside&&(stockActive?!north.sight(camera.position,p,y):malmo&&!malmo.nav.sight(camera.position,p,y,p.box?.districtProp)))return null
     if(!unobstructed(player,p,outside.boxes,ignoreVehicle)||
        !unobstructed(camera.position,p,outside.boxes,ignoreVehicle,y))return null
     point.x/=point.w
@@ -1671,8 +2432,18 @@ async function start() {
     return focusAngle(point,camera,half,aim)
   }
   const contactAngle=p=>{
+    if(p.armsDealer){
+      if(!p.offerShot||!homes.visible(p))return null
+      const angle=centre(p,p.level+1.4,.42)
+      if(aim)return angle<.13?angle:null
+      // The browsing camera is offset to show prices. Select the clerk
+      // from the avatar's facing direction, not that shoulder offset.
+      const turn=Math.atan2(player.x-p.x,player.z-p.z)-displayYaw
+      return Math.cos(turn)>.988&&angle<.32?angle:null
+    }
     if(encounter?.active&&!ranged(balance.equipped)&&dist(player,p)>=reach)return null
     const a=offset(p,p.level+1.26,.53)
+    if(a!==null&&homes.inside&&!homes.visible(p))return null
     if(a===null)return null
     if(lens&&a>.037)return null
     if(!p.angry&&!lens){
@@ -1693,10 +2464,13 @@ async function start() {
     }
     return a
   }
-  const dropX=item=>offset(item,item.level+(item.find?.52:.12),.14)
+  const dropX=item=>homes.inside||player.rooftop?
+    homes.visible(item)?centre(item,item.level+(item.find?.52:.12),.24):null:
+    offset(item,item.level+(item.find?.52:.12),.14)
   const leafView=p=>offset(p,p.item.bin?.73:(p.y??1.05),.45)
   const carOffset=m=>offset(m,1,.65,m)
   const bikeOffset=m=>{
+    if(m.boat)return centre(m,m.basin.y+.62,.81)
     if(m.bus&&m.doorSide){
       // A 17.56 m bus is wider than a phone viewport at either end.
       // Let the actual boarding door compete under the crosshair.
@@ -1713,20 +2487,22 @@ async function start() {
     const { x, z } = player
     const chasing = outside.people.some((p) => p.angry)
     const street = !inside && overview < 0.32 && hp
-    const available=street && !dodge.rolling && !lowerStep.active && !gesture.active && !drains.moving && !vault.active && !falling && !hook.moving && !seat.active && !balance.picking && !vehicle.active && !player.swimming && !player.action
+    const available=street && !rail?.active && !dodge.rolling && !lowerStep.active && !gesture.active && !drains.moving && !vault.active && !falling && !hook.moving && !seat.active && !balance.picking && !vehicle.active && !player.swimming && !player.action
     const aloft=player.rooftop
-    const ground=!aloft&&!roof.active
-    tourTarget=null;stallTarget=false;creatorTarget=null
+    const hall=homes.inside
+    const ground=!aloft&&!roof.active&&!hall
+    tourTarget=null;stallTarget=false;creatorTarget=null;gearTarget=null
     const choicePlace=created.current&&ground&&!vehicle.active&&!gesture.active&&!balance.equipped&&!trip&&!high&&!seat.active&&!zoomed&&!lens&&!chasing&&created.current.focus(player,camera,displayYaw,aim)
     const previous=near,lastPickup=pickup
     const escaping=encounter?.active&&chasing&&ground&&available&&!zoomed&&!lens&&!order
     const fine=ground&&available&&(!chasing||escaping&&!!aim)&&!zoomed&&!lens&&!order
     const focusedDoor=d=>centre(d,d.sill+d.height*.5,d.height*.48)
-    near = available && !lens && balance.equipped!=='vista' && (ground||aloft&&ranged(balance.equipped)) ? chooseContact(outside.people,player,previous,chasing,contactAngle,play.chaseFocus,
+    near = available && (!lens||club(balance.equipped)) && balance.equipped!=='vista' && (ground||hall||aloft&&ranged(balance.equipped)) ? chooseContact(outside.people,player,previous,chasing,contactAngle,play.chaseFocus,
       balance.equipped==='puff'&&!zoomed?actionRange():fine||!zoomed&&ranged(balance.equipped)?arcadeReach:reach) : null
     const cityDoors=!stockActive&&malmo&&ground?malmo.access.nearby(player,doors):doors
     const addedDoors=created.current?.street?.doors
-    const localDoors=addedDoors?.length?cityDoors.concat(addedDoors):cityDoors
+    const nativeDoors=created.entrances.length||homes.synthetic.length?cityDoors.concat(created.entrances,homes.synthetic):cityDoors
+    const localDoors=addedDoors?.length?nativeDoors.concat(addedDoors):nativeDoors
     const previousDoor=doorway
     doorway=available&&ground&&!chasing&&!zoomed&&!lens&&!order?
       closestDoor(localDoors,player,displayYaw,(a,b)=>unobstructed(a,b,outside.boxes),fine?focusedDoor:null):null
@@ -1765,6 +2541,8 @@ async function start() {
       function offer(key,angle){
         if(Number.isFinite(angle))candidates.push({key,angle})
       }
+      const portable=gear.select(centre,aim)
+      if(portable)offer('gear',portable.angle)
       if(choicePlace)offer('creator',centre(choicePlace,choicePlace.y,.54))
       const local=tour&&!balance.equipped&&!inspect?tour.select(offset,camera,aim):null
       if(local)offer('opening',local.score)
@@ -1797,7 +2575,8 @@ async function start() {
       }
       const winner=candidates.sort((a,b)=>a.angle-b.angle)[0]
       pointed=!!winner&&winner.angle<.055
-      const best=aim&&aim.until===Infinity&&!pointed?null:winner?.key
+      const best=aim&&(aim.until===Infinity||aim.building)&&!pointed?null:winner?.key
+      if(best==='gear')gearTarget=portable.b
       if(best==='opening')tourTarget=local.item
       stallTarget=best==='stall'
       if(best==='creator'||choicePlace&&!best&&!aim)creatorTarget=choicePlace
@@ -1812,6 +2591,7 @@ async function start() {
       if(best==='vehicle')aimedVehicle=vehiclePick
       if(best!=='pipe')drain=null
     }
+    if(rail?.hall(doorway)?.box.broken)doorway=null
     if(doorway!==previousDoor&&doorway)visit.add('door_approached')
     const canBuild=!!doorway
     if(canBuild)near=null
@@ -1822,8 +2602,14 @@ async function start() {
     else{
       if(ground&&available&&!canBuild&&!board&&!zoomed&&!near&&!ranged(balance.equipped))
         near=chooseContact(outside.people,player,previous,chasing,contactAngle,true,arcadeReach)
-      const loose=ground&&!lens&&available&&!canBuild&&!board&&!zoomed&&props?.closest(dropX,pickup)
-      if(loose&&(!near||loose.id==='wallet'||loose.age<1.55||(dist(player,near)>=reach&&!ranged(balance.equipped))||Math.abs(dropX(loose))-.08-(pickup===loose?.16:0)<Math.abs(contactAngle(near)))){
+      const loose=(ground||hall||aloft)&&!lens&&available&&!canBuild&&!board&&!zoomed&&props?.closest(dropX,pickup)
+      if(hall&&available&&!zoomed&&!lens&&!order&&!chasing){
+        const portable=gear.select(centre,aim)
+        if(portable&&portable.angle<(loose?dropX(loose):near?contactAngle(near):Infinity)){
+          gearTarget=portable.b;pointed=portable.angle<.066;near=null
+        }
+      }
+      if(!gearTarget&&loose&&(!near||loose.id==='wallet'||loose.age<1.55||(dist(player,near)>=reach&&!ranged(balance.equipped))||Math.abs(dropX(loose))-.08-(pickup===loose?.16:0)<Math.abs(contactAngle(near)))){
         near=null;pickup=loose
       }else pickup=false
       if(free&&!lens&&!order?.person&&!pickup){
@@ -1840,17 +2626,17 @@ async function start() {
         (!near||dist(player,dog.position)<dist(player,near)+.12)?dog:null
       if(pipe||pane||pet)near=null
     }
-    if(aloft&&available&&!lens&&vista?.state==='ground'&&Math.abs(vista.level-player.level)<1&&vista.age>.36&&dist(player,vista)<1.5){
-      pickup=vista;near=null
+    if(aloft&&available&&!lens&&hatchGear.ready()){
+      pickup=hatchGear.item;near=null
     }
     scenery=available&&ground&&!chasing&&!zoomed&&!lens&&!order&&!previewDoor?(doorway||streetFX):null
     playful=null
     if(!lens&&ground&&!pipe&&!pane&&!pet&&!aimedProp&&!aimedArt&&available&&!canBuild&&!pickup&&!zoomed&&!order&&balance.equipped==='puff'&&!board){
-      playful=toys.carFocus(carOffset,near?contactAngle(near):null,null,actionRange())
+      if(!aim?.building)playful=toys.carFocus(carOffset,near?contactAngle(near):null,null,actionRange())
       if(playful)near=null
       else if(!near&&!lens)playful=toys.floor
     }
-    if((ground||aloft)&&!pipe&&!pane&&!pet&&!canBuild&&!aimedProp&&!aimedArt&&available&&!zoomed&&!pickup&&!board&&!near&&!playful&&!order&&ranged(balance.equipped))playful=freePulse
+    if((ground||aloft||hall)&&!pipe&&!pane&&!pet&&!canBuild&&!aimedProp&&!aimedArt&&available&&!zoomed&&!pickup&&!board&&!near&&!playful&&!order&&ranged(balance.equipped))playful=freePulse
     const streetTarget=fine?aimedProp:scenery===streetFX&&!pipe&&!pet&&!pane&&!board&&!pickup&&!playful?.mesh?streetFX.focus(camera):null
     if((streetTarget||pet)&&!playful?.mesh)playful=null
     if(!fine&&streetTarget?.object&&near&&!near.angry){
@@ -1909,15 +2695,26 @@ async function start() {
       }
     }
     const lift=liftAction()
+    if(pendingLift&&pendingLift.here!==lift)cancelLiftTap()
     stockLift.hidden=!lift
     if(lift&&stockLift.textContent!==lift.label)stockLift.textContent=lift.label
-    el('leaveCar').hidden = !vehicle.driving||!!vehicle.occupied?.stunt
-    const leave=vehicle.bike?'Dismount':vehicle.bus?'Exit bus':'Exit car'
-    if(el('leaveCar').textContent!==leave)el('leaveCar').textContent=leave
+    const exitRide=el('leaveCar'),speed=el('speed')
+    const driving=vehicle.driving||rail?.driving
+    exitRide.hidden=!driving||!!(vehicle.occupied?.stunt||vehicle.occupied?.tumble||vehicle.occupied?.totaled)
+    speed.hidden=!driving
+    if(driving){
+      const leave=rail?.driving?'Leave cab':vehicle.aboard?'Step off':vehicle.bike?'Dismount':vehicle.bus?'Exit bus':
+        vehicle.occupied?.forklift?'Exit forklift':'Exit car'
+      if(el('leaveName').textContent!==leave)el('leaveName').textContent=leave
+      const device=controlsUsed.touch?'touch':'mouse'
+      if(exitRide.dataset.input!==device)exitRide.dataset.input=device
+      const reading=Math.round((rail?.driving?rail.speed:vehicle.speed)*3.6)+' km/h'
+      if(speed.textContent!==reading)speed.textContent=reading
+    }
     let hint = ''
     if (seat.active) hint='Release, then move to stand'
     if (vehicle.active) hint = vehicle.phase==='water'?'In the canal · ↺ Reset to recover':vehicle.driving ?
-      (vehicle.foot?'Foot down · Regaining balance':unbuilt?'Unbuilt map · Drive back or reset':vehicle.bus?'Wide turns · Double-tap to exit':vehicle.bike?'Double-tap to dismount':'Left sets speed · Double-tap to exit') :
+      (vehicle.foot?'Foot down · Regaining balance':unbuilt?'Unbuilt map · Drive back or reset':'') :
       vehicle.phase==='diving'?'Rolling clear…':vehicle.phase==='tumble'?'Tumble · Getting up':vehicle.bus?(vehicle.phase==='entering'?'Boarding…':'Stepping out…') :
       vehicle.bike ? (vehicle.phase==='entering'?'Mounting…':'Dismounting…') :
       vehicle.phase === 'entering' ? 'Getting in…' : 'Getting out…'
@@ -1925,7 +2722,6 @@ async function start() {
       if(vehicle.occupied.stunt)hint=''
       else if(vehicle.phase==='trying')hint='Tesla locked · Jensen has the keys'
       else if(vehicle.phase==='approach')hint='Walking to the Tesla…'
-      else if(vehicle.driving&&!unbuilt)hint=controlsUsed.touch?'Left sets speed · Double-tap to exit':'W S speed · A D steer · Double-click to exit'
     }
     if(chasing&&!encounter?.waiting&&!pickup&&!playful?.mesh&&!vehicle.occupied?.tesla)
       hint=player.action==='plead'?'Pleading…':player.action==='hug'?'Plea accepted':
@@ -1935,11 +2731,11 @@ async function start() {
     if (player.swimming) hint = play.dive ? (player.dive ? 'Entering water…' : player.bridgeSide?'Swim between bollards on the station bank to exit':'Swimming · ↺ Reset to leave the canal') : 'Swimming · Return to station bank or ↺ Reset'
     el('exit').hidden=!inside||!!trip
     if(roof.view)hint='Drag to look around'
-    if(aloft&&!pickup&&!near&&!lens)hint=ranged(balance.equipped)?'Move freely · Spread two fingers on the right to scope':'Walk the roof · Watch the edge'
+    if(aloft&&!pickup&&!near&&!lens&&!ranged(balance.equipped))hint='Watch the edge'
     if(trip)hint=trip.mode==='stairs'?'Climbing the stairs…':trip.t<.53?'Boarding lift…':'Lift to the roof…'
     if(falling)hint='Falling…'
     camera.updateMatrixWorld()
-    artFocus=fine?(pickup||pane||pet?null:aimedArt):!canBuild&&!near?.angry&&!lowerStep.active&&!gesture.active&&!pipe&&!vault.active&&!drains.moving&&!trip&&!lens&&!falling&&!hook.moving&&!vehicle.active&&!seat.active&&!balance.picking&&hp?artActions.select(inside?room.scene:outside.scene,camera,player,inside?boxes:pavements):null
+    artFocus=hall?null:fine?(pickup||pane||pet?null:aimedArt):!canBuild&&!near?.angry&&!lowerStep.active&&!gesture.active&&!pipe&&!vault.active&&!drains.moving&&!trip&&!lens&&!falling&&!hook.moving&&!vehicle.active&&!seat.active&&!balance.picking&&hp?artActions.select(inside?room.scene:outside.scene,camera,player,inside?boxes:pavements):null
     if(escaping&&board)artFocus=null
     if(artFocus&&near&&!inside){
       const pos=artFocus.getWorldPosition(new T.Vector3())
@@ -1960,7 +2756,7 @@ async function start() {
       room.route(!!sitePlan,routeFocus)
     }else if(!pipe&&high&&available&&!lens&&(!pickup||hook.top||Math.hypot(high.x-x,high.z-z)>1.12)&&hook.focus()){
       routeFocus='hook'
-    }else if(high&&!high.museum&&!high.drain&&Math.abs(player.level-high.level)<.65&&!hook.top&&!hook.moving&&!falling&&!lens&&!pickup&&!balance.picking&&Math.hypot(high.x-x,high.z-z)<1.12&&(!balance.equipped||pitch>.56)){
+    }else if(high&&!high.mantle&&!high.museum&&!high.drain&&!high.balcony&&!high.returnLine&&Math.abs(player.level-high.level)<.65&&!hook.top&&!hook.moving&&!falling&&!lens&&!pickup&&!balance.picking&&Math.hypot(high.x-x,high.z-z)<1.12&&(!balance.equipped||pitch>.56)){
       routeFocus='return'
     }
 
@@ -1969,7 +2765,8 @@ async function start() {
     deck.focus(routeFocus==='return')
     if(routeFocus&&!sitePlan)hint='Out of order · No walkable roof'
     else if(inside&&!routeFocus&&!trip&&!artFocus&&!seat.active)hint=sitePlan?'Approach the lift or stairs to go up':'Roof access unavailable'
-    if(aloft&&!falling&&!lens&&!routeFocus&&!pickup&&balance.equipped)hint='Look down at the hatch to return · Spread to scope'
+    if(aloft&&!falling&&!lens&&!routeFocus&&!pickup&&balance.equipped)
+      hint=high?.balcony||high?.returnLine||high?.mantle?'':'Look down at the hatch to return'
     if(high&&available&&!lens&&!routeFocus&&!pickup){
       if(hook.top)hint=hook.upper?'Find a higher anchor or return to the rappel post':'Return to the rappel post to descend'
       else if(!balance.equipped)hint=hook.upper?'Run at a low ledge · Grapple higher walls':'Run at a low ledge to climb'
@@ -1977,21 +2774,97 @@ async function start() {
     if(hook.moving)hint=hook.down?'Returning to the roof…':'Grappling to the upper deck…'
     if(drains.moving)hint='Climbing the downpipe…'
     selectedProp=streetTarget&&!artFocus&&!near&&!pipe&&!pane&&!pet&&!doorway&&!pickup&&!board?streetTarget:null
-    if(creatorTarget)hint=''
-    interaction=previewDoor?null:menuForTarget()
+    homeAction=null
+    if(!gearTarget&&(ground||hall)&&available&&!order&&!lens&&!zoomed&&!creatorTarget&&!tourTarget&&!stallTarget&&!board&&!pickup&&!pipe&&!pet&&!pane&&!artFocus&&
+        (!near||hall&&!near.angry)&&!selectedProp&&(!chasing||hall)){
+      homeAction=homes.focus(camera,displayYaw,aim,doorway,!ranged(balance.equipped))
+      if(homeAction?.strike&&ranged(balance.equipped))homeAction=null
+      if(homeAction){
+        if(aim)pointed=true
+        doorway=homeAction.anchor||null
+        if(homes.inside)near=null
+        previewDoor=null
+        // At the step-off a claimed rifle can fire immediately. Keep
+        // the hatch operable as the second action without losing aim.
+        if(balance.equipped!=='vista'||homeAction.target!==hall?.live.hatch||playful!==freePulse)playful=null
+      }else if(homes.door(doorway)?.p.broken)doorway=null
+    }
+    // At the landing, keep the lid primary unless the player points at
+    // the rifle itself. Away from the lid, leave equipped actions alone.
+    const rifle=hall&&available&&!lens&&!zoomed&&!order&&!gearTarget&&!pickup&&!gear.occupied&&
+      hatchGear.focus(camera,aim,homeAction,near)
+    pointedRifle=rifle==='direct'
+    if(rifle){
+      if(pointedRifle)pointed=true
+      pickup=hatchGear.item;near=playful=null
+    }
+    mooring=street&&(player.swimming||free&&ground&&!zoomed&&!lens&&!order&&!creatorTarget&&!homeAction)&&
+      !gear.occupied&&!vehicle.active?vehicle.marina.atDock():null
+    if(mooring&&!player.swimming&&(selectedProp||artFocus||near||pickup||doorway||previewDoor||aim)&&
+        mooring.nx*Math.sin(displayYaw)+mooring.nz*Math.cos(displayYaw)<.48)mooring=null
+    if((mooring||player.swimming)&&!player.climb&&!player.dive){
+      const boat=vehicle.choose(true)
+      if(boat?.boat||mooring){
+        board=boat?.boat?boat:null
+        gearTarget=null
+        near=pickup=pipe=pet=pane=playful=previewDoor=doorway=null
+      }
+    }
+    if(player.swimming&&player.basin)hint=vehicle.marina.hint(displayYaw)
+    if(vehicle.aboard&&vehicle.driving)hint=vehicle.marina.hint(displayYaw,vehicle.occupied)
+    if(vehicle.driving&&vehicle.occupied?.forklift&&vehicle.speed<.5&&!vehicle.forkTarget)
+      hint='Line the forks up under a loose crate'
+    if(creatorTarget||homeAction||mooring)hint=''
+    const clerk=vendors.guard.face
+    if(hall&&available&&!lens&&!zoomed&&!order&&clerk?.offerShot&&!clerk.action&&
+      (!near||near===clerk)&&!pickup&&!homeAction&&contactAngle(clerk)!==null){
+      near=clerk;playful=null
+      if(aim)pointed=true
+    }
+    const stockItem=hall&&available&&!order&&!lens&&!zoomed&&!pickup&&!creatorTarget&&!near&&!board&&!gearTarget&&!gear.occupied&&!gear.firing?
+      vendors.select(centre,aim,displayYaw):null
+    vendors.highlight(stockItem)
+    if(stockItem){homeAction=null;previewDoor=null;doorway=null;if(aim)pointed=true}
+    if(creatorTarget||homeAction||stockItem)hint=''
+    if(!stockItem&&!mooring&&available&&!zoomed&&!lens){
+      const toolCue=gear.hint
+      if(toolCue)hint=toolCue
+      else if(balance.small&&balance.big&&canCycle()&&!chasing&&cue.cycleHint())hint=cue.cycleHint()
+    }
+    const stationMenu=rail&&hp&&(rail.active||available&&ground&&!chasing&&!lens&&!zoomed&&!order&&
+      !stockActive&&!gear.occupied&&!games.active&&!board&&!doorway&&!pickup&&!creatorTarget)&&rail.focus(displayYaw)
+    if(stationMenu||rail?.active){
+      doorway=previewDoor=near=playful=null
+      interaction=stationMenu||null
+      hint=rail.hint(controlsUsed.touch,displayYaw)
+      pointed=!!stationMenu
+    }else interaction=previewDoor?null:menuForTarget()
     hints(interaction,controlsUsed.touch)
-    if(previewDoor)hint=previewDoor.label+' · Move closer to enter'
+    // Keep the existing double tap on a street entrance. Where the
+    // alternate is already Strike door, add the same kit alongside it.
+    const buildDoor=!classic&&doorway&&interaction?.target===doorway&&
+      (homeAction?.anchor===doorway||interaction.primary===openAction)&&
+      !created.roomKey(doorway.slot)&&!layouts.has(doorway.slot)&&canBuildInterior(doorway)
+    const hasBuild=interaction?.alternate?.label==='Build true interior'
+    interiorDoor=inside&&!trip&&hp?linkedGeneric:buildDoor&&!hasBuild?doorway:null
+    const showButton=!!interiorDoor
+    if(interiorButton.hidden===!!showButton)interiorButton.hidden=!showButton
+    const actionRail=el('actionHint')
+    const roomy=hasBuild||!!homeAction?.picker||!!(hall?.live.hatch&&homeAction?.target===hall.live.hatch)
+    if((actionRail.dataset.room==='yes')!==roomy)actionRail.dataset.room=roomy?'yes':'no'
+    if(previewDoor)hint='Move closer to enter'
     reticle.classList.toggle('entrySight',!!(inspect&&(doorway||previewDoor)))
-    const target=creatorTarget?creatorTarget.root:stallTarget?stall.mesh:tourTarget?tourTarget.base:routeFocus==='hook'?hook.highlight:routeFocus==='return'?deck.mesh:
-      artFocus||pipe?.mesh||pet||pane||near?.body||board?.mesh||pickup?.mesh||pickup?.container?.model||
+    const target=stockItem?stockItem.mesh:gearTarget?.mesh||(creatorTarget?creatorTarget.root:stallTarget?stall.mesh:tourTarget?tourTarget.base:routeFocus==='hook'?hook.highlight:routeFocus==='return'?deck.mesh:
+      artFocus||pipe?.mesh||pet||pane||near?.body||board?.mesh||mooring?.steps||pickup?.mesh||pickup?.container?.model||
       (pickup?.searchMask&&pickup)||playful?.mesh||
-      selectedProp
+      selectedProp)
     const active=!lens&&!trip&&!drains.moving&&!vault.active&&interaction
     const hostile=active&&near?.angry&&interaction.target===near
     if(hostile&&!threatOutline&&play.outline)threatOutline=outline(outside.scene,renderer,true)
     // Detach the old contour before attaching another to the same rig.
     if(!hostile)threatOutline?.(null)
-    highlight?.(active&&!hostile&&!doorway&&!previewDoor?target||null:null,doorway||previewDoor)
+    const entry=stationMenu?.primary?.id==='rail:board'?stationMenu.target:doorway||previewDoor
+    highlight?.(active&&!hostile&&!entry&&!rail?.active?target||null:null,entry)
     if(hostile)threatOutline?.(near.body)
     sharingLoop.city(stockActive?'stockholm':'malmo',!!tour&&dist(player,tour.aisle)<7)
     hint=actionLabel(hint,controlsUsed.touch)
@@ -2011,11 +2884,10 @@ async function start() {
     el('edgeOffer').hidden = !offer
     if(useDistricts&&unbuilt)el('here').textContent='Build this part of the map'
     el('here').hidden = !!doorway || vehicle.active || offer || !unbuilt || inside || !hp
-    el('credit').hidden = inside
     const atBuild=!!installed && !inside && inQuay(x,z)
     const surface=!inside&&installedStreet(x,z)
     const sharedHere=created.current?.place
-    const label = sharedHere?.name || (stockActive?north.city.map.street(x-S,z-S,player.level):surface?surface.label:atBuild?'Börshuset quay':inside
+    const label = rail?.active?'Malmö C · Train':sharedHere?.name || (stockActive?north.city.map.street(x-S,z-S,player.level):surface?surface.label:atBuild?'Börshuset quay':inside
       ? editing.label
       : unbuilt
         ? 'Malmö'
@@ -2084,14 +2956,24 @@ async function start() {
   // Streets stream in and out with the city. Bind to the current actor,
   // vehicle and GPU pools and relinquish only resources this place owns.
   function bindStreet(asset){
+    games.mount(asset)
     const remove=(array,item)=>{
       const i=array.indexOf(item)
       if(i!==-1)array.splice(i,1)
     }
+    const detachRooms=homes.attach(asset)
+    const detachStores=vendors.attach(asset)
+    markers.changed()
     const car=parkStreetCar(asset)
+    const detachVehicles=startFleet(vehicle,asset,[pavements,...(stockActive&&north?[north.apron]:[])])
     const targets=outside.creatorProps??=new Set()
     for(const b of asset.street.props)targets.add(b)
     return ()=>{
+      detachStores()
+      games.unload(asset)
+      markers.changed()
+      detachRooms()
+      detachVehicles()
       for(const b of asset.street.props){
         targets.delete(b)
         b.releaseMask?.()
@@ -2117,7 +2999,7 @@ async function start() {
   function parkStreetCar(asset){
     const car=asset?.street?.car
     if(!car||!vehicle)return
-    const model=outside.fleet.find(m=>!m.place&&!m.bike&&!m.bus&&!m.lane&&!m.pilot&&!m.tesla&&!m.stock&&!m.retired)
+    const model=outside.fleet.find(m=>!m.kind&&!m.place&&!m.bike&&!m.bus&&!m.lane&&!m.pilot&&!m.tesla&&!m.stock&&!m.retired)
     if(!model)throw Error('The installed car model is unavailable.')
     const mesh=new T.Group(),angle=asset.angle+car.turn*Math.PI/180,[x,z]=asset.world(car.x,car.z)
     mesh.name='Place · '+car.id
@@ -2155,6 +3037,67 @@ async function start() {
     }catch(error){notify(error.message,6200)}
   }else if(destination?.error)notify(destination.error.message,5800)
   if(!destination?.pkg?.street)created.refresh()
+  // A link supplies only an opaque result ID. The server and active package
+  // must agree on the exact course before an arrival is offered.
+  const visitId=params.get('visit')
+  if(visitId&&destination?.asset&&!invitation){
+    const row=[...games.routes,...vendors.shops()].find(q=>q.place===destination.place.id&&q.id===visitId)
+    if(!row||!await visitGame(row))notify('Location unavailable · Start here instead',3200)
+  }
+  if(rehearsal){
+    await registry
+    const loadout={grapple:[null,'grapple'],carry:['paintball','minigun'],tools:['toolkit','grapple'],range:['pop','bow'],
+      splash:['paintball','extinguisher'],throw:['bottle','bat'],utility:['brick','hose'],
+      dealer:['pop','shotgun'],grip:['toolkit','crowbar'],scope:['pop','vista']}[rehearsal]
+    const shop=vendors.shops().find(q=>q.city==='malmo'&&q.kind===(rehearsal==='dealer'?'arms':rehearsal))
+    const row=rehearsal==='grapple'?
+      {city:'malmo',x:-82.08,z:228.462,door:{x:-84.321696,z:228.204017}}:shop||vendors.walkUp(rehearsal)
+    if(row&&!await visitGame(row))notify('Walk-up unavailable · Choose the next marker on the map',3100)
+    if(rehearsal==='cafe')hp=42
+    const [small,big]=loadout||[]
+    balance.restore({small,big,cash:shop?1200:0,karma:0},props.make)
+    if(loadout&&small)balance.cycle()
+    counters.reset(hp,balance)
+    hud()
+  }
+  if(invitation||courseId){
+    const row=games.routes.find(q=>invitation?q.id===invitation.id&&q.version===invitation.version&&
+      (q.place||'')===invitation.place:q.id===courseId)
+    if(!row||!await visitGame(row))notify('Course unavailable · Choose another on the map',4000)
+  }
+  async function visitGame(row){
+    if(games.active||gear.occupied||inside||falling||vehicle.active||balance.picking||player.action||!hp||outside.people.some(p=>p.angry))return false
+    const {x,z,city,place}=row,goal=row.points?.[1]||row.door||row
+    const turn=Math.atan2(x-goal.x,z-goal.z)
+    // Look towards the start flag from a clear walk-up, instead of
+    // spawning the avatar inside the mast facing away from the prompt.
+    const spots=[]
+    if(row.points)for(const d of [4.85,3.55,2.76])for(const offset of [0,.44,-.44])
+      spots.push([x+d*Math.sin(turn+offset),z+d*Math.cos(turn+offset)])
+    spots.push([x,z])
+    for(const step of [1.32,2.4,4.4])for(let i=0;i<8;i++){
+      const a=turn+i*Math.PI/4
+      spots.push([x+step*Math.sin(a),z+step*Math.cos(a)])
+    }
+    if(place){
+      const asset=created.primary?.asset
+      if(place!==created.primary?.place?.id||!asset)return false
+      const spot=spots.find(([u,v])=>asset.clear(u,v)===true&&!outside.people.some(m=>Math.hypot(u-m.x,v-m.z)<.84))
+      if(!spot)return false
+      leaveRoof();seat.reset();release();gaze.reset()
+      displayYaw=yaw=turn;pitch=.12
+      Object.assign(player,{x:spot[0],z:spot[1],level:0,angle:turn+Math.PI,pace:0,dive:0,swimming:false})
+      created.tick(0);map.invalidate()
+    }else if(!await visitGround(x,z,{city,spots,goal:row.points?[x,z]:[goal.x,goal.z]}))return false
+    if(row.points){
+      if(Math.hypot(player.x-x,player.z-z)<.28)displayYaw=yaw=turn
+      else displayYaw=yaw=Math.atan2(player.x-x,player.z-z)
+      player.angle=yaw+Math.PI
+      games.select(row)
+    }
+    markers.changed()
+    return true
+  }
   // The kit's isolated browser has this reserved non-routable origin.
   // Uploaded data can never select a camera or pause a live session.
   const inspection=location.origin==='https://draft.invalid'&&destination?.draft?.id==='kit-test'
@@ -2185,7 +3128,8 @@ async function start() {
       nextCheck=now+75000
       checkRelease()
     }
-    if (stall?.open || reporting() || el('playerCard').open || !picker.hidden || guide.open || editor.open || document.hidden) {
+    if (floorPicker.open || stall?.open || reporting() || el('playerCard').open || !picker.hidden || guide.open || editor.open || document.hidden) {
+      gear.stop()
       active = false
       health.pause()
       sound.pause()
@@ -2201,21 +3145,42 @@ async function start() {
     if(vault.active){journey.action('vault');health.discover('vault')}
     if(lens)health.discover('aim')
     if (active && visit.enabled) visit.frame(elapsed * 1000)
-    active = true
+    // Count real active seconds, independently from the physics dt cap.
+    // Ignore the first frame back from a background tab, dialog or map.
+    const playTime=rendered&&active&&!paused()?clamp(elapsed,0,.5):0
+    active=true
     phase='motion'
-    hearts?.tick(dt)
+    counters.tick(playTime)
+    const xBefore=player.x,zBefore=player.z,yawBefore=yaw,pitchBefore=pitch
+    const car=vehicle.driving&&vehicle.occupied
+    const heading=car?.angle,manual=!vehicle.active||car&&!vehicle.coasting
     move(dt)
+    // Boarding, automatic stunts and exit animations cannot teach throttle.
+    const controlled=manual&&(!vehicle.active||car&&vehicle.driving&&!vehicle.coasting)
+    input.applied(controlled?Math.hypot(player.x-xBefore,player.z-zBefore):0,
+      !controlled?0:car?Math.abs(car.angle-heading):Math.hypot(yaw-yawBefore,pitch-pitchBefore))
     created.tick(dt,inside)
+    const previousBuilding=homes.inside
+    homes.update(dt,!!(!gear.moving&&!inside&&hp&&!trip&&!roof.active&&!high&&!vault.active&&!player.swimming&&!vehicle.active&&!drains.moving),created.current,
+      !!vehicle.active,created.roomRevision+layouts.size+(malmo?.access.catalog.size||0))
+    hatchGear.update(homes.inside,high&&high===sitePlan?high:null)
+    if(walkLine&&!gear.moving&&!vault.active&&!high?.perch&&(walkLine.walkIn!==homes.inside?.b.id||Math.abs(player.level-walkLine.level)>.7))walkLine=null
+    vendors.tick(dt,inside||vehicle.active||!hp)
+    if(homes.inside&&!previousBuilding&&!walkLine)notify(homes.inside.b.label+' · Approximate game interior',2200)
     artActions.update(dt)
     player.rooftop=!!high||roof.perched
-    if(!trip&&!roof.active&&!high&&!vault.active&&!lowerStep.active&&!drains.moving){
+    if(!rail?.active&&!gear.moving&&!homes.inside&&!trip&&!roof.active&&!high&&!vault.active&&!lowerStep.active&&!drains.moving){
       const onSteps=!inside&&Math.abs(player.x)<4.44&&player.z>.55&&player.z<5.56
-      player.level = stockActive?stockholmFloor(player.x,player.z,player.level):onSteps?Math.min(.93,Math.max(0,(5.52-player.z)*.155/.36)):inside ? 0 : player.swimming ? swimLevel(player, outside.canal.position.y) :
+      player.level = vehicle.aboard?vehicle.surface:
+        player.swimming?(player.climb?.level??swimLevel(player,player.basin?.y??outside.canal.position.y)):
+        stockActive&&!inside?stockholmFloor(player.x,player.z,player.level):onSteps?Math.min(.93,Math.max(0,(5.52-player.z)*.155/.36)):inside ? 0 :
       malmo?.nav.ground(player.x,player.z)??Math.max(stairs(player.x,player.z),groundMesh.height(player.x,player.z,(player.level||0)+.225))
     }
+    if(!stockActive&&!inside)rail?.update(dt)
+    if(!inspection)games.tick(dt,displayYaw)
     phase='crowd'
     const afloat=vehicle.phase==='water'
-    spray.update(dt,player.x,player.z,afloat?vehicle.level:player.level,outside.canal.position.y,
+    spray.update(dt,player.x,player.z,afloat?vehicle.level:player.level,player.basin?.y??outside.canal.position.y,
       !inside&&(player.swimming||afloat),afloat,afloat?vehicle.speed:player.entrySpeed||0)
     if (!inside) {
       budget.sample(elapsed)
@@ -2224,19 +3189,18 @@ async function start() {
       patrol(dt,tour?.aisle)
       routinesToday()
       density(outside.people, player, yaw, budget.pressure)
-      if(ranged(balance.equipped)&&lens)for(const p of outside.people){
-        if(dist(p,player)<(balance.equipped==='pop'||balance.equipped==='burst'?vistaReach:actionRange())&&p.action!=='fall'){
-          p.g.visible=true
-          if(p.distant)p.distant.visible=false
-        }
-      }
-      if (!opening) reactions.update(dt, hp > 0)
+      // Height affects the length of the shot, not the area to stream.
+      if(balance.equipped==='vista'&&(lens||player.level>1&&!vehicle.active))
+        sightActors(outside.people,player,stockActive?720:130,lens?null:actorView)
+      else if(ranged(balance.equipped)&&lens)
+        sightActors(outside.people,player,balance.equipped==='pop'||balance.equipped==='burst'?vistaReach:actionRange())
+      if (!opening) reactions.update(dt, hp > 0, budget.pressure)
       if (visit.enabled) visit.chase(outside.people.some((p) => p.angry))
       outside.ripple.uniforms.time.value = now * 0.001
       outside.detail(budget.pressure)
     }
-    player.heldArcade=ranged(balance.equipped)&&!inside&&!player.swimming&&!seat.active&&!vehicle.active&&!balance.picking?balance.equipped:null
-    if(gesture.active||!player.heldArcade||!hp||hook.moving||falling||zoomed||opening||unbuilt&&!player.rooftop||roof.view)lens=0
+    player.heldArcade=(ranged(balance.equipped)||dousing(balance.equipped))&&!gear.occupied&&!inside&&!player.swimming&&!seat.active&&!vehicle.active&&!balance.picking?balance.equipped:null
+    if(!canAim())lens=0
     if(balance.equipped||inside||vehicle.active||vault.active||dodge.rolling||player.action||gesture.active||!hp||hook.moving||drains.moving||falling||zoomed||opening||player.swimming||balance.picking||seat.active||roof.view)inspect=0
     shade=inspect?Math.min(1,shade+dt*4.5):Math.max(0,shade-dt*6)
     player.pulse=Math.max(0,(player.pulse||0)-dt)
@@ -2244,13 +3208,13 @@ async function start() {
     player.aimZoom=lens;player.aimPitch=pitch
     if((lens||inspect)&&!player.action)player.angle=displayYaw+Math.PI
     pose(player)
-    const streetPose=!inside&&!high&&!seat.active&&!vehicle.active&&!vault.active&&!gesture.active&&!lowerStep.active&&!drains.moving&&!falling&&!dodge.alert&&!dodge.rolling&&!player.swimming&&!inspect&&!lens&&(stockActive||player.level===0) && !hook.moving && !trip && !balance.picking && !player.dive && !shade && !roof.view && hp>0
+    const streetPose=!seat.active&&!vehicle.active&&!vault.active&&!gesture.active&&!lowerStep.active&&!drains.moving&&!falling&&!dodge.alert&&!dodge.rolling&&!player.swimming&&!inspect&&!lens && !hook.moving && !trip && !balance.picking && !player.dive && !shade && !roof.view && hp>0
     if(!fieldPose(player,dt,streetPose))travellerPose(player,!inside&&!high&&!seat.active&&!vehicle.active&&!vault.active&&!gesture.active&&!lowerStep.active&&!drains.moving&&!falling&&!dodge.alert&&!dodge.rolling&&!player.swimming&&!inspect&&!lens&&(stockActive||player.level===0))
     if(!inside&&!high&&hp&&!player.swimming&&!seat.active&&!vehicle.active&&!vault.active&&!gesture.active&&!lowerStep.active)dodge.pose()
     const stationSteps=!inside&&!high&&!roof.active&&!vault.active&&!player.action&&!seat.active&&
       Math.abs(player.x)<4.44&&player.z>3.18&&player.z<5.54
     const canalSteps=!player.swimming&&!seat.active&&!vehicle.active&&!inside&&player.level<0&&player.level> -3.24
-    if(stationSteps||canalSteps||trip?.mode==='stairs'&&trip.t>.52){
+    if(!player.nwPose&&(stationSteps||canalSteps||trip?.mode==='stairs'&&trip.t>.52)){
       const phase=canalSteps?player.level*Math.PI/.18:trip?player.level*Math.PI/.172:(5.54-player.z)*Math.PI/.36
       for(const l of player.limbs){
         const lift=Math.max(0,l.s*Math.sin(phase))*Math.min(1,player.pace*1.6)
@@ -2260,13 +3224,12 @@ async function start() {
     }
     roof.pose()
     vault.pose();drains.pose();lowerStep.pose(falling)
-    if(hook.moving){
-      player.trunk.rotation.x=-.24
-      for(const limb of player.limbs){limb.arm.rotation.x=-2.56;limb.elbow.rotation.x=-.26;limb.knee.rotation.x=.83}
-    }
+    if(hook.moving)hook.pose()
     if (player.dive) fallingPose(player)
+    else if(player.swimming)swimPose(player)
     if (vehicle.active) vehicle.pose()
     if (seat.active) seat.pose()
+    if(!inside&&!opening)reactions.pose(dt,vehicle?.riderFall,lowerStep.landing)
     gesture.pose()
     objects.update(dt)
     const rummage=balance.item?.shrub?Math.sin(balance.progress*Math.PI):0
@@ -2293,13 +3256,15 @@ async function start() {
           if(item.id==='kit')hp=Math.min(100,hp+40)
           hud()
           const gain=(item.id==='armor'?armor:hp)-before
-          notify(item.id==='coins'?'Coin pouch · +$15':item.label+(gain?' · +'+gain:' · Already full'),1600)
+          if(item.id==='armor'||item.id==='kit'&&!gain)
+            notify(item.label+(gain?' · +'+gain:' · Already full'),1600)
         }else if(item.find||kind==='claim'&&reclaimed)notify(item.label+' equipped',1200)
-        else notify(item.label+(kind==='return'?' returned · +1 karma':item.id==='wallet'?' taken · +5 cash · −1 karma':' equipped · −1 karma'),1200)
+        else if(item.id!=='wallet')notify(item.label+(kind==='return'?' returned':' equipped'),1200)
       }
     }
     phase='effects'
     const showStreet=!inside && overview<.32
+    vehicle.marina.update(dt,showStreet,vehicle.driving?vehicle.occupied:null)
     tour?.tick(dt,showStreet&&stockActive===tour.stock,camera)
     if(dog){
       if(dogDown){
@@ -2316,11 +3281,17 @@ async function start() {
     toys.update(dt,showStreet)
     glass.update(dt)
     streetFX.update(dt,showStreet)
-    props?.update(dt,showStreet,showStreet&&!vehicle.active&&!player.swimming&&!seat.active&&!gesture.active,reactions.partner,reactions.verdict,pitch<.48?pickup:null)
+    gear.update(dt,showStreet,showStreet&&!paused()&&hp>0&&!vehicle.active&&!player.swimming&&!seat.active&&
+      !gesture.active&&!player.action&&!dodge.rolling&&!falling&&!vault.active&&!trip&&!drains.moving&&
+      !hook.moving&&!lowerStep.active&&!balance.picking&&!zoomed)
+    const usingTool=gesture.kind==='smash'&&(balance.equipped==='crowbar'||balance.equipped==='bat')
+    props?.update(dt,showStreet,showStreet&&!gear.held&&!gear.riding&&!vehicle.active&&!player.swimming&&
+      !seat.active&&(!gesture.active||usingTool),reactions.partner,reactions.verdict,pitch<.48?pickup:null)
+    if(gear.moving)gear.placeHook()
     const { x, z } = player
     const onStone = created.added || stockActive || (malmo&&malmoEdge(x,z)>=0) || onBlock(x, z) || stationGround(x,z) || installedStreet(x,z) || (installed && inQuay(x,z))
-    if(!inside&&onStone&&!player.swimming)lastStreet=[x,z]
-    unbuilt = !inside && !roof.active && !high && !player.swimming && !onStone
+    if(!inside&&onStone&&!player.swimming&&!vehicle.aboard)lastStreet=[x,z]
+    unbuilt = !inside && !roof.active && !high && !player.swimming && !vehicle.aboard && !onStone
     const roadDistance = Math.min(
       Math.hypot(
         Math.max(built[3][0] - x, x - built[3][2], 0),
@@ -2342,52 +3313,50 @@ async function start() {
     const flat = !stockActive&&!created.added&&overview > (underCanopy ? 0.025 : 0.77)
     outside.block.visible = outside.canal.visible = !stockActive&&!flat
     if(malmo&&(stockActive||flat))malmo.group.visible=false
-    if (vehicle) vehicle.visibility(!flat)
+    if (vehicle) vehicle.visibility(!flat,budget.pressure,lens||zoomed)
     if (flat) for (const p of outside.people) p.distant.visible = p.g.visible = false
     player.g.scale.setScalar(1 + overview * 2.7)
     if (!inside) map.update(x, z, (unbuilt || flat) ? yaw : 0, flat,vehicle.active)
     // Keep the selected person in the original field of view for a distant arcade interaction.
     const pair = ranged(balance.equipped) && player.action==='strike' ? null : reactions.partner
     if (vehicle.active&&!unbuilt) {
-      yaw += Math.atan2(Math.sin(vehicle.yaw-yaw), Math.cos(vehicle.yaw-yaw)) * Math.min(1,dt*6)
+      yaw += Math.atan2(Math.sin(vehicle.yaw-yaw), Math.cos(vehicle.yaw-yaw)) * (1-Math.exp(-dt*(vehicle.coasting?4.7:8.7)))
       pitch = .4-vehicle.pitch
     }
     phase='camera'
     const goal = pair ? player.angle - Math.PI + 1.06 : yaw
     const delta = goal - displayYaw
     displayYaw +=
-      Math.atan2(Math.sin(delta), Math.cos(delta)) * (pair ? Math.min(1, dt * 9) : Math.min(1, dt * 35))
+      Math.atan2(Math.sin(delta), Math.cos(delta)) * (gear.rappelling ? 1-Math.exp(-dt*7) : Math.min(1,dt*(pair?9:35)))
     const streetCamera=!!malmo&&!stockActive&&!inside&&!vehicle.active&&!roof.view&&!trip&&
       !high&&!player.swimming&&(!gesture.active||!!gesture.frame)&&!overview
+    // Let the player see both the handle and the basket. Use the existing
+    // collision sweep for the boom and retain the actual steering heading.
+    cartView+=((gear.riding?1:0)-cartView)*(1-Math.exp(-dt*9))
+    if(cartView<.002||lens||vehicle.active||inside||overview||player.swimming)cartView=0
+    const boomYaw=displayYaw+cartView*.51
     const cam = player.swimming
-      ? orbit(player, displayYaw, Math.max(0.16, pitch), false, swimWalls, camera.aspect > 1, overview)
-      : orbit(player, displayYaw, pair ? 0.24 : pitch, inside, boxes, camera.aspect > 1, overview, streetCamera)
-    if (vehicle.active) {
-      // Ease the standard sweep out behind the car without hitting its own box.
-      const k = vehicle.blend*(1-overview), s=Math.sin(displayYaw), c=Math.cos(displayYaw)
-      const flight=vehicle.occupied?.stunt?vehicle.level:0
-      let trail=vehicle.bus?15.6:vehicle.bike?4.4:6.3+flight*.54
-      for(let r=.25;r<trail;r+=.25){
-        if(boxes.some(b=>!b.broken && !b.vehicle && b.h>1.7+r*(vehicle.bus?.56:.32) && Math.abs(x+s*r-b.x)<b.w/2+.18&&Math.abs(z+c*r-b.z)<b.d/2+.18)){
-          trail=Math.max(.14,r-.28);break
-        }
-      }
-      // Keep the lens above the deck and pitch down with a sinking car.
-      // Lowering the lens here would clip through intact railing spans.
-      const rise=vehicle.bus?9.2+Math.max(0,11-trail)*.46-vehicle.pitch*8:
-        3.45+flight*.67+Math.max(0,3.8-trail)*.39-(vehicle.phase==='water'?0:vehicle.pitch*trail)
-      cam.x += (x+s*trail-cam.x)*k
-      cam.z += (z+c*trail-cam.z)*k
-      cam.y += (rise+(stockActive?player.level:0)-cam.y)*k
-      cam.pitch += (-Math.atan2(rise-1-vehicle.level,trail)-cam.pitch)*k
-    }
+      ? orbit(player, displayYaw, Math.max(0.16, pitch), false, player.basin?[]:swimWalls, camera.aspect > 1, overview)
+      : orbit(player, boomYaw, pair ? 0.24 : pitch+cartView*.16, inside, boxes, camera.aspect > 1, overview, streetCamera)
+    const viewScale=follow(cam,player,displayYaw,vehicle,overview,boxes,
+      stockActive?north.city.nav:groundMesh,stockActive?null:malmo?.nav,stockActive,dt)
+    if(!inside&&!overview&&!lens&&(!vehicle.active||vehicle.aboard))
+      vehicle.marina.protect(cam,vehicle.aboard?vehicle.occupied:null)
     outside.sky.position.set(cam.x, cam.y, cam.z)
     const aligning=!lens&&inspect>0&&!inside&&!vehicle.active&&!overview
     reticle.hidden=!lens&&!aligning
     reticle.classList.toggle('aligning',!!aligning)
     const scope=balance.equipped==='vista'
     reticle.classList.toggle('vista',scope&&!!lens)
-    const factor=zoomScale()
+    // At tall-roof distances the eight-pixel centre dot can completely
+    // cover a pedestrian. Keep the wide acquisition view at modest zoom,
+    // with an open centre and additional detail only at steep full scope.
+    // Keep swipe travel independent of this extra optical magnification.
+    const overhead=scope&&lens&&player.level>55
+      ? T.MathUtils.smoothstep(player.level,55,180)*T.MathUtils.smoothstep(pitch,.62,1.32)*lens*lens
+      : 0
+    reticle.classList.toggle('overhead',overhead>.025)
+    const factor=zoomScale()*viewScale*(1+1.25*overhead)
     if(camera.zoom!==factor){camera.zoom=factor;camera.updateProjectionMatrix()}
     if(player.rooftop){
       let follow=3.72
@@ -2443,13 +3412,26 @@ async function start() {
       cam.y=eye+k*distance*Math.sin(pitch);cam.pitch=-pitch
     }else if(lens){
       cam.x=x;cam.y=player.level+1.6;cam.z=z;cam.pitch=-pitch
+      // The walking radius keeps feet inboard of the edge. For steep
+      // roof views, lean the eye over that margin. Both the reticle and
+      // the shot use this same eye after the ordinary city camera sweep.
+      const shell=homes.inside||high?.building&&homes.active.get(high.building.id)
+      if(pitch>.68&&(high&&!high.balcony||shell?.plan.roof&&player.level>=shell.b.top-.1)){
+        const lean=.4*T.MathUtils.smoothstep(pitch,.68,1.06)
+        const dx=-Math.sin(boomYaw)*lean,dz=-Math.cos(boomYaw)*lean
+        for(let i=1;i<=4;i++){
+          const u=x+dx*i/4,v=z+dz*i/4
+          if(shell?.opaque(u,v,cam.y,.075))break
+          cam.x=u;cam.z=v
+        }
+      }
     }
     if(trip&&trip.mode==='lift'){
       cam.x=1.34;cam.z=2.5;cam.y=1.61+room.cabinHeight
       cam.pitch=-.055
     }
     camera.position.set(cam.x, cam.y, cam.z)
-    camera.rotation.set(cam.pitch,displayYaw,0,'YXZ')
+    camera.rotation.set(cam.pitch,boomYaw-cartView*.065,0,'YXZ')
     if(shot){
       const look=camera.quaternion.clone()
       camera.lookAt(shot.x,player.level+1.1,shot.z)
@@ -2464,16 +3446,39 @@ async function start() {
       camera.position.set(c.x,c.y,c.z)
       camera.lookAt(c.tx,c.ty,c.tz)
     }
-    if(!inside&&!flat&&!trip&&!roof.view&&!player.swimming)
+    // A fully engaged chase view already swept both the scene and district
+    // surfaces from the cabin. A second foot-height ray could instantly
+    // zoom into the roof after knocking over a sign.
+    vendors.frame(camera,displayYaw,dt,!lens&&!overview&&!inspect&&!shot&&!gesture.active&&!vehicle.active&&!inside)
+    const trainView=rail?.view(camera,displayYaw,pitch)
+    const chase=!trainView&&!flat&&!trip&&!vehicle.active&&!roof.view&&!player.swimming&&!(scope&&lens)
+    const buildingView=chase&&!inside&&!overview&&
+      homes.protect(camera,dt,displayYaw,pair?.24:pitch,!!(lens||inspect),gear.moving)
+    const interiorView=trainView||buildingView
+    const guard=!interiorView&&!inside&&!flat&&!trip&&!roof.view&&!player.swimming&&!vehicle.aboard&&
+      !(vehicle.driving&&vehicle.blend===1&&!overview)
+    if(guard)
       (stockActive?north.city.nav:groundMesh).protect(x,(player.level||0)+(vehicle.bus?2.36:1.41),z,camera.position)
-    const setBack=!stockActive&&!inside&&!flat&&!trip&&!roof.view&&!player.swimming&&
+    const platformGuard=!stockActive&&guard&&!vehicle.active&&rail?.protect(camera.position)
+    const setBack=!stockActive&&guard&&
       malmo?.nav.protect(x,(player.level||0)+(vehicle.bus?2.36:1.41),z,camera.position,seat.furniture)
-    if(created.current&&!trip&&!roof.view&&!flat)created.current.protect(player,camera.position)
-    // If a wall forces the camera against the backpack, keep the line
-    // of sight clear. The standard visibility update restores the rig.
-    if((stockActive||!inside&&malmo)&&!vehicle.active&&Math.abs(camera.position.y-player.level-1.42)<.71&&
-        (camera.position.x-x)**2+(camera.position.z-z)**2<(setBack||streetCamera&&!lens&&!inspect?1.31:.56)**2)player.g.visible=false
+    if(created.current&&!interiorView&&!trip&&!roof.view&&!flat)created.current.protect(player,camera.position)
+    // A clipped exterior boom must not switch to first person on a
+    // balcony or the frame the climb hands off to the roof controller.
+    const climbing=!!(high||player.rooftop||gear.moving||hook.moving||walkLine||vault.active)
+    const close=(camera.position.x-x)**2+(camera.position.z-z)**2
+    if(chase&&!buildingView&&(inside||climbing&&close<1.38**2)){
+      const opaque=inside?(u,v,h,r)=>Math.abs(u)>3.74-r||Math.abs(v)>2.72-r||
+        boxes.some(b=>!b.broken&&(b.h??1.4)>h-r&&Math.abs(u-b.x)<b.w*.5+r&&Math.abs(v-b.z)<b.d*.5+r)
+        :(u,v,h,r)=>stockActive?north.city.nav.solid(u-S,v-S,h+r,h-r,r):
+          groundMesh.solid(u,v,h-r,r,false,2*r)||malmo?.nav.solid(u,v,h+r,h-r,r)
+      nearRig.frame(camera,dt,player,displayYaw,pitch,opaque,!!(lens||inspect),climbing)
+    }else nearRig.reset()
+    if(chase&&(buildingView||climbing||inside))player.g.visible=true
+    else if(!inside&&(trainView||stockActive||malmo)&&!vehicle.active&&Math.abs(camera.position.y-player.level-1.42)<.71&&
+        close<(trainView||platformGuard||setBack||streetCamera&&!lens&&!inspect?1.31:.56)**2)player.g.visible=false
     camera.updateMatrixWorld()
+    vendors.guard.alert(dt,camera,lens,!!(hp&&vendors.current&&!inspect&&!flat&&!opening))
     if(!inside)drawPeople.prepare()
     gaze.update(player, displayYaw, cam.pitch, overview, dt)
     stall?.tick(dt,!inside&&!stockActive&&!flat,gaze)
@@ -2493,9 +3498,13 @@ async function start() {
     }
     phase='audio'
     sound.update(dt,{player,outside,vehicle,gesture,hook,drains,vault,lowerStep,falling,inside,trip,balance,hp,yaw:displayYaw})
-    if(!inside)compass.update(now,displayYaw,vehicle.active)
+    markers.update(now,inspection||lens||overview>.44||!!inspect)
+    if(!inside)compass.update(now,displayYaw,vehicle.active,markers)
     phase='focus'
     targets(dt)
+    const ready=!!hp&&!opening&&!gesture.active&&!player.action&&!trip&&!falling&&!balance.picking&&
+      (!vehicle.active||vehicle.driving&&!vehicle.coasting)
+    cue.frame(playTime,{drive:vehicle.driving||!!rail?.driving,ready,zoom:canZoom()&&!lens,aim:canAim(),gesture:input.gesture})
     if (now > noticeUntil) el('toast').hidden = true
     if (restoreSun && !inside && !flat) {
       outside.scene.children.find(o => o.isDirectionalLight).shadow.needsUpdate = true
@@ -2514,7 +3523,7 @@ async function start() {
         const asset=created.current
         // The active exterior is temporarily unset during room transitions.
         inspectAsset=asset
-        const play=inspectionTools(asset,{player,camera,renderer,
+        const play=inspectionTools(asset,{player,camera,renderer,interiors:()=>homes.inspect(asset),
           run(ms,paint){
             inspectSkip=!paint;inspectReject=null
             try{runFrame(last+ms)}finally{inspectSkip=false}
@@ -2526,7 +3535,7 @@ async function start() {
             Object.assign(player,{x,z,level:look?player.level:0,angle:h+Math.PI,pace:0})
             displayYaw=yaw=h;pitch=clamp(p,-1.15,.85)
           },
-          status:()=>({inside,roof:!!high,phase:vehicle.phase,action:player.action,seat:!!seat.active,busy:!!gesture.active,
+          status:()=>({inside,building:homes.status(),roof:!!high,phase:vehicle.phase,action:player.action,seat:!!seat.active,busy:!!gesture.active,
             primary:interaction?.primary?.label,alternate:interaction?.alternate?.label,
             id:creatorTarget?.o?.id||selectedProp?.object?.creatorId||doorway?.slot,edge:!limitNotice.hidden,
             direction:asset.street?.guide?.current?.mode||null,blocked:inspectReject?.reason||null,rejected:inspectReject?.at,support:high?.section?.()||null,
@@ -2575,9 +3584,13 @@ start().catch((e) => {
 
 // A second thumb can release over a button without Chrome emitting a click.
 // Treat a stationary, uncancelled release as activation and suppress its echo.
+// The map pauses gameplay. Use one native activation for its controls. An
+// early synthetic tap on Build inside can replace the sheet before Chrome's
+// real click, causing it to expand Kit details under the same finger.
+const fastTouchButton = 'button:not(#openStats):not(#creatorMap button)'
 const presses = new Map()
 document.addEventListener('pointerdown', (e) => {
-  const target = e.target.closest('button:not(#openStats)')
+  const target = e.target.closest(fastTouchButton)
   if (e.pointerType === 'touch' && target) presses.set(e.pointerId, { target, x: e.clientX, y: e.clientY })
 })
 document.addEventListener('pointercancel', (e) => presses.delete(e.pointerId))
@@ -2592,7 +3605,7 @@ document.addEventListener('pointerup', (e) => {
 document.addEventListener(
   'click',
   (e) => {
-    if (e.pointerType === 'touch' && e.target.closest('button:not(#openStats)')) e.stopImmediatePropagation()
+    if (e.pointerType === 'touch' && e.target.closest(fastTouchButton)) e.stopImmediatePropagation()
   },
   true,
 )

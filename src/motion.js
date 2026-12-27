@@ -1,3 +1,10 @@
+import {impactMotion,recoil} from './play/gear-rules.js'
+import {attend,putAway,activityPose,pauseAtEnd} from './human/routines.js'
+import {neighbours} from './human/notice.js'
+import {clearStreetHistory} from './human/identity.js'
+import {falls} from './human/falls.js'
+import {accepts,remember,observe,react,expressionPose} from './human/state.js'
+import {pairedPose,punchPose} from './human/contact.js'
 import {fieldPose} from './central/field-motion.js'
 import {advanceGait} from './people.js'
 import {walkArea} from './central/walk-area.js'
@@ -62,7 +69,8 @@ export function clearTag(player,p,boxes){
 const punchDuration = 0.64
 export function eligible(p, chasing) {
   // Pursuers can be countered during their windup, too.
-  if (!p.g.visible || p.bump>0) return false
+  if (!p.g.visible || p.bump>0 || p.ragdoll?.driven) return false
+  if(p.armsDealer)return !p.action&&p.offerShot
   if (!chasing) return !p.angry && !p.action
   return p.angry && ['run','alert','strike'].includes(p.action)
 }
@@ -70,6 +78,7 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
   // Check a swept disc against already-advanced and waiting walkers. A
   // blocked commuter yields and turns. Pursuers can curve around the queue.
   const localClear=walkArea(obstacles)
+  const impacts=falls(obstacles)
   function crowd(p,dx,dz,boxes,dt){
     const area=p.streetClear?(x,z)=>p.streetClear(x,z)&&localClear(x,z):boxes===obstacles?localClear:null
     const clear=(x,z)=>!people.some(o=>{
@@ -94,6 +103,32 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
     advance(p,dx,dz,boxes,dt,area)
     if(p.streetClear&&p.track&&(dx||dz)&&x===p.x&&z===p.z)p.dest=1-p.dest
   }
+  const sees=(p,q)=>unobstructed(p,q,obstacles)
+  let refused=false
+  function approachClear(p,hug,from=p){
+    const len=dist(from,player),amount=len-(hug?.41:.8)
+    if(len<.002)return false
+    // The last step into a pair may not pass through a third body.
+    // Test the swept segment once when the interaction is committed.
+    if(amount>.05){
+      const vx=(player.x-from.x)*amount/len,vz=(player.z-from.z)*amount/len
+      for(const q of people){
+        if(q===p||!q.g.visible||q.cycle||Math.abs((q.level||0)-(p.level||0))>.74)continue
+        const u=q.x-from.x,v=q.z-from.z
+        if(Math.abs(u)>2.6||Math.abs(v)>2.6)continue
+        const k=clamp((u*vx+v*vz)/(amount*amount),0,1)
+        if(k>0&&(u-k*vx)**2+(v-k*vz)**2<.41**2)return false
+      }
+    }
+    const n=Math.ceil(Math.abs(amount)/.14)
+    for(let i=1;i<=n;i++){
+      const s=amount*i/(n*len)
+      const x=from.x+(player.x-from.x)*s,z=from.z+(player.z-from.z)*s
+      if(!localClear(x,z)||p.streetClear&&!p.streetClear(x,z)||
+        p.shoeFloor&&Math.abs(p.shoeFloor(x,z,p.level)-p.level)>.26)return false
+    }
+    return true
+  }
   let special=false,asked=false,mercy=false,verdict=0
   let partner, origin, recovery, ranged, remaining=0, respite=0
   let alertDelay=0
@@ -103,41 +138,11 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
     drill.active=false
     drill=null
   }
+  const local=neighbours(player,people,sees,random,act)
   function provoke(exclude,owner,delay=0){
     alertDelay=delay
     remaining=chaseTime
-    let n=0
-    for(const p of people)if(p.angry)n++
-    for(const p of people){
-      if(n>=2||!p.armed||p===exclude||p.action||p.angry||p.pacified||p.bump>0||dist(p,exclude||player)>21||!unobstructed(p,player,obstacles))continue
-      p.angry=true;p.armed.wait=.85;act(p,'alert');n++
-    }
-    // Give witnesses distinct instincts. Keep one possible defender in
-    // reserve when there are no officers. Only react to a visible incident.
-    const witnesses=people.filter(p=>p!==exclude&&p!==owner&&!p.dog&&!p.angry&&!p.armed&&
-      !p.guided&&!p.pacified&&!p.action&&!p.bump&&p.g.visible&&dist(p,exclude||player)<15&&
-      unobstructed(p,exclude||player,obstacles))
-    for(const p of witnesses){
-      const response=random()
-      if(response<.28||(!n&&p===witnesses[0]))continue
-      p.flee=2.2+random()*2.9
-      p.escape=face(exclude||player,p)+(random()-.5)*1.25
-      if(response>.53||p===witnesses.at(-1))p.scream++
-    }
-    // A named wallet owner gets first refusal. At most two active runners.
-    while(n<2){
-      let best=null,distance=12
-      for(const p of people){
-        if(p===exclude||p.pacified||p.angry||p.action||p.flee>0||p.guided||!p.g.visible||p.bump>0)continue
-        const d=dist(p,player)
-        if(d<distance){best=p;distance=d}
-        if(d<12&&p===owner){best=p;break}
-      }
-      if(!best)break
-      best.angry=true
-      act(best,'alert')
-      n++
-    }
+    local.incident(exclude,owner)
   }
   function plead(p){
     if(!p?.angry||asked||partner||player.action||!remaining||!p.g.visible||
@@ -156,7 +161,23 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
     if (!p || player.action || (chasing && hug) || !eligible(p, chasing) ||
         dist(p,player)>=(vista?vistaReach:item==='pop'&&!hug?(p.angry?24:arcadeReach):reach)||!clearTag(player,p,obstacles))
       return false
-    ranged = !hug && (item==='pop'||vista)
+    const distanceAction = !hug && (item==='pop'||vista)
+    const seated=!p.guest&&(p.resting||p.cycle)
+    const mark=seated?p.dailyExit?.():p
+    if(!distanceAction&&!p.guest&&(!mark||dist(player,mark)>reach||!approachClear(p,hug,mark)))return false
+    if(seated)p.leaveDaily?.(mark)
+    ranged=distanceAction
+    refused=hug&&!accepts(p)
+    if(refused){
+      player.angle=face(player,p)
+      p.angle=player.angle+PI
+      partner=p
+      act(player,'offer');act(p,'decline')
+      react(p,'decline',1.56,player.x,player.z)
+      remember(p,'decline')
+      return true
+    }
+    player.pry=!hug&&item==='crowbar'
     player.combo=!hug&&item==='bat'
     special = !hug && (ranged || item==='bat')
     partner = p
@@ -167,7 +188,8 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
     act(p, hug ? 'hug' : 'brace')
     return true
   }
-  function update(dt, alive) {
+  function update(dt, alive, pressure=0) {
+    impacts.begin(pressure)
     respite=max(0,respite-dt)
     if(drill&&(drill.step()||!alive))remaining=dt
     if(remaining>0&&!partner&&!drill?.waiting){
@@ -184,7 +206,12 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
     }
     player.t += dt
     const t = player.t
-    if(partner&&player.action==='plead'){
+    if(partner&&refused){
+      if(t>=.83){
+        act(player,'');act(partner,'')
+        partner=null;refused=false
+      }
+    }else if(partner&&player.action==='plead'){
       if(t>=.88&&!verdict)verdict=random()<.5?1:-1
       if(t>=1.72){
         respite=.42
@@ -208,6 +235,9 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
         hug = player.action === 'hug'
       if (hug || !player.hit) {
         const clock=mercy?t*1.8:t
+        if(!ranged&&!p.guest){
+          player.angle=face(player,p);p.angle=player.angle+PI
+        }
         const len = dist(origin, player),
           end = ranged ? len : hug ? 0.41 : 0.8
         const f =
@@ -221,22 +251,36 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
           p.angry = false
           act(p, 'fall')
           p.staysDown=special
+          remember(p,'hurt',player.x,player.z)
           const reaction=completed(false,p,special,origin)
           if(!player.rooftop)provoke(p,null,reaction?.alertDelay)
         }
       }
       if (t > (mercy ? 2.08/1.8 : hug ? 2.08 : player.combo ? 2.95 : punchDuration)) {
-        if(hug&&!mercy)completed(true,p)
+        if(hug){
+          remember(p,mercy?'forgiven':'hug',player.x,player.z)
+          react(p,'pleased',2.45,player.x,player.z)
+          react(player,'pleased',1.3,p.x,p.z)
+          if(!mercy){completed(true,p);local.notice(p,'hug')}
+        }
         mercy=false
         act(player, '')
         act(p, hug ? '' : p.action)
         if (!hug&&!player.combo) p.t = 0.38
-        player.combo=false
+        player.pry=player.combo=false
         partner = null
       }
     }
     if (player.action === 'ouch' && t > recovery) act(player, '')
     for (const p of people) {
+      if(p.armsDealer&&!p.action){
+        p.angry=false;p.t+=dt;p.pace=0
+        observe(p,player,dist(p,player),dt,sees)
+        pose(p)
+        continue
+      }
+      putAway(p)
+      if(!p.guest)p.reverse=false
       const scripted=drill&&(p===drill.close||p===drill.far)
       if(scripted&&drill.waiting){
         p.angle=face(p,player)
@@ -246,7 +290,7 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
       if(p.armed){p.armed.gun.visible=false;p.armed.wait-=dt}
       if(p.guided||p.action||p.flee>0||p.bump)p.leaveDaily?.()
       if(p.guided){pose(p);continue}
-      if (!p.g.visible && !p.angry && p.action !== 'fall') continue
+      if (!p.g.visible && !p.angry && !p.ragdoll && p.action !== 'fall') continue
       // Freeze pursuit timers too: a paused strike cannot land during the plea.
       if(p.angry&&(player.action==='plead'||mercy)){
         p.angle=face(p,player)
@@ -261,6 +305,12 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
       }
       p.t += dt
       const d = dist(player, p)
+      observe(p,player,d,dt,sees)
+      if(p.bump>0&&!p.gentle&&(!p.flightSeen||p.bump>p.flightSeen+.01)){
+        remember(p,'hit')
+        local.notice(p,'impact')
+      }
+      p.flightSeen=p.bump||0
       if (p.bump>0) {
         pose(p)
         const arc=sin(PI*p.bump/.62)
@@ -269,6 +319,7 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
           for(const limb of p.limbs)limb.hip.rotation.x+=limb.s*.32*sin(p.bump*16)
           continue
         }
+        if(impacts.apply(p,dt,d))continue
         // Constant gravity, with a shorter flight after a glancing contact.
         const time=.62-p.bump, up=2.1+p.tumble*3.5
         const airborne=Math.max(0,time*(up-14*time))
@@ -282,8 +333,12 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
         }
         continue
       }
+      if(p.playImpact){
+        const beat=impactMotion(p,dt,(x,z,step)=>crowd(p,x,z,obstacles,step))
+        if(p.action==='flinch'){pose(p);recoil(p,beat);continue}
+      }
       if (p.action === 'fall') {
-        if (p.t < 0.36) {
+        if (!p.playImpact&&p.t < 0.36) {
           crowd(p, -sin(p.angle) * dt * 1.35, -cos(p.angle) * dt * 1.35, obstacles, dt)
           p.pace = 0
         }
@@ -344,21 +399,30 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
       } else if (!alive && p.angry) {
         p.angry = false
         act(p, '')
+      } else if(p.ragdoll?.kind==='bump'&&!p.action&&!p.angry){
+        p.pace=0
       } else if(p.flee>0&&!p.action){
         p.flee=max(0,p.flee-dt)
         const x=p.x,z=p.z,step=dt*3.65
         crowd(p,sin(p.escape)*step,cos(p.escape)*step,obstacles,dt)
         if(hypot(p.x-x,p.z-z)<step*.3)p.escape+=1.3
+      } else if(!p.action&&attend(p,player,d,dt,crowd,obstacles)){
+        // Give the player some space without pushing anyone through a wall.
       } else if(!p.action&&p.daily?.(dt,player,crowd)){
         // Walking to a seat, mounting a bike, pausing or talking.
       } else if(p.streetClear&&p.wait>0&&!p.action){
         p.wait-=dt;p.pace=0
       } else if(p.track&&!p.action){
         const q=p.track[p.dest],dx=q.x-p.x,dz=q.z-p.z,len=hypot(dx,dz)
-        if(len<.1){p.dest=1-p.dest;p.wait=.5+random()*3}
+        if(len<.1){p.dest=1-p.dest;pauseAtEnd(p,random)}
         const step=min(len,dt*(p.walkSpeed||1))
-        if(d>1.24&&len>.01)crowd(p,dx*step/len,dz*step/len,obstacles,dt)
-        else p.pace=0
+        const turn=atan2(dx,dz)-p.angle
+        const delta=atan2(sin(turn),cos(turn))
+        if(d>1.24&&len>.1&&Math.abs(delta)<.6)crowd(p,dx*step/len,dz*step/len,obstacles,dt)
+        else{
+          p.pace=0
+          if(d>1.24&&len>.1)p.angle+=clamp(delta,-3.96*dt,3.96*dt)
+        }
       } else if (p.head && p.walker && !p.action) {
         sidewalk(p,player,d,dt,crowd,obstacles)
       } else if (p.walker && !p.action && d > 2.65) {
@@ -368,9 +432,11 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
           p.direction = -Math.sign(p.x - p.home[0] || p.direction)
       } else if (!p.action) {
         p.pace = 0
-        p.angle = d < 3.6 ? face(p, player) : p.home[2]
+        const look=d<3.6&&(p.guest||p.mind?.noticed)?face(p,player):p.home[2]
+        const offset=look-p.angle
+        p.angle+=clamp(atan2(sin(offset),cos(offset)),-dt*2,dt*2)
       }
-      if(p.nwCold&&!p.nwField&&d>10&&p.far&&p.head&&!p.action&&!p.bump&&!p.angry&&!p.guided&&!p.dog&&
+      if(p.nwCold&&!p.ragdoll&&d>10&&p.far&&p.head&&!p.action&&!p.bump&&!p.angry&&!p.guided&&!p.dog&&
         !p.armed?.gun.visible&&!p.chat&&!p.cycle&&!p.resting&&!p.flee&&!p.outing&&p!==partner){
         // Maintain C's analytic gait filter at every tick. Delay only the
         // invisible joint transforms. The current camera makes the final call.
@@ -381,9 +447,24 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
         continue
       }
       pose(p)
-      if(p.nwField)fieldPose(p,dt,p.level===0&&!p.guided&&!p.cycle&&!p.resting&&!p.chat&&!p.outing&&!p.flee)
+      if(p.nwField){
+        const approaching=p===partner&&(p.action==='hug'||p.action==='brace')&&!ranged
+        if(approaching){
+          // As the mark approaches then releases, keep heel contacts live.
+          const backing=p.reverse
+          p.reverse=p.action==='hug'&&(mercy?t*1.8:t)>1.52
+          fieldPose(p,dt,true,true)
+          p.reverse=backing
+        }else{
+          // Blend the last part of a rise into this person's normal idle,
+          // including their grounded foot placement, before the state ends.
+          const rising=p.ragdoll?.kind==='fall'&&!p.staysDown&&p.t>2.36
+          const sliding=p.ragdoll?.replant
+          fieldPose(p,dt,!sliding&&!p.far&&!p.guided&&!p.cycle&&!p.resting,rising)
+        }
+      }
       if(!p.action&&!p.angry&&!p.flee)p.dailyPose?.()
-      else if(p.flee>0&&!p.action){
+      else if(p.flee>0&&!p.action&&!p.nwPose){
         p.trunk.rotation.x+=.22
         for(const l of p.limbs)l.elbow.rotation.x-=.92
       }
@@ -393,6 +474,9 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
         p.limbs[1].arm.rotation.set(-1.17,.23,.09)
         p.limbs[1].elbow.rotation.set(-.56,-.44,-.15)
       }
+      expressionPose(p,dt)
+      activityPose(p)
+      if(p.ragdoll||p.action==='fall')impacts.apply(p,dt,d)
       if(p===partner&&player.combo&&t>.8){
         const pulse=max(0,cos((t-.86)*PI/.24))**5
         p.body.position.y+=pulse*.085;p.trunk.rotation.z+=pulse*.21
@@ -400,6 +484,20 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
     }
   }
   return {
+    impacts,
+    pose(dt,bike=null,landing=null){
+      if(player.mind){
+        const m=player.mind
+        if((m.clock+=dt)>=m.until)m.mood='rest'
+      }
+      expressionPose(player,dt)
+      if(player.ragdoll||bike!==null||landing!==null||player.action==='down')impacts.apply(player,dt,0,bike,landing)
+      if(partner)pairedPose(player,partner,mercy?player.t*1.8:player.t,refused)
+      else for(const p of people){
+        if(p.action==='strike'&&p.g.visible&&p.angry&&dist(p,player)<1.17&&!p.armed?.gun.visible)
+          punchPose(p,player,p.t)
+      }
+    },
     rehearse(test){
       drill=test
       remaining=chaseTime
@@ -410,7 +508,7 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
         if(p.armed)p.armed.wait=1.1
       }
     },
-    witness(p){if(!player.rooftop)provoke(p)},
+    witness(p){if(p)remember(p,'hurt');if(!player.rooftop)provoke(p)},
     start,plead,
     get verdict(){return verdict},
     get asked(){return asked},
@@ -418,14 +516,15 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
     claim(owner){provoke(null,owner)},
     collide(p){
       p.guided=false;p.angry=false;p.staysDown=false
-      act(p,'fall');completed(false,p,false);provoke(p)
+      act(p,'fall');remember(p,'hurt');completed(false,p,false);provoke(p)
     },
     get remaining(){return remaining},
     reset() {
       endDrill()
-      player.combo=asked=mercy=special=false
+      player.pry=player.combo=asked=mercy=special=refused=false
       verdict=remaining=respite=alertDelay=0
       partner = null
+      clearStreetHistory()
       for (const p of [player, ...people]) resetActor(p)
     },
     get partner() {

@@ -61,5 +61,5 @@ export function descent(p,surface){
     }
   }
  }
- return {start,move,pose,get active(){return !!(job||impact)},land(){impact=.94},reset(){impact=0;job=null}}
+ return {start,move,pose,get landing(){return impact?1-impact/.94:null},get active(){return !!(job||impact)},land(){impact=.94},reset(){impact=0;job=null}}
 }

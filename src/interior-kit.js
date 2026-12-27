@@ -93,9 +93,9 @@ export function interiorKit(editor,preview){
   const el=id=>editor.querySelector('#'+id)
   const input=el('roomFile'),error=el('error'),intro=el('roomChoices'),result=el('roomReturn')
   let kit,slot,saved,epoch=0
-  function enter(raw){
+  function enter(raw,generic=false){
     epoch++
-    preview(raw)
+    preview(raw,null,generic)
   }
   function choices(){
     epoch++
@@ -154,7 +154,7 @@ export function interiorKit(editor,preview){
   }
   el('roomSave').onclick=download
   el('roomBack').onclick=choices
-  el('try').onclick=()=>enter(roomRaw(genericInterior(slot),slot))
+  el('try').onclick=()=>enter(roomRaw(genericInterior(slot),slot),true)
   el('roomResume').onclick=()=>{if(saved)enter(saved)}
   el('roomUpload').onclick=()=>input.click()
   input.onchange=async()=>{

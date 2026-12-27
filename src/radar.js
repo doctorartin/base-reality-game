@@ -32,7 +32,7 @@ export function radar(map,player,people){
   }
   for(const s of streets)if(s.loaded&&s.corners?.length>2&&(!remote||s.city===local.city))region([s.corners],true)
  }
- function update(now,yaw,driving){
+ function update(now,yaw,driving,markers){
   const {x,z,angle}=player
   if(hazard){
    const dx=hazard.x-x,dz=hazard.z-z
@@ -48,8 +48,9 @@ export function radar(map,player,people){
   ctx.clearRect(0,0,256,256)
   ctx.translate(128,128)
   const remote=installedStreet(x,z)
-  if(inStockholm(x,z))ctx.rotate(-tilt)
-  else if(!map.places?.remote&&!(remote?.world&&!remote.attached&&remote.id!=='MMA-RUNDELEN'))ctx.transform(.275,.961,-.961,.275,0,0)
+  const rotation=inStockholm(x,z)?-tilt:map.places?.remote||
+    remote?.world&&!remote.attached&&remote.id!=='MMA-RUNDELEN'?0:Math.atan2(.961,.275)
+  if(rotation)ctx.rotate(rotation)
   ctx.drawImage(plate,(x0-x)*k-224,(z0-z)*k-224)
   for(const p of people){
    if(!p.g.visible||p.staysDown)continue
@@ -60,6 +61,7 @@ export function radar(map,player,people){
    ctx.strokeStyle='#183541';ctx.lineWidth=2;ctx.fill();ctx.stroke()
   }
   map.places?.current?.street?.guide?.paint(ctx,player,k)
+  markers?.paint(ctx,k,rotation)
   ctx.rotate(-angle)
   ctx.lineJoin='round';ctx.beginPath()
   ctx.moveTo(0,17);ctx.lineTo(-11,-11);ctx.lineTo(0,-6);ctx.lineTo(11,-11);ctx.closePath()

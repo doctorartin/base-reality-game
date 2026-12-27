@@ -1,45 +1,107 @@
-// Local +X is forward. The stick requests a speed, independent of how long it is held.
-const {abs,min,max,sin,cos,tan,sign}=Math
+// Local +X is forward. Speeds are m/s, accelerations m/s² and mass is in
+// tonnes. Grip is an arcade lateral acceleration budget, not a speed cap.
+const {abs,min,max,sin,cos,tan,sign,exp}=Math
 export const clamp=v=>max(-1,min(1,v))
+export const models={
+  sport:{kind:'sport',top:77,reverse:12,mass:1.75,launch:16.5,brake:20,grip:25,lock:.68,rack:15},
+  ev:{kind:'ev',top:55,reverse:10,mass:2.08,launch:11.9,brake:16.6,grip:20,lock:.63,rack:12},
+  petrol:{kind:'petrol',top:47,reverse:8.5,mass:1.38,launch:8.6,brake:14.2,grip:16,lock:.65,rack:10},
+  compact:{kind:'compact',top:43,reverse:7.8,mass:1.17,launch:8.1,brake:14.5,grip:16,lock:.72,rack:13},
+  estate:{kind:'estate',top:51,reverse:8,mass:1.71,launch:8.9,brake:14.4,grip:16.5,lock:.59,rack:10},
+  police:{kind:'police',top:57,reverse:9,mass:1.94,launch:10.4,brake:16.7,grip:20,lock:.62,rack:12},
+  van:{kind:'van',top:39,reverse:6.4,mass:2.39,launch:6.35,brake:11.8,grip:13,lock:.58,rack:9},
+  truck:{kind:'truck',top:28,reverse:5.7,mass:4.96,launch:4.95,brake:9.8,grip:10.9,lock:.52,rack:7.4},
+  motorcycle:{kind:'motorcycle',top:53,reverse:2.3,mass:.298,launch:12.3,brake:15.8,grip:19,lock:.47,rack:15},
+  scooter:{kind:'scooter',top:7.15,reverse:1.67,mass:.113,launch:4.28,brake:8.45,grip:12,lock:.72,rack:22},
+  forklift:{kind:'forklift',top:4.65,reverse:3.85,mass:3.42,launch:3.94,brake:7,grip:10,lock:.92,rack:9},
+  speedboat:{kind:'speedboat',top:18.4,reverse:4.2,mass:1.34,launch:5.3,brake:5.1,rack:4.9},
+  jetski:{kind:'jetski',top:20.8,reverse:3.7,mass:.391,launch:8.7,brake:6.6,rack:8.3},
+  bus:{kind:'bus',top:23,reverse:4.7,mass:14,launch:4.6,brake:9,grip:9,rack:7},
+  bike:{kind:'bike',top:6.4,reverse:2,mass:.098,launch:7,brake:10,grip:13,lock:.52,rack:21}
+}
+// Clones used across the cities share the original geometry. Remember the
+// authored drivetrain on that geometry without modifying the shared mesh.
+const engines=new WeakMap()
+export function drivetrain(m){
+  if(m.kind&&models[m.kind])return models[m.kind]
+  if(m.bus)return models.bus
+  if(m.bike)return models.bike
+  if(m.tesla)return models.sport
+  const tag=m.mesh?.userData.driveModel
+  if(tag)for(const o of m.mesh.children)if(o.geometry&&!o.isInstancedMesh)engines.set(o.geometry,tag)
+  const kind=tag||m.mesh?.children.map(o=>engines.get(o.geometry)).find(Boolean)
+  return models[kind]||models.ev
+}
 export function startMotion(m){
+  m.spec??=drivetrain(m)
   if(m.bus)Object.assign(m,{recoil:0,contactHold:0,pitchRate:0,rollRate:0})
-  Object.assign(m,{airTime:0,rest:0,alt:0,up:0,rollSpeed:0,yawRate:0,spin:0,nose:0,slide:false,speed:0,vx:0,vz:0,steering:0,turn:0,slip:0,braking:false,brakeTime:0,spring:0,lift:0,roll:0,pitch:0,rate:0,bank:0})
+  Object.assign(m,{airTime:0,rest:0,alt:0,up:0,rollSpeed:0,yawRate:0,spin:0,nose:0,
+    slide:false,speed:0,vx:0,vz:0,steering:0,turn:0,slip:0,braking:false,brakeTime:0,
+    spring:0,lift:0,roll:0,pitch:0,rate:0,bank:0,skid:0,load:0,brakeForce:0,
+    lastSteer:0,brakeSlide:0,requested:0,releaseTime:0,hitYaw:0,skate:0,contactTime:0,unsteady:0})
 }
 export function pedal(m,input,h){
-  const bike=m.bike
-  const cap=bike?(input<0?2:6.4):(input<0?7:18)
-  // Trim just the last part of the speed range in tight turns.
-  const requested=clamp(input)*cap*(bike||input<0?1:1-.22*m.steering**2)
-  const braking=m.speed*(requested-m.speed)<0
-  const rate=braking?(bike?10:input===0?17:25):(bike?7:input<0?13:20)
-  if(braking && abs(requested-m.speed)>.25)m.brakeTime=.14
+  const p=m.spec
+  const condition=1-(m.wear?.power||0)
+  const requested=clamp(input)*(input<0?p.reverse:p.top)*condition
+  const diff=requested-m.speed
+  const braking=m.speed*diff<0
+  // Setpoint control. Keep the requested speed through a steering handoff,
+  // ease out of a stop before reversing and taper power at road speed.
+  const fraction=min(1,abs(m.speed)/p.top)
+  const rate=braking?p.brake*(input*m.speed<0?1.18:1):
+    p.launch*condition*(m.bike?1:(input<0?.74:1)*(1-.83*fraction**1.55))
+  const acc=clamp(diff/(rate*h))*rate
+  m.requested=requested
+  m.brakeForce=braking?min(1,abs(diff)/2.5)*min(1,abs(m.speed)):0
+  if(m.brakeForce>.1)m.brakeTime=.13
   else m.brakeTime=max(0,m.brakeTime-h)
   m.braking=m.brakeTime>0
-  return clamp((requested-m.speed)/(rate*h))*rate
+  m.load+=((braking?0:abs(acc)/p.launch)-m.load)*(1-exp(-h*12))
+  return acc
 }
-export function chassis(m,steer,speedStick,h,grip){
-  const a=m.angle,c=cos(a),s=sin(a),bike=m.bike
-  if(!bike&&abs(m.speed)>9&&abs(steer)>.64&&abs(m.steering-steer)>.62)m.slip=.32
-  m.slip=max(0,m.slip-h)
-  if(steer*m.steering<0){m.steering=0;m.turn=0}
-  m.steering+=(steer-m.steering)*(1-Math.exp(-h*21))
+export function chassis(m,steer,speedStick,h,roadGrip=1){
+  const a=m.angle,c=cos(a),s=sin(a),bike=m.bike,p=m.spec
+  const grip=roadGrip*(1-(m.wear?.grip||0))
   const acc=pedal(m,speedStick,h)
   const v=m.speed+=acc*h,speed=abs(v)
-  const lock=bike?.52:.72/(1+speed*.044)
-  const target=-v*tan(lock*m.steering)/(bike?1.14:2.65)
-  const limit=bike?1.97:1.94
-  m.turn+=(clamp(target/limit)*limit-m.turn)*(1-Math.exp(-h*23))
-  m.angle+=h*m.turn
-  // Slip is lateral only. Drop opposing momentum immediately on countersteer.
+  const turnIn=abs(steer)>.58 && abs(steer-m.steering)>.45 && abs(steer-m.lastSteer)>.045
+  const brakeTurn=m.brakeForce>.45&&abs(steer)>.46&&m.speed>8
+  if(!bike){
+    if(turnIn&&speed>p.grip*grip*.58)m.slip=.65
+    if(brakeTurn)m.brakeSlide=.38
+  }
+  m.lastSteer=steer
+  const neutral=abs(steer)<.12
+  const centering=neutral||steer*m.steering<0
+  m.steering+=(steer-m.steering)*(1-exp(-h*(centering?22:p.rack)))
+  m.slip=max(0,m.slip-h*(neutral?4:1))
+  m.brakeSlide=max(0,m.brakeSlide-h*(neutral?4:1))
+  const swing=min(1,max(m.slip/.27,m.brakeSlide/.2))
+  const moto=m.kind==='motorcycle'
+  const lock=p.lock/(bike&&!moto?1:1+speed*.046)
+  const target=-v*tan(lock*m.steering)/(moto?1.49:bike?1.14:m.forklift?1.79:2.65)
+  const limit=bike&&!moto?1.97:min(1.86,(p.grip*grip/max(1,speed)+.11)*(1+swing*(m.brakeSlide?.53:.23)))
+  const demand=clamp(target/limit)*limit*(1-(m.wear?.steer||0))
+  m.turn+=(demand-m.turn)*(1-exp(-h*(centering?24:15)))
+  m.angle+=h*(m.turn+m.hitYaw)
+  m.hitYaw*=exp(-h*4.4)
+  // Rotate velocity into the new body frame and recover lateral grip. No
+  // stored world heading: neutral always rolls out along the new heading.
   const lateral=m.vx*s+m.vz*c
+  const decay=bike?38:centering?16:15-(12.25+min(1.42,speed*.034))*swing
+  const carry=(lateral+v*m.turn*h)*exp(-h*decay*grip)
+  const cap= min(13,speed*(.16+.30*swing))
+  const side=m.skate>0?lateral*exp(-h*4):clamp(carry/max(.001,cap))*cap
+  m.skate=max(0,m.skate-h)
   const nc=cos(m.angle),ns=sin(m.angle)
-  const carry=((lateral*m.steering>0?0:lateral)+v*m.turn*h)*Math.exp(-h*(bike?38:m.slip?6.5:26)*grip)
-  const side=clamp(carry/2.5)*min(2.5,speed*.19)
-  m.vx=v*nc+side*ns
-  m.vz=-v*ns+side*nc
-  m.slide=!bike&&m.slip>0&&abs(side)>1.02
-  m.rate+=h*((-acc*.004-m.pitch)*65-m.rate*11)
+  m.vx=v*nc+side*ns;m.vz=-v*ns+side*nc
+  const slipAngle=abs(side)/max(6,speed)
+  m.skid=bike?0:min(1,max(0,(slipAngle-.075)*3.65)*min(1,speed/10)+
+    (brakeTurn?.16:0)+max(0,m.brakeForce-.82)*min(1,speed/21)*.65)
+  m.slide=m.skid>.15&&speed>4.5
+  m.rate+=h*((-acc*.0037-m.pitch)*65-m.rate*11)
   m.pitch+=m.rate*h
-  m.bank+=h*((clamp(v*m.turn/13)*(bike?-.43:.094)-m.roll)*84-m.bank*12)
+  m.bank+=h*((clamp(v*m.turn/16)*(bike?-.43:.094)-m.roll)*84-m.bank*12)
   m.roll+=m.bank*h
 }

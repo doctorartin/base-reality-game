@@ -1,3 +1,4 @@
+import {climbPipe} from './human/traverse.js'
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {intersects} from './layout.js'
@@ -72,11 +73,16 @@ export function downpipes(outside,p,terrain){
  }
  function pose(){
   if(!flight)return
-  const wave=sin(flight.t*9)
-  p.trunk.rotation.x=.14
+  const {t,length,d}=flight
+  const settle=T.MathUtils.smoothstep(t,length-.72,length)
+  const weight=T.MathUtils.smoothstep(t,.12,.43)*(1-settle)
+  climbPipe(p,d.x,d.z,weight)
+  const brace=Math.sin(settle*PI)
+  p.trunk.rotation.x+=.68*brace
   for(const l of p.limbs){
-   l.arm.rotation.x=-2.21+l.s*.56*wave;l.elbow.rotation.x=-.58
-   l.hip.rotation.x=-.94+l.s*.71*wave;l.knee.rotation.x=1.01-l.s*.56*wave
+    l.hip.rotation.x-=(.92+.48*l.s)*brace
+    l.knee.rotation.x+=(1+.31*l.s)*brace
+    l.arm.rotation.x-=.57*brace
   }
  }
  return {add,focus,start,move,pose,reset(){flight=null},get moving(){return !!flight},get list(){return list}}

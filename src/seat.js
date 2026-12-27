@@ -88,5 +88,5 @@ export function seating(p){
       l.arm.rotation.x-=.43*blend;l.elbow.rotation.x-=.54*blend
     }
   }
-  return {reset,update,pose,sit,get furniture(){return seat?.districtProp},get active(){return stage!=='free'},get stage(){return stage}}
+  return {reset,update,pose,sit,get furniture(){return seat?.districtProp},get active(){return stage!=='free'},get stage(){return stage},get weight(){return blend}}
 }

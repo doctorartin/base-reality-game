@@ -150,7 +150,13 @@ export function propPlay({p,outside,gesture,seat,vehicle,streetFX,props,balance,
   if(k==='tree')return begin(single?'apple':'branch',()=>{
    respond()
    if(single)heal(b)
-   else{if(!balance.equipped)balance.equipBranch(props.branch());balance.social(false);updateStats()}
+   else{
+    if(!balance.equipped){
+     const branch=props.branch()
+     if(!balance.equipBranch(branch)){props.discard(branch);return notify('Make room to swap equipment',1100)}
+    }
+    balance.social(false);updateStats()
+   }
   },{distance:.57})
   if(b.kind==='sign'&&!single)return tag(b,obstacles)
   if(k==='pole'&&single){
@@ -216,6 +222,7 @@ export function propPlay({p,outside,gesture,seat,vehicle,streetFX,props,balance,
     notify('Move closer to the plate',950)
  }
  function release(b){
+  b.releaseCuts?.()
   for(const effect of [b.tag,b.split]){
    const i=broken.indexOf(effect)
    if(i>=0){broken.splice(i,1);effect.reset()}

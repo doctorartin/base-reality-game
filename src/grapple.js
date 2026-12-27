@@ -1,3 +1,5 @@
+import {inReach,lineReach} from './play/line-range.js'
+import {ascend} from './human/traverse.js'
 import * as T from 'three'
 const {sin,cos,hypot}=Math
 const mix=T.MathUtils.lerp
@@ -87,6 +89,7 @@ export function grapple(outside,player){
     group.visible=true;wire.visible=hook.visible=false
     current.anchors=[]
     function add(target,x,z,down){
+      if(!inReach({x,z,level:site.level},target))return
       const o=down?marker.clone():new T.Group()
       o.position.set(x,site.level,z)
       o.rotation.y=site.yaw
@@ -112,6 +115,7 @@ export function grapple(outside,player){
     if(!current||flight)return false
     let best=Infinity,near
     for(const a of current.anchors){
+      if(!inReach(player,a.target))continue
       const d=hypot(a.o.position.x-player.x,a.o.position.z-player.z)
       if(!a.down&&a.target.level-player.level<=3)continue
       if(a.down&&Math.abs(player.level-a.o.position.y)>1.05)continue
@@ -161,8 +165,8 @@ export function grapple(outside,player){
     if(prev&&hypot(prev.x-player.x,prev.z-player.z)<.44&&Math.abs(prev.angle-angle)<.32)return
     current.scan={x:player.x,z:player.z,angle}
     for(const delta of [0,.38,-.38,.83,-.83]){
-      const target=surface.climb(player,sin(angle+delta),cos(angle+delta),30)
-      if(!target||target.level-player.level<=3)continue
+      const target=surface.climb(player,sin(angle+delta),cos(angle+delta),lineReach)
+      if(!inReach(player,target)||target.level-player.level<=3)continue
       target.local=true
       current.choices=current.choices.filter(t=>!t.local)
       current.choices.push(target)
@@ -189,5 +193,13 @@ export function grapple(outside,player){
     survey(target)
   }
   function hop(dx,dz){return current?.space.hop(player,dx,dz,current.site.supports)}
-  return {post,discover,hop,step,get highlight(){return selected?.down?selected.o:selected?.lip},mount,launch,update,focus,reset,blocked,land,get moving(){return !!flight},get down(){return selected?.down},get top(){return path.length>0},get lower(){return path.at(-1)?.site},get upper(){return current?.choices[0]},get origin(){return selected?.o.position}}
+  function pose(){
+    if(!flight)return
+    ascend(player,flight.t,flight.down,hand)
+    dir.subVectors(hook.position,hand)
+    wire.position.lerpVectors(hand,hook.position,.5)
+    wire.scale.y=dir.length()
+    if(wire.scale.y>0)wire.quaternion.setFromUnitVectors(up,dir.normalize())
+  }
+  return {pose,post,discover,hop,step,get highlight(){return selected?.down?selected.o:selected?.lip},mount,launch,update,focus,reset,blocked,land,get moving(){return !!flight},get down(){return selected?.down},get top(){return path.length>0},get lower(){return path.at(-1)?.site},get upper(){return current?.choices[0]},get origin(){return selected?.o.position}}
 }
