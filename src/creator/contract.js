@@ -1,5 +1,10 @@
-// Base Reality place validator. Deliberately dependency-free: the exact same
-// module runs in the downloaded kit, the browser, and at the write boundary.
+// One validator in the Builder Kit, at upload and at publication.
+// tools/creator/portable.mjs inlines only reviewed, pure game data and checks.
+import {lineReach} from '../play/line-range.js'
+import {buildingOptions} from './construction.js'
+import {windowRow} from './window-rows.js'
+export {buildingSchedule} from './construction.js'
+import {playPlan} from '../play/placement.js'
 export const format='base-reality.place/1'
 export const districtFormat='base-reality.place/2'
 export const currentFormat='base-reality.place/3'
@@ -59,6 +64,86 @@ const validId=s=>typeof s==='string'&&/^[a-z][a-z0-9_-]{0,29}$/.test(s)
 const num=(n,a,b)=>Number.isFinite(n)&&n>=a&&n<=b
 const round=n=>+n.toFixed(5)
 const sequence=a=>Array.isArray(a)&&a.every(n=>Number.isFinite(n))
+// Optional street outline in local metres. The surrounding square is a
+// computation envelope only. This file is also the standalone ZIP checker.
+export function edgeDistance(ring,x,z){
+  let inside=false,best=Infinity
+  for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+    const a=ring[j],b=ring[i],u=b[0]-a[0],v=b[1]-a[1],dx=x-a[0],dz=z-a[1]
+    if((a[1]>z)!==(b[1]>z)&&dx<dz*u/v)inside=!inside
+    const f=Math.max(0,Math.min(1,(dx*u+dz*v)/(u*u+v*v||1)))
+    best=Math.min(best,(dx-f*u)**2+(dz-f*v)**2)
+  }
+  return (inside?1:-1)*Math.sqrt(best)
+}
+export const areaOf=ring=>ring.reduce((sum,[x,z],i)=>{
+  const p=ring[(i+1)%ring.length]
+  return sum+x*p[1]-z*p[0]
+},0)/2
+// Intersect a straight segment with the true boundary. A route may cross
+// several disjoint intervals of a concave block even with both ends inside.
+export function blockIntervals(ring,p,q){
+  if(!ring)return [[p,q]]
+  const [x,z]=p,u=q[0]-x,v=q[1]-z,L=u*u+v*v
+  if(!L)return []
+  const times=[0,1],add=t=>{if(t>0&&t<1)times.push(t)}
+  for(let i=0;i<ring.length;i++){
+    const a=ring[i],b=ring[(i+1)%ring.length],dx=b[0]-a[0],dz=b[1]-a[1]
+    const s=a[0]-x,t=a[1]-z,k=u*dz-v*dx
+    if(Math.abs(k)<1e-8){
+      if(Math.abs(s*v-t*u)<1e-7){add((s*u+t*v)/L);add(((s+dx)*u+(t+dz)*v)/L)}
+    }else{
+      const f=(s*v-t*u)/k
+      if(f>=-1e-8&&f<=1+1e-8)add((s*dz-t*dx)/k)
+    }
+  }
+  times.sort((a,b)=>a-b)
+  const at=d=>[x+u*d,z+v*d],kept=[]
+  let last=-1
+  for(let i=1;i<times.length;i++){
+    const a=times[i-1],b=times[i]
+    if(b-a<1e-9||edgeDistance(ring,...at((a+b)/2))<-.00001)continue
+    if(Math.abs(a-last)<1e-8)kept.at(-1)[1]=at(b)
+    else kept.push([at(a),at(b)])
+    last=b
+  }
+  return kept
+}
+const fits=(site,ring,pad=.001)=>{
+  if(!site.outline)return true
+  const edge=site.outline
+  // Check both families of vertices, then every interval. This also
+  // catches a thin unselected street corner running into a wide facade.
+  for(let i=0;i<ring.length;i++){
+    const p=ring[i],q=ring[(i+1)%ring.length]
+    if(edgeDistance(edge,...p)<pad-1e-6)return false
+    const u=q[0]-p[0],v=q[1]-p[1],len=u*u+v*v
+    if(len<1e-12)continue
+    for(const a of edge){
+      const x=a[0]-p[0],z=a[1]-p[1]
+      const f=Math.max(0,Math.min(1,(u*x+v*z)/len))
+      if((x-u*f)**2+(z-v*f)**2<pad*pad-1e-8)return false
+    }
+    const parts=blockIntervals(edge,p,q)
+    if(parts.length!==1||Math.hypot(parts[0][1][0]-parts[0][0][0],parts[0][1][1]-parts[0][0][1])<Math.sqrt(len)-1e-5)return false
+  }
+  return true
+}
+// Cache only the outside mask, never an obstacle or a reachability verdict.
+const borders=new WeakMap()
+function outlineMask(site,w,h,l,t,step){
+  const ring=site.outline
+  let mask=borders.get(ring)
+  if(!mask){
+    // Fill the same even-odd intervals as the obstacle painter, then
+    // seal the 33 cm player inset. A large street shouldn't need a full
+    // edge-distance scan for every cell of its square envelope.
+    mask=new Uint8Array(w*h).fill(1)
+    paintFootprint(mask,w,h,l,t,step,houseBox({ring},0),.33,true)
+    borders.set(ring,mask)
+  }
+  return mask
+}
 const gap=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
 // Keep the cheap broad phase. A rotated street prop and a surveyed wall
 // need the same real outline in the walking proof and in the game.
@@ -217,14 +302,14 @@ function action(a,n){
 // For a long concave frontage, avoid testing every edge at every
 // interior grid point. A filled strip uses the same even-odd rule as
 // touches(). Only candidate cells alongside each edge need distances.
-export function paintFootprint(map,w,h,l,t,step,a,e){
+export function paintFootprint(map,w,h,l,t,step,a,e,inset=false){
   if(a.broken)return
   const dx=a.w/2+e,dz=a.d/2+e
   let i0=Math.max(0,Math.floor((a.x-dx-l)/step)),end=Math.min(w,Math.ceil((a.x+dx-l)/step)+1)
   while(i0<end&&Math.abs(a.x-(l+step*i0))>=dx)++i0
   while(end>i0&&Math.abs(a.x-(l+step*(end-1)))>=dx)--end
   if(i0>=end)return
-  const edges=[],cuts=[]
+  const edges=[],cuts=[],seal=[]
   for(const loop of [a.ring,...a.holes||[]]){
     for(const [k,[u,v]] of loop.entries()){
       const [p,q]=loop[(k+1)%loop.length],x=p-u,z=q-v
@@ -235,7 +320,7 @@ export function paintFootprint(map,w,h,l,t,step,a,e){
   for(let j=low;j<stop;j++){
     const Z=t+j*step,base=j*w
     if(Math.abs(a.z-Z)>=dz)continue
-    cuts.length=0
+    cuts.length=seal.length=0
     for(const s of edges){
       if(Z<s.min-1e-8||Z>s.max+1e-8)continue
       const {x,z,u,v,q,m}=s
@@ -247,50 +332,73 @@ export function paintFootprint(map,w,h,l,t,step,a,e){
       for(let i=first;i<=last;i++){
         const X=l+i*step
         const f=Math.max(0,Math.min(1,((X-u)*x+(Z-v)*z)/m))
-        if((X-u-x*f)**2+(Z-v-z*f)**2<=e*e)map[base+i]=1
+        const sq=(X-u-x*f)**2+(Z-v-z*f)**2
+        if(inset){if(sq<e*e)seal.push(base+i)}
+        else if(sq<=e*e)map[base+i]=1
       }
     }
     cuts.sort((x,z)=>x-z)
     for(let k=1;k<cuts.length;k+=2){
       const start=Math.max(i0,Math.ceil((cuts[k-1]-l)/step)),until=Math.min(end,Math.ceil((cuts[k]-l)/step))
-      if(start<until)map.fill(1,base+start,base+until)
+      if(start<until)map.fill(inset?0:1,base+start,base+until)
     }
+    if(inset)for(const index of seal)map[index]=1
   }
 }
 // Paint conservative Minkowski-expanded obstacles, flood-fill the actual
 // walking component and require a reachable contact on each object. Check
 // each external join and room circulation independently of the starting pose.
-function walk(site,blockers,active,scan){
-  const [l,t,r,b]=site.bounds,step=r-l<10?.17:.32
+function walk(site,blockers,active,scan,trial){
+  let [l,t,r,b]=site.bounds
+  const step=r-l<10?.17:.32
+  if(site.outline&&r-l>120){
+    // Crop the work buffer only. The sample grid stays anchored to the
+    // original frame and has a full blocked border on each cropped side.
+    const {x,z,w,d}=houseBox({ring:site.outline},0)
+    r=Math.min(r,l+step*(Math.ceil((x+w/2-l)/step)+2))
+    b=Math.min(b,t+step*(Math.ceil((z+d/2-t)/step)+2))
+    l+=step*Math.max(0,Math.floor((x-w/2-l)/step)-2)
+    t+=step*Math.max(0,Math.floor((z-d/2-t)/step)-2)
+  }
   const w=Math.ceil((r-l)/step)+1,h=Math.ceil((b-t)/step)+1
-  const map=new Uint8Array(w*h),queue=new Int32Array(w*h)
   const ix=x=>Math.round((x-l)/step),iz=z=>Math.round((z-t)/step)
   const X=i=>l+i*step,Z=j=>t+j*step
-  const paint=(x,z,u,v)=>{
-    const end=Math.min(w,Math.floor((u-l)/step)+1),start=Math.max(0,Math.ceil((x-l)/step))
-    for(let j=Math.max(0,Math.ceil((z-t)/step));j<=Math.min(h-1,Math.floor((v-t)/step));j++)
-      map.fill(1,j*w+start,j*w+end)
-  }
-  for(const a of blockers){
-    const hw=a.w/2+.34,hd=a.d/2+.34
-    if(!a.ring)paint(a.x-hw,a.z-hd,a.x+hw,a.z+hd)
-    else if(scan)paintFootprint(map,w,h,l,t,step,a,.34)
-    else for(let j=Math.max(0,iz(a.z-hd));j<=Math.min(h-1,iz(a.z+hd));j++)
-      for(let i=Math.max(0,ix(a.x-hw));i<=Math.min(w-1,ix(a.x+hw));i++)
-        if(on(a,X(i),Z(j),.34))map[j*w+i]=1
-  }
-  paint(l,t,r+step,t+.31);paint(l,b-.31,r+step,b+step)
-  paint(l,t,l+.31,b+step);paint(r-.31,t,r+step,b+step)
   const [x,z]=site.spawn
-  const start=iz(z)*w+ix(x)
-  check(!map[start]&&!blockers.some(a=>on(a,x,z,.45)),'The arrival at ['+x+', '+z+'] is obstructed. Clear 0.55 m around it.')
-  map[start]=2;queue[0]=start
-  let count=1
-  for(let i=0;i<count;i++){
-    const p=queue[i]
-    for(const q of [p-1,p+1,p-w,p+w]){
-      if(map[q]===0){map[q]=2;queue[count++]=q}
+  // Only while assembling a single starter. The wall set stays fixed
+  // while trying many doors and roofs. Test each target afresh against
+  // the reachable cells. Never reuse that grid for changed geometry.
+  const key=trial&&JSON.stringify([l,t,r,b,step,x,z,scan,blockers.map(q=>[q.x,q.z,q.w,q.d,q.ring,q.holes])])
+  const {map,count}=trial&&trial.key===key?trial:flood()
+  function flood(){
+    const map=site.outline?outlineMask(site,w,h,l,t,step).slice():new Uint8Array(w*h),queue=new Int32Array(w*h)
+    const paint=(x,z,u,v)=>{
+      const end=Math.min(w,Math.floor((u-l)/step)+1),start=Math.max(0,Math.ceil((x-l)/step))
+      for(let j=Math.max(0,Math.ceil((z-t)/step));j<=Math.min(h-1,Math.floor((v-t)/step));j++)
+        map.fill(1,j*w+start,j*w+end)
     }
+    for(const a of blockers){
+      const hw=a.w/2+.34,hd=a.d/2+.34
+      if(!a.ring)paint(a.x-hw,a.z-hd,a.x+hw,a.z+hd)
+      else if(scan)paintFootprint(map,w,h,l,t,step,a,.34)
+      else for(let j=Math.max(0,iz(a.z-hd));j<=Math.min(h-1,iz(a.z+hd));j++)
+        for(let i=Math.max(0,ix(a.x-hw));i<=Math.min(w-1,ix(a.x+hw));i++)
+          if(on(a,X(i),Z(j),.34))map[j*w+i]=1
+    }
+    paint(l,t,r+step,t+.31);paint(l,b-.31,r+step,b+step)
+    paint(l,t,l+.31,b+step);paint(r-.31,t,r+step,b+step)
+    const start=iz(z)*w+ix(x)
+    check(!map[start]&&!blockers.some(a=>on(a,x,z,.45)),'The arrival at ['+x+', '+z+'] is obstructed. Clear 0.55 m around it.')
+    map[start]=2;queue[0]=start
+    let count=1
+    for(let i=0;i<count;i++){
+      const p=queue[i]
+      if(map[p-1]===0){map[p-1]=2;queue[count++]=p-1}
+      if(map[p+1]===0){map[p+1]=2;queue[count++]=p+1}
+      if(map[p-w]===0){map[p-w]=2;queue[count++]=p-w}
+      if(map[p+w]===0){map[p+w]=2;queue[count++]=p+w}
+    }
+    if(trial)Object.assign(trial,{key,map,count})
+    return {map,count}
   }
   const near=(x,z,radius,except)=>{
     for(let v=Math.max(0,iz(z-radius));v<=Math.min(h-1,iz(z+radius));v++)
@@ -303,10 +411,14 @@ function walk(site,blockers,active,scan){
       }
     return false
   }
-  for(const a of active)check(near(a.x,a.z,a.door?.38:1.96,a),'No clear path to '+a.id+' at ['+a.x+', '+a.z+']. Leave a 1.1 m aisle and a usable side.')
+  for(const a of active){
+    if(near(a.x,a.z,a.door?.38:1.96,a))continue
+    if(a.automatic){a.automatic.unreachable=true;continue}
+    check(false,'No clear path to '+a.id+' at ['+a.x+', '+a.z+']. Leave a 1.1 m aisle and a usable side.')
+  }
   for(const j of site.joins)check(near(j.x+j.dx*.82/Math.abs(j.dz),-.82,.4),'No path to '+j.id+' at the city edge. Open the full approach.')
   if(site.entry)for(const [x,z] of [[0,2.22],[-1.33,-.1],[1.33,-.47]])check(near(x,z,.4),'Leave a clear route to the door, stairs and lift.')
-  check(count*step*step>(r-l)*(b-t)*.18,'Too little connected walking space. Open the main route.')
+  check(count*step*step>(site.outline?areaOf(site.outline):(r-l)*(b-t))*.18,'Too little connected walking space. Open the main route.')
   return +((count*step*step).toFixed(1))
 }
 // Optional street/1 recipe. IDs outside the author mesh namespace resolve
@@ -338,7 +450,10 @@ export const cityProps={
 }
 export const districts={...streetAssets,...livingAssets}
 export const installed={...districts,...cityProps}
-export const budgetsFor=(site,format)=>format===currentFormat?streetLimits[site.kind]:limits[site.kind]
+// Whole blocks have more individually addressed fronts and short street
+// segments. Retain the same total mesh, actor, memory and triangle limits.
+export const blockBudget=Object.freeze({...streetLimits.area,frontages:64,segments:64})
+export const budgetsFor=(site,format)=>format===currentFormat?(site.outline?blockBudget:streetLimits[site.kind]):limits[site.kind]
 export function capabilities(format){
   const catalog=format===currentFormat?installed:format===districtFormat?districts:streetAssets
   return Object.fromEntries(Object.entries(catalog).map(([id,[width,depth,height,triangles,parts,primary,alternate]])=>[id,{
@@ -380,6 +495,136 @@ export function glazedWidth(home,p){
   }
   return Math.max(1.28,span)
 }
+// A local room is part of the street return, never a second claim. The
+// game alone supplies the door slot, location, attribution and room frame.
+// Keep this module self-contained: it is also the ZIP's contract.mjs.
+export const occupancyVersion=1,maxLocalRooms=4
+// Native play rules, exported for authors to read. These are never fields
+// supplied by a package. Keep the v1 validator and old uploads intact.
+export const surfaceRules=Object.freeze({
+  walls:'shared',windows:'shared',entranceRequired:false,
+  contacts:Object.freeze(['strike','gun','pulse','vehicle']),
+  response:Object.freeze({glass:'whole pane for direct shots, partial for blasts',masonry:'broken edges and rubble',
+    pulse:'irregular blast through intersecting surfaces',vehicle:'low and wide at contact'}),
+  generated:Object.freeze({upperFloors:'shared',roofs:'shared',ground:'protected',
+    access:'stairs and lift to top occupied floor, final steps through roof hatch where fitted. In the lift tap for roof, double tap to choose floor. Game supplies hatch rifle and running climbs on supported ledges'}),
+  passage:'clear ground-floor breaches and open upper slabs',unavailable:'visual openings only',
+  grapple:Object.freeze({metres:lineReach,from:'current landing',targets:['accessible breach','supported balcony','clear roof']}),
+  persistence:'current life',legacyDamageFlag:'door leaves only'
+})
+export const localDoorSlot=(site,i,k)=>'place.'+i+'.'+k+'.'+site.mark.join('.')
+export function roomEnvelope(){
+  return {bounds:[-4,-3,4,3],spawn:[0,.42,0],
+    reserve:[[-1.02,-.75,1.02,3,'entry aisle'],[-2.41,-3,-.25,-.40,'stairs'],
+      [.05,-3,2.66,-1.84,'lift'],[-1.81,-2.16,1.89,-.34,'landing']]}
+}
+export function localRoom(site,pkg,i,{entrance,meshes,objects}){
+  const key=localDoorSlot(site,i,entrance),selection={kind:'interior',key}
+  const {pin,name,detail,credit}=pkg
+  return {
+    site:{...selection,selection,pin,entry:{slot:key},joins:[],game:[[0,0],[1,0],[0,1]],...roomEnvelope()},
+    pkg:{format:districtFormat,selection,pin,name,detail,credit,joins:[],meshes,objects}
+  }
+}
+// Window runs use ring edge numbers, including a reversed ring. Share
+// the exact door exclusions and balcony count with the scene generator.
+function checkConstruction(h,n,levels,point,extension,site,projected){
+  const c=h.construction,key=n+'.construction',v=buildingOptions
+  spec(c,['version'],['description','deformation','thickness','windows'],key)
+  check(c.version===v.version,key+' needs version '+v.version+'.')
+  check(!own(c,'description')||words(c.description,v.descriptionLength),key+' needs a short, plain building description.')
+  check(!own(c,'deformation')||v.deformation.includes(c.deformation),key+' needs an installed breakage material.')
+  check(!own(c,'thickness')||num(c.thickness,v.thickness.min,v.thickness.max),key+' thickness must be 0.12–0.30 m.')
+  if(!own(c,'windows'))return {parts:0,triangles:0}
+  const rows=c.windows,limits=v.rows
+  check(Array.isArray(rows)&&num(rows.length,1,v.maxRows),key+' needs 1–64 window rows, or omit windows for native defaults.')
+  const storey=(h.height??3.65+(levels-1)*3.15)/levels
+  const used=new Set()
+  let parts=0,triangles=0,panes=0
+  for(const [j,row] of rows.entries()){
+    const at=key+'.windows['+j+']'
+    const solid=row?.pattern==='solid'
+    spec(row,['edge','from','to','pattern',...(solid?[]:['count','width','height','sill'])],solid?[]:['balconies'],at)
+    const {edge,from,to,pattern,count,width,height,sill,balconies='none'}=row
+    check(v.patterns.includes(pattern)&&Number.isInteger(edge)&&num(edge,0,h.ring.length-1),
+      at+' needs a valid outer ring edge and window pattern.')
+    check(Number.isInteger(from)&&Number.isInteger(to)&&num(from,0,levels-1)&&num(to,from,levels-1),
+      at+' uses inclusive floor numbers, starting at ground floor 0.')
+    const {length}=threshold(h.ring,[edge,0])
+    if(!solid){
+      check(Number.isInteger(count)&&num(count,1,limits.maxBays)&&num(width,...limits.width)&&num(height,...limits.height)&&
+        num(sill,limits.minSill,storey-height-limits.headClearance+1e-6),
+        at+' needs 1–24 bays, a 0.45–3.4 m width, a 0.65–4.9 m height, at least 0.16 m sill and 0.28 m head trim.')
+      check(length/count>=width+(pattern==='arch'?limits.archTrim:limits.trim)-1e-6&&
+        (pattern!=='arch'||height>=limits.archRise*width+limits.archHead),
+        at+' windows or arches overlap. Reduce the count or width.')
+      check(v.balconies.includes(balconies)&&(balconies==='none'||from>=limits.firstBalconyFloor&&length/count>=limits.minBalconyBay),
+        at+' balconies must start above ground with at least 1.2 m per bay.')
+    }
+    for(let k=from;k<=to;k++){
+      const id=edge+'.'+k
+      check(!used.has(id),at+' overlaps another window row at floor '+k+'.')
+      used.add(id)
+      const lights=windowRow(h,edge,k).panes
+      panes+=lights.length
+      check(panes<=limits.maxPanes,key+' exceeds 384 detailed panes. Use shared finishes for the rest.')
+      let rail=0
+      for(const q of lights)if(q.balcony){
+        rail++
+        // One footprint per stack. Include the rail, and test the entire
+        // rectangle so a re-entrant corner cannot hide between its vertices.
+        if(k!==from)continue
+        const d=threshold(h.ring,[edge,q.u/length]),half=Math.min(length/count-.2,width+.54)/2+.026
+        const ring=[[-half,.025],[half,.025],[half,1.01],[-half,1.01]].map(([u,v])=>
+          [d.x+v*d.nx+u*d.nz,d.z+v*d.nz-u*d.nx])
+        const deck=houseBox({ring},0)
+        check(ring.every(p=>point(p,.05)&&(!extension||p[1]< -8.45))&&fits(site,ring,.05)&&
+          !site.reserve.some(r=>conflict(rect(r),deck,.05))&&!conflict(houseBox(h,0),deck,.01),
+          at+' projects beyond the buildable edge, into a reserve or into its wing. Remove that balcony.')
+        projected.push({deck,owner:h.ring,at,low:from*storey-.15})
+      }
+      // A detailed row replaces existing front bays. Only charge above
+      // the native allowance already included in the architecture budget.
+      const native=!h.skin&&(!h.front||h.front.includes(edge))?length:0
+      const cost=lights.length*(pattern==='arch'?22:9)+rail*18
+      parts+=Math.ceil(Math.max(0,2+cost-native*1.8))
+      triangles+=Math.ceil(Math.max(0,4+2*cost+rail*50-native*37))
+    }
+  }
+  return {parts,triangles}
+}
+
+function checkOccupancy(pkg,site){
+  let count=0
+  for(const [i,h] of pkg.street.houses.entries()){
+    if(!own(h,'occupancy'))continue
+    const n='street.houses['+i+'].occupancy',o=h.occupancy
+    spec(o,['version'],['lift','roof','damage','rooms'],n)
+    check(o.version===occupancyVersion,n+' needs version '+occupancyVersion+'.')
+    const doors=h.doors?.length||(h.entry?1:0)
+    check(h.id&&doors,n+' needs a stable house or wing id and an existing entry or doors.')
+    for(const k of ['lift','roof','damage'])check(!own(o,k)||typeof o[k]==='boolean',n+'.'+k+' must be true or false.')
+    check(!o.roof||h.roof==='flat',n+' cannot open a pitched roof.')
+    check(o.roof!==false||!h.terrace,n+' cannot close a walkable terrace.')
+    check(!o.lift||h.levels>1||h.roof==='flat'&&o.roof!==false,n+' needs an upper destination for a lift.')
+    if(!own(o,'rooms'))continue
+    const used=new Set()
+    check(Array.isArray(o.rooms)&&o.rooms.length&&o.rooms.length+count<=maxLocalRooms,
+      n+' needs at least one authored room. Use at most '+maxLocalRooms+' per street.')
+    for(const [j,room] of o.rooms.entries()){
+      const label=n+'.rooms['+j+']'
+      spec(room,['entrance','meshes','objects'],[],label)
+      check(Number.isInteger(room.entrance)&&num(room.entrance,0,doors-1)&&!used.has(room.entrance),
+        label+' needs a distinct entrance index on this house, starting at 0.')
+      used.add(room.entrance);count++
+      // Exactly one level of nesting. The synthesized interior cannot
+      // contain a street, another override, arbitrary geometry or a URL.
+      const nested=localRoom(site,pkg,i,room)
+      try{checkPackage(nested.pkg,nested.site,false)}
+      catch(error){throw Error(label+' · '+error.message)}
+    }
+  }
+}
 // Preserve the normal south arrival whenever it reaches this street.
 // Otherwise start just inside the western/southern end of its first lane.
 // The uploader cannot set a spawn, move a pin, or move an existing door.
@@ -392,7 +637,7 @@ export function approach(site,[x,z,u,v,w]){
   const [l,t,r,h]=site.bounds
   for(const offset of [w/2-.55,.0,.55-w/2]){
     const p=(f?x:u)+3.32*c+offset*s,q=(f?z:v)-3.32*s+offset*c
-    if(p>l+1.01&&p<r-1.01&&q>t+1.01&&q<h-1.01)return [round(p),round(q),Math.atan2(-c,s)]
+    if(p>l+1.01&&p<r-1.01&&q>t+1.01&&q<h-1.01&&(!site.outline||edgeDistance(site.outline,p,q)>1.01))return [round(p),round(q),Math.atan2(-c,s)]
   }
   return site.spawn
 }
@@ -402,7 +647,7 @@ export function laneBox([x,z,u,v,w]){
 }
 // Reused by the offline packer for the inert outer street. Identical
 // shape checks apply to the importer and to every roof it triangulates.
-function dimensions(ring,n,ground=false,large=false,backdrop=false){
+function dimensions(ring,n,ground=false,large=false,backdrop=false,perimeter=780){
   const cross=([x,z],[u,v],[a,b])=>(u-x)*(b-z)-(v-z)*(a-x)
   const a=houseBox({ring},0)
   let sum=0,length=0
@@ -419,7 +664,7 @@ function dimensions(ring,n,ground=false,large=false,backdrop=false){
     }
   }
   if(backdrop)check(Math.abs(sum)>=.5&&length<=4600,n+' needs a simple background ring.')
-  else if(large)check(Math.abs(sum)>=8&&length<=780,n+' needs a simple outline of at least 4 m² and no more than 780 m around.')
+  else if(large)check(Math.abs(sum)>=8&&length<=perimeter,n+' needs a simple outline of at least 4 m² and no more than '+perimeter+' m around.')
   else if(ground)check(Math.abs(sum)>=1&&length<=500,n+' needs a simple ground polygon of at least 0.5 m², up to 500 m around.')
   else check(Math.abs(sum)>=8&&length<=110&&Math.max(a.w,a.d)<=39,n+' needs a simple house footprint, 4 m² or larger, up to 39 m wide and 110 m around.')
   return length
@@ -691,6 +936,7 @@ function checkDecks(def,site,point,boxes,entries){
     spec(row,['id','from','ring','level','finish'],['holes','grade'],n)
     check(validId(row.id)&&validId(row.from)&&row.from!==row.id,n+' needs a distinct ID and one parent ID.')
     check(Array.isArray(row.ring)&&num(row.ring.length,3,48)&&row.ring.every(p=>point(p,.12)&&(!site.joins.length||p[1]<-8.45)),n+' must stay inside the lot and off the join.')
+    check(fits(site,row.ring,.12),n+' crosses the selected street outline.')
     dimensions(row.ring,n,true);points+=row.ring.length+checkCourts(row,n,point)
     check(terraceFinishes.includes(row.finish)&&num(row.level,3.5,68),n+' needs an installed finish and a level of 3.5–68 m.')
     if(own(row,'grade'))check(sequence(row.grade)&&row.grade.length===2&&Math.hypot(...row.grade)<=.18,n+' slope must be [rise per metre east, rise per metre south], at most 18%.')
@@ -809,6 +1055,7 @@ function checkPanels(def,site,point,boxes){
       low=Math.min(low,v[1]);top=Math.max(top,v[1])
     }
     const bounds={x:(l+r)/2,z:(t+b)/2,w:r-l+2*pad,d:b-t+2*pad}
+    check(fits(site,quad(bounds)),n+' extends past the selected block.')
     check(!site.reserve.some(q=>conflict(bounds,rect(q),.12)),n+' overlaps protected work.')
     if(own(p,'wall')){
       check(Array.isArray(p.wall)&&p.wall.length===2&&validId(p.wall[0]),n+' needs wall [house ID, edge].')
@@ -851,16 +1098,21 @@ function checkStreet(def,site,box,modern,entries,v3){
   const extension=site.kind==='extension'
   check(site.kind==='area'&&!site.joins.length||modern&&extension,'Street recipes require a standalone exterior or a connected street.')
   spec(def,['version','lanes','houses'],modern?['context','ground','patches','paving',...(v3?['decks','panels','roofDetails']:[])]:['context'],'street')
-  if(extension)check(!own(def,'context'),'Leave context on the installed side to the game.')
+  if(extension&&own(def,'context')){
+    check(v3&&site.outline&&def.context?.roads?.length===0&&def.context?.roofs?.length===0,
+      'Connected blocks may use checked context features only. Leave installed land to the game.')
+  }
   if(own(def,'ground'))check(surfaces.includes(def.ground),'Choose an installed ground finish.')
   if(own(def,'context'))checkBackdrop(def.context,site.bounds[2],modern,v3)
   check(def.version===(v3?3:modern?2:1),'Street and package versions must agree.')
   const [l,t,r,b]=site.bounds
-  const point=(p,e)=>sequence(p)&&p.length===2&&num(p[0],l+e,r-e)&&num(p[1],t+e,b-e)
-  check(Array.isArray(def.lanes)&&(modern?def.lanes.length<=32:num(def.lanes.length,1,8)),modern?'Use up to 32 measured street segments.':'Add 1–8 playable street segments.')
+  const point=(p,e)=>sequence(p)&&p.length===2&&num(p[0],l+e,r-e)&&num(p[1],t+e,b-e)&&(!site.outline||edgeDistance(site.outline,...p)>=e-1e-6)
+  const segments=site.outline?blockBudget.segments:32
+  check(Array.isArray(def.lanes)&&(modern?def.lanes.length<=segments:num(def.lanes.length,1,8)),modern?'Use up to '+segments+' measured street segments.':'Add 1–8 playable street segments.')
   for(const [i,q] of def.lanes.entries()){
     check(sequence(q)&&q.length===5&&point(q.slice(0,2),0)&&point(q.slice(2,4),0)&&num(q[4],3,modern?16:11)&&
       Math.hypot(q[2]-q[0],q[3]-q[1])>=2,'street.lanes['+i+'] needs two in-bounds points at least 2 m apart and width 3–'+(modern?16:11)+' m.')
+    check(fits(site,[q.slice(0,2),q.slice(2,4)],0),'street.lanes['+i+'] leaves the selected block. Split the lane at each crossing.')
     if(extension)check(Math.max(q[1],q[3])<=-7.99,'Keep the first 8 m of the join unchanged.')
   }
   const arrival=!extension&&def.lanes.length?approach(site,def.lanes[0]):site.spawn
@@ -877,7 +1129,7 @@ function checkStreet(def,site,box,modern,entries,v3){
     check(def.lanes.some(q=>aligned(q)||aligned([q[2],q[3],q[0],q[1],q[4]])),
       'Continue '+j.id+' at ['+round(x)+', -8] with width '+j.width+' m along ['+round(j.dx)+', '+round(j.dz)+']. Keep the start and heading fixed.')
   }
-  check(Array.isArray(def.houses)&&def.houses.length<=(v3?streetLimits[site.kind].frontages:modern?12:8),'Too many frontages. Reduce the scope.')
+  check(Array.isArray(def.houses)&&def.houses.length<=(v3?budgetsFor(site,currentFormat).frontages:modern?12:8),'Too many frontages. Reduce the scope.')
   let parts=def.lanes.length*16,triangles=def.lanes.length*360
   if(own(def,'patches')){
     check(Array.isArray(def.patches)&&def.patches.length<=24,'Use at most 24 ground patches.')
@@ -887,6 +1139,7 @@ function checkStreet(def,site,box,modern,entries,v3){
       const {ring,surface}=patch
       check(surfaces.includes(surface)||surface==='water',n+' needs an installed ground surface or water.')
       check(Array.isArray(ring)&&num(ring.length,3,24)&&ring.every(p=>point(p,0)&&(!extension||p[1]<=-8.45)),n+' needs 3–24 points clear of any seam.')
+      check(fits(site,ring,0),n+' crosses the selected block.')
       dimensions(ring,n,true)
       const a=waterBox(patch,index)
       check(!box.some(other=>conflict(a,other,0)),n+' covers water.')
@@ -898,15 +1151,16 @@ function checkStreet(def,site,box,modern,entries,v3){
       parts++;triangles+=ring.length-2
     }
   }
-  const names=new Set()
+  const names=new Set(),projected=[]
   let roofPoints=0,signs=0
   for(const [i,home] of def.houses.entries()){
     const n='street.houses['+i+']'
-    spec(home,['ring','wall','roof'],modern?['levels','style','height','front','name','seed','entry','doors','tint','rise',...(v3?['id','skin','holes','terrace','connect','fascia']:[])]:['levels'],n)
+    spec(home,['ring','wall','roof'],modern?['levels','style','height','front','name','seed','entry','doors','tint','rise',...(v3?['id','skin','holes','terrace','connect','fascia','occupancy','construction']:[])]:['levels'],n)
     const {ring,wall,roof}=home
     check(['lime','ochre','brick','timber'].includes(wall)&&['slate','clay','zinc','flat'].includes(roof),n+' needs an installed wall and roof finish.')
     check(Array.isArray(ring)&&num(ring.length,3,v3?96:12)&&ring.every(p=>point(p,.11)),n+' needs 3–'+(v3?96:12)+' points inside the footprint. Omit the repeated end point.')
-    const length=dimensions(ring,n,false,v3)
+    check(fits(site,ring,.11),n+' crosses the selected block.')
+    const length=dimensions(ring,n,false,v3,false,site.outline?1280:780)
     if(v3){
       const holes=checkCourts(home,n,point)
       roofPoints+=ring.length+holes
@@ -958,6 +1212,11 @@ function checkStreet(def,site,box,modern,entries,v3){
         check(entries.every(e=>Math.hypot(e.x-door.x,e.z-door.z)>1.75),n+' doors are too close together.')
         entries.push({...door,id:n+'.entry['+index+']',owner:a})
       }
+      if(v3&&own(home,'construction')){
+        const detail=checkConstruction(home,n,levels,point,extension,site,projected)
+        triangles+=detail.triangles
+        parts+=detail.parts
+      }
       // Bound the number of full-detail bays as well as polygon complexity.
       // Includes the cost of surrounds, roof hardware and window trim.
       const front=(home.front||ring.map((_,j)=>j)).reduce((d,j)=>d+threshold(ring,[j,0]).length,0)
@@ -981,8 +1240,13 @@ function checkStreet(def,site,box,modern,entries,v3){
       const doors=home.doors?.length||(home.entry?1:0)
       // Per edge at most two quads, three rails, jambs and one
       // mullion every 1.82 m. Include the roof and native door trim.
-      parts+=22+ring.length*9+Math.ceil(length)+doors*29
-      triangles+=120+ring.length*85+Math.ceil(length*10)+doors*180
+      // paintEnvelope repeats mullions only across glazed walls and
+      // entrance edges. An opaque bay uses two quads and one cap rail,
+      // already covered by the per-edge allowance. Keep the same caps.
+      const framed=!site.outline||['glass','curtain'].includes(home.skin)?length:
+        (home.doors||(home.entry?[home.entry]:[])).reduce((d,at)=>d+threshold(ring,at).length,0)
+      parts+=22+ring.length*9+Math.ceil(framed)+doors*29
+      triangles+=120+ring.length*85+Math.ceil(framed*10)+doors*180
     }else{
       parts+=100+ring.length*17+Math.ceil(length*2.5)
       triangles+=1600+ring.length*220+Math.ceil(length*68)
@@ -990,6 +1254,12 @@ function checkStreet(def,site,box,modern,entries,v3){
   }
   if(v3){
     check(roofPoints<=384,'Keep house outlines and courts to 384 vertices across the lot.')
+    // Party walls may touch, but projecting a balcony into the next house
+    // must fail regardless of the order in which the wings were submitted.
+    for(const {deck,owner,at,low} of projected){
+      check(!box.some(b=>b.house&&b.ring!==owner&&low<b.h+.02&&conflict(deck,b,.01)),
+        at+' projects a balcony into another wing. Remove the balcony or move the row.')
+    }
     const {points,edges,details}=checkDecks(def,site,point,box,entries)
     triangles+=points*10+edges*18+details.triangles+checkPanels(def,site,point,box)
     parts+=points+edges*3+details.parts+(def.panels?.length||0)
@@ -1001,7 +1271,7 @@ function checkVehicle(car,lanes,blocks,site){
   const [l,t,r,b]=site.bounds
   const clear=(x,z,expand=.2)=>{
     const q=streetBox({...car,x,z})
-    return x-q.w/2>l+expand&&x+q.w/2<r-expand&&z-q.d/2>t+expand&&z+q.d/2<b-expand&&
+    return x-q.w/2>l+expand&&x+q.w/2<r-expand&&z-q.d/2>t+expand&&z+q.d/2<b-expand&&fits(site,q.ring||quad(q),expand)&&
       !blocks.some(a=>a.id!==car.id&&conflict(q,a,expand))
   }
   check(lanes.some(([x,z,u,v,w])=>{
@@ -1014,13 +1284,22 @@ function checkVehicle(car,lanes,blocks,site){
     'Give the car at least 10 m of clear driving room ahead or behind.')
   check([1,-1].some(f=>{
     const x=car.x+f*1.89*s,z=car.z+f*1.89*c
-    return x>l+.45&&x<r-.45&&z>t+.45&&z<b-.45&&!blocks.some(a=>a.id!==car.id&&on(a,x,z,.48))
+    return x>l+.45&&x<r-.45&&z>t+.45&&z<b-.45&&(!site.outline||edgeDistance(site.outline,x,z)>.45)&&!blocks.some(a=>a.id!==car.id&&on(a,x,z,.48))
   }),'Keep at least one side of the car open to enter and exit.')
 }
 
 export function checkPackage(pkg,site,allowRepair=true){
+  return inspect(pkg,site,allowRepair)
+}
+// The generator can try alternative openings on an unchanged block.
+// The final ZIP, upload and publish each run the independent full check.
+export function starterChecks(site,geometryOnly=false){
+  const trial=site.outline||geometryOnly?{geometryOnly}:null
+  return pkg=>inspect(pkg,site,false,trial)
+}
+function inspect(pkg,site,allowRepair,trial){
   const repairs=[]
-  spec(pkg,['format','selection','pin','name','detail','credit','joins','meshes','objects'],['update','street','basis'],'package')
+  spec(pkg,['format','selection','pin','name','detail','credit','joins','meshes','objects'],['update','street','basis','play'],'package')
   if(own(pkg,'basis')){
     spec(pkg.basis,['source','renderer','schema'],[],'basis')
     for(const stamp of Object.values(pkg.basis))check(typeof stamp==='string'&&/^[a-f0-9]{64}$/.test(stamp),'Restore the build fingerprints supplied in the kit.')
@@ -1036,6 +1315,7 @@ export function checkPackage(pkg,site,allowRepair=true){
   if(site.update)check(pkg.update?.id===site.update.id&&pkg.update.revision===site.update.revision,
     'Restore the exact update ID and base revision from site.json.')
   const v3=pkg.format===currentFormat,modern=v3||pkg.format===districtFormat
+  check(!site.outline||v3,'Street blocks need the supplied version 3 street recipe.')
   if(v3)check(['area','extension'].includes(site.kind),'Version 3 is for streets only. Retain the supplied room or infill format.')
   check((pkg.format===format||modern)&&pkg.pin===site.pin,'This kit targets another map version. Rebase against a fresh site.json.')
   spec(pkg.selection,Object.keys(site.selection),[],'selection')
@@ -1050,6 +1330,8 @@ export function checkPackage(pkg,site,allowRepair=true){
   check(Array.isArray(pkg.objects)&&(modern||pkg.objects.length>=1)&&pkg.objects.length<=cap.objects,'Use '+(modern?'0':'1')+'–'+cap.objects+' objects in this place.')
   const box=[],byId=new Map(),active=[],entries=[],walkers=[],[l,t,r,b]=site.bounds
   let {parts,triangles,arrival}=own(pkg,'street')?checkStreet(pkg.street,site,box,modern,entries,v3):{parts:0,triangles:0}
+  if(v3)checkOccupancy(pkg,site)
+  if(own(pkg,'play'))check(v3&&pkg.street.version===3,'play/1 needs a place/3 street. Keep older packages unchanged or use the latest street kit.')
   const catalog=v3?installed:modern?districts:streetAssets
   if(arrival)site={...site,spawn:arrival}
   let car=null,furniture=0,actors=0,vehicles=0
@@ -1075,7 +1357,7 @@ export function checkPackage(pkg,site,allowRepair=true){
     else if(o.turn%180)[w,d]=[d,w]
     check(h<=(isRoom?2.45:small?3.5:28)&&(!small||Math.max(w,d)<=3.2),id+' is too large for this space.')
     const a=native?streetBox(o):{id,x:o.x,z:o.z,w,d,h}
-    check(a.x-w/2>=l+.11&&a.x+w/2<=r-.11&&a.z-d/2>=t+.11&&a.z+d/2<=b-.11,id+' crosses the approved footprint at ['+o.x+', '+o.z+'].')
+    check(a.x-w/2>=l+.11&&a.x+w/2<=r-.11&&a.z-d/2>=t+.11&&a.z+d/2<=b-.11&&fits(site,a.ring||quad(a),.11),id+' crosses the approved footprint at ['+o.x+', '+o.z+'].')
     const obstacle=box.find(other=>conflict(a,other,.08))||site.reserve.map(rect).find(other=>conflict(a,other,.12))
     check(!obstacle,id+' touches '+obstacle?.id+' at ['+a.x+', '+a.z+']. Clear this obstruction without moving protected work.')
     check(!on(a,site.spawn[0],site.spawn[1],.72),id+' blocks the fixed spawn. Leave 0.72 m clear.')
@@ -1084,7 +1366,7 @@ export function checkPackage(pkg,site,allowRepair=true){
       if(walker){
         check(walkers.length<(cap.actors||4)&&(!own(o,'outfit')||Number.isInteger(o.outfit)&&num(o.outfit,1,11)),id+' needs outfit 1–11. Use up to '+(cap.actors||4)+' nearby people.')
         if(own(o,'to'))check(sequence(o.to)&&o.to.length===2&&num(o.to[0],l+.55,r-.55)&&num(o.to[1],t+.55,b-.55)&&
-          (!joins.length||o.to[1]< -8.95)&&Math.hypot(o.to[0]-o.x,o.to[1]-o.z)>=2,id+' needs a safe walking destination [x,z].')
+          (!joins.length||o.to[1]< -8.95)&&fits(site,[[o.x,o.z],o.to],.38)&&Math.hypot(o.to[0]-o.x,o.to[1]-o.z)>=2,id+' needs a safe walking destination [x,z].')
         walkers.push(o)
       }
       if(o.mesh==='br/car@1'){
@@ -1161,8 +1443,33 @@ export function checkPackage(pkg,site,allowRepair=true){
     check(x>l+.45&&x<r-.45&&z>t+.45&&z<b-.45&&!blocked&&(!joins.length||z< -8.45),d.id+' needs clear pavement at ['+round(x)+', '+round(z)+'].')
     active.push({x,z,id:d.id,door:true})
   }
-  check(active.length>0,'Give the player a reachable activity such as a working door, pedestrian or usable vehicle.')
-  const walking=walk(site,isRoom?box.concat([rect([-2.215,-2.985,-.465,-.655,'stairs']),rect([.27,-3,2.41,-2.24,'lift'])]):box,active,v3)
+  check(active.length>0||v3&&['activities','vehicles','items','props'].some(k=>pkg.play?.[k]?.length),
+    'Give the player a reachable activity such as a working door, pedestrian or usable vehicle.')
+  let play,walking
+  if(v3&&(!trial?.geometryOnly||own(pkg,'play'))){
+    const confirm=auto=>{
+      const {out,blocks,targets}=playPlan({pkg,site,box,entries,active,walkers,auto})
+      if(car&&blocks.length!==box.length)checkVehicle(car,pkg.street.lanes,blocks,site)
+      const n=walk(site,blocks,targets,v3,trial)
+      out.vehicles=out.vehicles.filter(row=>{
+        if(row.unreachable)out.diagnostics.push(row.id+' · No safe approach to this bank. Open a path from the arrival.')
+        return !row.unreachable
+      })
+      out.routes=out.routes.filter(row=>{
+        if(row.unreachable)out.diagnostics.push(row.id+' · No safe walking route to this start. Clear the approach.')
+        return !row.unreachable
+      })
+      play=out
+      return n
+    }
+    // A suggested object cannot invalidate an authored street. If its
+    // collider seals a path, remove the suggestion and repeat the proof.
+    try{walking=confirm(true)}catch(error){
+      if(pkg.play?.activities?.length)throw error
+      walking=confirm(false)
+      play.diagnostics.push('Automatic street additions skipped · '+error.message)
+    }
+  }else walking=walk(site,isRoom?box.concat([rect([-2.215,-2.985,-.465,-.655,'stairs']),rect([.27,-3,2.41,-2.24,'lift'])]):box,active,v3,trial)
   const result={...pkg,joins}
   const bytes=new TextEncoder().encode(JSON.stringify(result)).length
   const limit=v3?maxBytes:legacyBytes
@@ -1176,5 +1483,5 @@ export function checkPackage(pkg,site,allowRepair=true){
     const confirmed=checkPackage(result,site,false)
     return {...confirmed,repairs}
   }
-  return {package:result,stats,repairs,...(arrival?{arrival}:{})}
+  return {package:result,stats,repairs,...(play?{play}:{}),...(arrival?{arrival}:{})}
 }

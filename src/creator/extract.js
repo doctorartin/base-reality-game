@@ -9,7 +9,7 @@ const row=lat=>(1-Math.asinh(Math.tan(lat*rad))/Math.PI)*n/2
 const url='https://tiles.openfreemap.org/planet/latest/14/'
 const maxBytes=3000000
 const kinds={building:'building outline',transportation:'street centreline',transportation_name:'street label',
-  water:'water edge',waterway:'waterway',landuse:'land use',park:'park'}
+  water:'water edge',waterway:'waterway',landuse:'land use',landcover:'land cover',park:'park'}
 const within=(v,l,h)=>v>=l&&v<=h
 function decode(bytes,x,y,[west,south,east,north],vectors,seen){
   const pbf=new Pbf(bytes)
@@ -28,7 +28,7 @@ function decode(bytes,x,y,[west,south,east,north],vectors,seen){
       const [l,t,r,b]=f.bbox()
       if(l>right||r<left||b<top||t>bottom)continue
       const tags={}
-      for(const field of ['name','class','subclass','render_height','render_min_height','surface','brunnel']){
+      for(const field of ['name','class','subclass','render_height','render_min_height','surface','brunnel','layer','bridge','tunnel','service','footway','cycleway']){
         const value=f.properties[field]
         if(typeof value==='string')tags[field]=value.slice(0,90)
         if(Number.isFinite(value))tags[field]=value

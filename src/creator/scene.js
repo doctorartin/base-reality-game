@@ -3,7 +3,7 @@
 import * as T from 'three'
 import {action,choice} from '../interaction.js'
 import {renderStreet} from './street-scene.js'
-import {checkPackage,prefabs,strip,installed,touches,currentFormat,districtFormat} from './contract.js'
+import {checkPackage,prefabs,edgeDistance,strip,installed,touches,currentFormat,districtFormat} from './contract.js'
 import {drawMesh,detailBatch} from './living.js'
 import {cityMaterials} from './street-surfaces.js'
 import {partsFor,rigs,clips,pose} from './library.js'
@@ -45,6 +45,26 @@ class Batch{
     parent.add(obj)
     return obj
   }
+}
+// A surveyed entrance only appears when its interior is installed. It
+// shares targeting and room entry with the city's original doors. The
+// underlying wall, collision and ownership stay where they were.
+export function mountEntrance(scene,entry){
+  const batch=new Batch(),w=entry.width,h=entry.height
+  const panel=(x,y,z,a,b,c,color)=>batch.add({shape:'box',center:[x,y,z],size:[a,b,c],color})
+  panel(0,h/2,.055,w,h,.12,0x263734)
+  panel(0,h/2,.124,w-.16,h-.18,.032,0x38585a)
+  panel(0,h*.64,.151,w-.32,h*.54,.035,0x203a46)
+  panel(0,h*.22,.151,w-.32,h*.19,.035,0x203734)
+  panel(0,h-.19,.18,w-.31,.034,.045,0xdbc692)
+  panel(w*.34,1,.195,.038,.39,.066,0xe9c687)
+  panel(0,h+.026,.084,w+.1,.098,.22,0x293d39)
+  panel(0,.045,.112,w+.06,.09,.26,0x7d7770)
+  const mesh=batch.finish(scene,new T.MeshStandardMaterial({vertexColors:true,roughness:.7}))
+  mesh.position.set(entry.x,entry.sill,entry.z)
+  mesh.rotation.y=Math.atan2(entry.nx,entry.nz)
+  mesh.name='Entrance · '+entry.slot
+  return mesh
 }
 function paving(site,group){
   if(site.entry||site.kind==='infill')return
@@ -198,19 +218,22 @@ export function attach(site,pkg,scene,place,sky,surround){
   pulse.rotation.x=-Math.PI/2;pulse.visible=false;group.add(pulse)
   scene.add(group);group.updateMatrixWorld(true)
   function inBounds(x,z,e=0){
-    return x>=l+e&&x<=r-e&&z>=t+e&&z<=b-e
+    return site.outline?edgeDistance(site.outline,x,z)>=e:x>=l+e&&x<=r-e&&z>=t+e&&z<=b-e
   }
   function opening(x,z){
     return site.joins.some((j,i)=>Math.abs(x-j.x-z*j.dx/j.dz)*Math.abs(j.dz)<site.source[i].clearWidth/2-.28)
   }
-  function clear(x,z){
+  // Only the active room can replace its own shell collider. Preserve
+  // every other building, prop, water obstacle and playable boundary.
+  function roomClear(x,z,houseIndex=null,r=.315){
     const [u,v]=here(x,z)
     if(!inBounds(u,v,-.45))return null
     if(site.kind==='infill'||site.entry)return blocks.some(a=>touches(a,u,v,.315))?false:null
     if(v>-.3&&site.joins.length&&v<=.42&&opening(u,v))return true
     if(v>0&&site.joins.length)return null
-    return inBounds(u,v,.3)&&!blocks.some(a=>touches(a,u,v,.315))
+    return inBounds(u,v,.3)&&!blocks.some(a=>a.houseIndex!==houseIndex&&touches(a,u,v,Math.max(.315,r)))
   }
+  const clear=(x,z)=>roomClear(x,z)
   function focus(p,camera,yaw,aim){
     let best=null,score=Infinity
     const [px,pz]=here(p.x,p.z)
@@ -276,7 +299,7 @@ export function attach(site,pkg,scene,place,sky,surround){
     }
   }
   const radius=Math.hypot(r,(b-t)/2)
-  return {group,site,pkg,place,blocks,actors,street,signal,startX,startZ,angle,startYaw:angle+(checked.arrival?.[2]||0),radius,cx,cz,world,here,focus,act,tick,clear,
+  return {group,site,pkg,place,play:checked.play,blocks,actors,street,signal,startX,startZ,angle,startYaw:angle+(checked.arrival?.[2]||0),radius,cx,cz,world,here,focus,act,tick,clear,roomClear,
     attachCar(m){
       this.parked=m
       const base=m.placeShadow=new T.Group()
@@ -292,7 +315,7 @@ export function attach(site,pkg,scene,place,sky,surround){
     },
     clearance(x,z){
       const [u,v]=here(x,z)
-      return Math.min(u-l,r-u,v-t,b-v)
+      return site.outline?edgeDistance(site.outline,u,v):Math.min(u-l,r-u,v-t,b-v)
     },
     carBlocked(x,z,c,s){
       // The native ride substeps. Sweep body corners and the wheel line
@@ -302,6 +325,8 @@ export function attach(site,pkg,scene,place,sky,surround){
         const k=Math.cos(angle),j=Math.sin(angle)
         ;[c,s]=[c*k+s*j,s*k-c*j]
       }
+      if(site.outline)for(const k of [-1.82,0,1.82])for(const j of [-.56,.56])
+        if(!inBounds(u+k*c+j*s,v-k*s+j*c,.45))return true
       for(const a of blocks){
         if(a.broken||Math.abs(a.x-u)>a.w*.5+2.7||Math.abs(a.z-v)>a.d*.5+2.7)continue
         for(let k=-2;k<=2;k++)for(let j=-1;j<=1;j++)
@@ -312,6 +337,12 @@ export function attach(site,pkg,scene,place,sky,surround){
     contains(x,z,e=0){return inBounds(...here(x,z),e)},
     distance(x,z,yaw){
       const [u,v]=here(x,z)
+      if(site.outline){
+        // A surveyed street remains open through the real join. Elsewhere
+        // measure to the visible polygon, including recessed yards.
+        if(v> -8&&opening(u,v))return Infinity
+        return edgeDistance(site.outline,u,v)
+      }
       // Arrivals look into the new place. A cue about the edge behind
       // the player competes with the first interaction and misleads them.
       const behind=site.kind==='area'&&b-v>2.25&&Math.cos(yaw-angle)>.65

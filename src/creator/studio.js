@@ -1,15 +1,23 @@
 import {api,event} from '../community.js'
 import {world} from '../shared.js'
-import {pinChoices,selectionLabel} from './picker.js'
+import {availableMarks} from './picker.js'
+import {mapShortcut} from '../input-context.js'
+import {buildingIndex,buildingAt,doorsAt,walkUps,streetInterior,interiorEdit} from './buildings.js'
+export {canBuildInterior} from './buildings.js'
+import {blockLegend} from './area-controls.js'
+import {intact} from './frontage.js'
+import {streetNetwork} from './street-network.js'
+import {streetPlan,connectedPlan} from './blocks.js'
+import {connectedFrame} from './connected.js'
 import {regionalReference,extractReference,clipped} from './reference.js'
-import {chart,globe,lookup,referenceMap} from './chart.js'
+import {chart,globe,lookup,referenceMap,placeLabel,tagPriority} from './chart.js'
 import {evidence,evidenceCounts} from './evidence.js'
-import {viewerSnapshot,makeKit,engines,collectMap,nearbyPlaces,pinPlan,footprint,effort} from './kit.js'
-import {kitNames} from './brief.js'
+import {viewerSnapshot,makeKit,engines,collectMap,nearbyPlaces,pinPlan,footprint,interiorMap} from './kit.js'
+import {kitNames,workPlan} from './brief.js'
 import {template} from './examples.js'
 const guestPreview=()=>document.body.hasAttribute?.('data-creator-preview')
 import {call,listPlaces,pack,route,drafts,conflictOf,draftId,sharePlace,readBuild} from './store.js'
-import {modes,selectionKey,siteFor,permittedSize,mDist,precision,intersectsPlace} from './site.js'
+import {cityNames,modes,selectionKey,siteFor,surveyFrame,mDist,precision,intersectsPlace,project,local,delta,wrap,contains,atCity} from './site.js'
 import {maxBytes,checkPackage} from './contract.js'
 const el=id=>document.getElementById(id)
 const node=(host,tag,label='',className='')=>{
@@ -44,6 +52,7 @@ const command=(text,fn,primary=false)=>btn(el('buildCommands'),text,fn,primary?'
 let panelId=0
 function panel(label,heading){
   panelId++
+  el('buildPanel').classList.remove('br-kit','br-done')
   title('buildTag',label);title('buildTitle',heading)
   body().replaceChildren()
   el('buildCommands').replaceChildren()
@@ -164,6 +173,7 @@ async function publish(d){
     handle.id='publicHandle';handle.placeholder='3–20 letters, numbers or _';handle.autocomplete='nickname';handle.maxLength=21
     command('Save handle',async()=>{
       world.profile=await api('profile',{handle:handle.value.trim().replace(/^@/,''),color:'mint'})
+      world.onEnrolled?.()
       review(d)
     },true)
     command('Keep playing',closePanel)
@@ -187,6 +197,7 @@ function review(d){
   const {stats:s,package:p}=d
   paragraph(short(p)+(d.edit?' · Update v'+(d.revision+1):'')+' · '+p.credit)
   paragraph('Checks cover the package and playable routes. Visual resemblance needs your review.'+
+    (p.street?.houses.some(h=>h.entry||h.doors)?' Generated interiors are game approximations. Check doors, floors and exits in play.':'')+
     (d.evidence?'\nLast kit on this device · '+d.evidence:
      p.detail==='approximate'?' Look for inferred geometry, heights and finishes.':''),'br-box')
   if(d.repairs.length)paragraph('Fixed and re-tested\n'+d.repairs.join('\n'),'br-box')
@@ -217,6 +228,20 @@ function listing(d){
   if(d.shared)return jump(d.shared)
   jump(d.id,true)
 }
+async function reopenKit(d){
+  if(!d.room){closePanel();return select(d.selection,d.name)}
+  // A local kit must never reopen as a new area at the street's centre.
+  const token=panelId,{id,draft,rev,house,entrance}=d.room
+  const source=await readBuild(id,draft)
+  if(token!==panelId||!el('buildPanel').open)return
+  if(source.draft?.trial||source.place.sample||source.place.study||source.place.rev!==rev||
+      selectionKey(source.site.selection)!==selectionKey(d.selection))
+    throw Error('This street has changed. Open the latest version and select its door again.')
+  const room={house,entrance,place:source.place,pkg:source.pkg}
+  const edit=interiorEdit(room,model.live)
+  closePanel()
+  return select(d.selection,d.name,edit,room)
+}
 async function showDrafts(){
   panel('This device','Your drafts')
   const all=await drafts()
@@ -229,7 +254,7 @@ async function showDrafts(){
   const kits=all.filter(d=>d.kit).sort((a,b)=>b.until-a.until)
   if(kits.length)paragraph('Downloaded kits')
   for(const d of kits){
-    const button=btn(body(),d.name,()=>{closePanel();select(d.selection,d.name)},'br-item')
+    const button=btn(body(),d.name+(d.room?' · Door '+(d.room.entrance+1):''),()=>reopenKit(d),'br-item')
     node(button,'small',Date.now()<d.until?'Aim for '+when(d.until):'Notice expired')
   }
   command('Upload package',()=>fileChooser(),true)
@@ -238,6 +263,7 @@ async function sharedPlaces(){
   panel('Shared map','Places to play')
   const {places}=await listPlaces()
   model.live=places
+  if(model.ready)refreshIndex()
   const items=places.filter(p=>!p.legacy)
   if(!items.length)paragraph('Published areas and interiors will appear here.')
   for(const q of items.sort((a,b)=>(b.own-a.own)||b.created-a.created)){
@@ -277,7 +303,7 @@ async function historyOf(p){
   }
   if(versions.length===1)paragraph('After your first update, you can restore any earlier valid version here.')
 }
-async function published(p,saved=false){
+async function publishedInfo(p,saved=false){
   panel(saved?'Published · v'+p.rev:modes[p.kind]+' · v'+p.rev,p.name)
   paragraph(p.by+' · '+short(p))
   paragraph(p.credit,'br-box')
@@ -291,6 +317,12 @@ async function published(p,saved=false){
   command('Keep playing',closePanel)
 }
 function nearestName(site){
+  if(site.kind==='infill'){
+    const near=model.landmarks?.find(m=>m.stop.cityKey===site.city&&mDist(m.ll,site.mark)<65)
+    if(near)return near.label+' · Open space'
+    const road=placeLabel(model,site.mark)
+    if(road)return road+' · Open space'
+  }
   if(site.kind!=='area')return site.label
   const radius=site.selection.size*.5
   const road=(regionalReference(site,undefined,radius)||extractReference(site,model.earth.extracts,radius))?.vectors.find(q=>q.width&&q.name&&q.points.some((v,i)=>i&&clipped(q.points[i-1],v,site.bounds)))
@@ -304,176 +336,316 @@ const freshPin=()=>({point:null,size:pinPlan.side})
 const model={stage:'place',pin:freshPin(),site:null,name:'',notices:[],live:[],controller:null,
   get point(){return this.pin.point},set point(ll){this.pin.point=ll},
   get size(){return this.pin.size},set size(n){this.pin.size=n},
-  atlas:emptyAtlas,earth:emptyEarth,lookup:lookup(emptyAtlas,[]),pending:false,problem:'',ready:false}
-function resetStep(stage){
-  Object.assign(model,{stage,site:null,mode:null,proposal:null,published:null,name:'',notice:'',items:[],request:null})
+  landmarks:[],atlas:emptyAtlas,earth:emptyEarth,lookup:lookup(emptyAtlas,[]),pending:false,problem:'',ready:false}
+let landings=[],visitStop
+export function studioLandings(rows,fn){
+  landings=rows
+  visitStop=fn
 }
-function clearPin(){
-  resetStep('place')
-  model.point=null;model.size=pinPlan.side
+// A safe walking arrival and the actual doorway need not be at the same pin.
+export function landmarkPoint(stop){
+  const c=model.atlas.cities[stop.cityKey]
+  if(c)for(const [name,x,z] of Object.values(c.doors)){
+    if(name!==stop.label)continue
+    const ll=project(c.geo,[x,z])
+    if(mDist(ll,stop.ll)<200)return ll
+  }
+  return stop.ll
+}
+let release=()=>{},active,draft,openToken=0,selectionId=0
+const content=()=>el('sheetContent')
+const here=id=>selectionId===id&&el('creatorMap').open
+const stamp=label=>String(label||'').replace(/[<>{}\n\r]/g,'').trim().slice(0,48)
+function refreshIndex(allowBuild=true){
+  model.marks=allowBuild?availableMarks(model.atlas,model.lookup.marks,model.live):{extension:[],infill:[],interior:[]}
+  // When several connectors compete for one touch target, prefer a named street.
+  model.marks.extension=[...model.marks.extension].sort((a,b)=>Number(a.label.endsWith('Street end'))-Number(b.label.endsWith('Street end')))
+  model.openKeys=new Set(Object.values(model.marks).flat().map(m=>selectionKey(m.selection)))
+  model.buildings=buildingIndex(model.atlas,model.context)
+  model.opportunities=model.gameplay?.index(model.atlas,model.live)||[]
+  const rank=s=>tagPriority(s.id)
+  model.landmarks=landings.slice().sort((a,b)=>rank(a)-rank(b)).map(stop=>({ll:landmarkPoint(stop),label:stop.label,stop}))
+}
+// One contextual card. Keep pending work tied to its exact map selection,
+// so late lookups cannot change the site while someone adjusts the pin.
+function reset(stage,point=null){
+  selectionId++
+  content().inert=false;el('uploadBuild').disabled=false
+  Object.assign(model,{stage,point,opportunity:null,house:null,doors:[],door:null,room:null,stop:null,city:null,site:null,name:'',edit:null,
+    published:null,survey:null,areaPlan:null,choices:[],chosen:null,success:null,reason:'',warning:null,
+    queue:null,returnTo:null,mappedPlan:null,refit:false,join:null,sharedRooms:[],engine:0,expanded:false,busy:false,canDrag:false,drag:null,choosing:false})
+  restricted(el('siteNote'))
+}
+function dismiss(restore=true){
+  const view=model.saved
+  reset('browse');model.saved=null
   render()
+  if(restore&&view)model.controller.reset(view)
 }
-function selectionAt({ll,row,place,drag=false}){
-  el('findResults').hidden=true
-  if(place&&model.ready&&!model.point&&!drag)return showPlace(place)
-  const [x,y]=row?.ll||ll
-  if(!Number.isFinite(x+y)||Math.abs(x)>180||Math.abs(y)>85.05)return issue('Choose a point within the street map, up to 85.05° north or south.')
-  resetStep('pin')
-  model.point=[precision(x),precision(y)]
-  if(!drag)model.controller.frame(model.point,model.size*1.65)
-  render()
+function back(){
+  if(!el('findPanel').hidden)return hideFind()
+  if(model.stage==='browse')return el('creatorMap').close()
+  if(model.stage==='entrances'){
+    model.stage='inside';render();return focusSite()
+  }
+  if(model.stage==='inside'&&model.returnTo){
+    const from=model.returnTo;model.returnTo=null
+    return selectionAt(from)
+  }
+  dismiss()
 }
-function adjustPin(){
-  resetStep('pin')
-  model.controller.frame(model.point,model.size*1.65)
-  render()
+function focusSite(animate=true){
+  const {controller:c,site,point,house}=model
+  if(!point)return
+  const points=house?.ll||site?.ring||[],span=house?64:site?.kind==='infill'?38:site?74:125
+  c.frameSite(points,point,span,animate)
 }
-function confirmPin(){
-  resetStep('choose')
-  render()
+function icon(host,path,cls=''){
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),s=document.createElementNS(ns,'path')
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true')
+  if(cls)svg.setAttribute('class',cls)
+  s.setAttribute('d',path);svg.append(s);host.prepend(svg)
 }
-function select(selection,name,refocus=true){
-  if(!model.ready)return issue('Retry the playable map check before selecting this location.')
-  try{
-    const site=siteFor(model.atlas,selection)
-    const conflict=conflictOf(site,model.live)
-    if(conflict){
-      if(!conflict.legacy)return showPlace(conflict)
-      return issue('An existing build covers this site. Choose another location.')
+function heading(name){
+  const h=node(content(),'h2',name)
+  h.id='siteName';h.setAttribute('aria-live','polite')
+  return h
+}
+function line(){return node(content(),'div','','sheet-line')}
+function chip(host,label,style=''){return node(host,'span',label,'map-chip '+style)}
+function action(label,fn,id='',gold=false){
+  const b=btn(content(),label,fn,'action'+(gold?' gold':''))
+  if(id)b.id=id
+  return b
+}
+function link(host,label,fn,id=''){
+  const b=btn(host,label,fn,'text-link')
+  if(id)b.id=id
+  return b
+}
+function note(text){return node(content(),'p',text,'compact')}
+function updateState(){
+  el('creatorMap').dataset.stage=model.stage
+  el('atlasTip').hidden=model.stage!=='browse'||!!model.problem
+  el('serviceState').hidden=!model.problem
+  title('serviceMessage',model.problem||'')
+  el('mapSheet').hidden=model.stage==='browse'
+  model.canDrag=['build','pending','unavailable'].includes(model.stage)&&(!model.site||model.site.kind==='area')&&!model.edit
+  el('creatorBack').setAttribute('aria-label',model.stage==='browse'?'Back to game':'Back')
+  el('creatorBack').title=model.stage==='browse'?'Back to game':'Back'
+  model.controller?.invalidate()
+}
+function render(){
+  content().replaceChildren()
+  el('mapSheet').scrollTop=0
+  updateState()
+  const {stage,site,published,house}=model
+  if(stage==='browse')return
+  if(stage==='play'&&model.opportunity){
+    const poi=model.opportunity
+    heading(poi.label);chip(line(),poi.sub);note(poi.detail)
+    action(poi.poi==='shop'?'Visit shop':'Go to start',async()=>{
+      const id=selectionId
+      if(await model.gameplay.visit(poi)){if(here(id))el('creatorMap').close()}
+      else if(here(id))issue('Finish your current action or activity and try again from clear ground.')
+    },'visitActivity')
+    return
+  }
+  if(stage==='play'){
+    heading(model.name)
+    const row=line()
+    chip(row,published?.detail==='approximate'?'Playable · Approx.':'Playable')
+    if(model.doors.length)link(row,'Build inside',()=>insideDoor(model.doors[0],true),'buildInside')
+    if(published)note((published.own?'Your build':published.by?'By '+published.by:'Shared place')+' · '+modes[published.kind])
+    action('Play here',visit,'visitPin')
+    if(published)link(content(),'Place details',()=>publishedInfo(published))
+    else if(house&&model.sharedRooms?.length)link(content(),'Play a shared interior',()=>showPlace(model.sharedRooms[0]))
+    else if(house&&!model.doors.length)note('No clear entrance on this building.')
+    return
+  }
+  if(stage==='pending'){
+    heading('Finding this place…')
+    note(model.problem?'Your pin is saved here. Retry to check the location.':'Checking street outlines and the playable map.')
+    return
+  }
+  if(stage==='unavailable'){
+    heading(model.name||'Choose another spot')
+    note(model.reason)
+    if(model.join)action('See connected extension',()=>select(model.join.selection))
+    else link(content(),'Back to map',()=>dismiss())
+    return
+  }
+  if(stage==='entrances'){
+    heading('Choose an entrance')
+    const list=node(content(),'div','','entrances')
+    for(const door of model.doors){
+      const b=btn(list,door.caption,()=>insideDoor(door))
+      b.setAttribute('aria-pressed',String(door===model.door))
+      if(door===model.door)node(b,'span','Selected')
+      else icon(b,'M9 5l7 7-7 7')
     }
-    resetStep('ready')
-    model.site=site;model.name=name||nearestName(site);model.mode=site.kind
-    if(site.kind==='area')model.size=site.selection.size
-    if(refocus){
-      model.point=site.kind==='extension'?site.source[0].lonLat.map(precision):site.mark
-      frameSite(site)
+    return
+  }
+  if(stage==='downloaded')return receipt()
+  heading(model.name)
+  const row=line()
+  if(site.entry||model.room)chip(row,'Interior · '+model.doorLabel)
+  else chip(row,model.edit?'Update · v'+model.edit.rev:site.kind==='extension'?'Connected extension':site.kind==='infill'?'Open space':'New area','gold')
+  if(!model.survey){
+    const b=action('Checking streets…',()=>{},'kitButton',true);b.disabled=true
+    return
+  }
+  const audit=model.audit
+  const smart=model.areaPlan?.directional
+  const estimate=!model.room&&(site.kind==='area'||site.outline)?workPlan(site,audit):null
+  const extra=node(row,'details','','kit-options')
+  const summary=node(extra,'summary',estimate?.label||'Kit details')
+  if(estimate){
+    summary.id='areaEffort';summary.dataset.minutes=estimate.targetMinutes
+    summary.setAttribute('aria-live','polite')
+    summary.title='Estimated AI work · '+footprint(site)
+  }
+  const label=node(extra,'label','Location name'),input=node(extra,'input')
+  input.maxLength=48;input.value=model.name;input.id='kitLocation';label.htmlFor=input.id
+  input.oninput=()=>{model.name=input.value;title('siteName',model.name||site.label)}
+  const other=node(extra,'label','Assistant'),engine=node(extra,'select')
+  other.htmlFor='kitEngine';engine.id=other.htmlFor
+  for(const name of engines)node(engine,'option',name)
+  engine.selectedIndex=model.engine
+  engine.onchange=()=>{model.engine=engine.selectedIndex}
+  node(extra,'p',model.room?coord(model.point)+' · 8 × 6 m room':coord(site.mark)+' · '+footprint(site),'compact')
+  if(smart)node(extra,'p','Planning estimate based on area, street length and building outlines. Aim for about an hour for a small block. Keep the whole selection even if it takes longer.','compact')
+  const report=node(extra,'div');report.id='kitEvidence'
+  extra.ontoggle=()=>{
+    if(!extra.open)return
+    if(!report.childNodes.length)showEvidence(report,audit)
+    if(el('mapSheet').clientHeight<el('mapSheet').scrollHeight)extra.scrollIntoView({block:'nearest'})
+  }
+  const mode=model.areaPlan?.mode
+  const unavailable=audit.status==='unavailable'
+  if(model.room)note((model.edit?'Update v'+model.edit.rev+' · ':'')+'The kit includes your whole street. Replace this entrance’s generic room and upload one street file. Other rooms stay in place.')
+  else if(site.kind==='extension')note('Connected to '+cityNames[site.city])
+  if(unavailable){
+    const n=node(content(),'div','Street lookup unavailable. This area is estimated.','notice')
+    link(n,'Retry',()=>retryReference(),'retryStreet')
+  }else if((site.kind==='area'||site.outline)&&!model.edit&&!model.room){
+    if(model.mappedPlan)link(content(),'Fit area to mapped street',()=>{
+      model.areaPlan=model.mappedPlan;model.mappedPlan=null;model.refit=false
+      model.chosen=model.areaPlan.initial
+      model.site=model.chosen.site
+      publishable(model.site,model.survey);focusSite()
+    })
+    else if(model.refit)note('New outlines cross this selection. Move the pin to fit a complete block.')
+    else if(mode==='estimate')note('Estimated area · Limited map detail here.')
+    else if(mode==='land')note('Mapped landscape · Estimated boundary')
+    else if(mode==='block'){
+      const expanded=model.chosen.levels.some(n=>n>0)
+      const title=expanded?'Block and adjoining sections':'Block and both street faces'
+      node(content(),'p',title+(audit.status==='limited'||model.areaPlan.partial?' · Limited map detail':''),'scope-label')
     }
-    render()
-  }catch(e){issue(e.message)}
+    else if(mode==='frontage')note('Street and facing buildings · Estimated ends')
+    else if(audit.sparse)note('Limited map detail · Approximate layout')
+  }
+  if(smart&&model.choices.length&&!model.mappedPlan)blockLegend(content())
+  if(audit.approachWarning||audit.densityWarning)note(audit.approachWarning||audit.densityWarning)
+  if(model.warning)node(content(),'div','Another builder has a notice here until '+when(model.warning.until)+'. You can both build. The first valid publication gets the spot.','notice')
+  const submit=action(unavailable?'Download coordinates-only kit':'Download Builder Kit',button=>downloadSelection(button,!!model.warning),'kitButton',true)
+  icon(submit,'M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4')
+  if(model.refit){
+    submit.disabled=true
+    submit.textContent='Fit the area before download'
+  }
+  if(!model.edit&&site.entry&&model.doors.length>1)link(content(),'Choose another entrance',()=>{
+    model.stage='entrances';render();focusSite()
+  },'chooseEntrance')
 }
-function frameSite(site){
-  const [l,t,r,b]=site.bounds
-  model.controller.frame(site.mark,Math.max(34,1.55*Math.hypot(r-l,b-t)))
+function receipt(){
+  const {filename,save,engine,result}=model.success
+  const h=heading('Builder Kit downloaded')
+  h.className='success';icon(h,'m4 12 5 5L20 6','kit-check')
+  const again=btn(content(),filename,save)
+  again.id='downloadAgain';again.title='Download again'
+  icon(again,'M5 3h9l5 5v13H5zM14 3v6h5')
+  const steps=node(content(),'ol')
+  node(steps,'li','Attach the ZIP to '+(engine===engines[0]?'Astra':engine)+'.')
+  node(steps,'li','Upload the returned .br.json file here.')
+  note(result.until>result.now?'Others see a 24-hour notice until '+when(result.until)+' local time. No reservation.':
+    'The notice has expired. You can still upload your build.')
+  action('Upload finished build',()=>fileChooser({selection:model.site.selection}),'uploadFinished')
+  link(content(),'Back to map',()=>dismiss(false),'backToMap')
+}
+function changeSection(choice){
+  if(model.stage!=='build'||!model.choices.includes(choice)||!model.areaPlan?.directional)return
+  const fault={}
+  const next=choice.next||model.areaPlan.step(model.chosen,choice,fault)
+  if(!next){issue(fault.message);return}
+  restricted(el('siteNote'))
+  model.chosen=next;model.site=next.site;model.point=next.site.mark
+  publishable(next.site,model.survey)
+  focusSite()
+}
+function setWarning(){
+  model.warning=model.notices.find(q=>q.until>Date.now()&&intersectsPlace(model.site,q))
+}
+async function visit(){
+  if(model.published)return jump(model.published.id)
+  const id=selectionId
+  const options=walkUps(model,model.city,model.point,model.house)
+  if(!await visitStop?.(model.stop,options)){
+    if(here(id))issue('No clear landing here. Try a nearby street when you’re free to move.')
+    return
+  }
+  if(here(id))el('creatorMap').close()
+}
+function play(ll,city,stop,house,door){
+  reset('play',ll)
+  const doors=doorsAt(model,house,ll)
+  if(door&&model.openKeys.has(selectionKey(door.selection))&&!doors.includes(door))doors.unshift(door)
+  if(stop?.id==='core')doors.sort((a,b)=>Number(b.selection.key==='malmo-c.skeppsbron.01')-Number(a.selection.key==='malmo-c.skeppsbron.01'))
+  model.sharedRooms=house?model.live.filter(p=>p.kind==='interior'&&!p.legacy&&model.buildings.byDoor.get(p.key)?.house===house):[]
+  const name=stop?.label||house?.label||(door&&!door.selection.key.startsWith('facade.')&&door.label)||
+    placeLabel(model,ll)||door?.label||cityNames[city]
+  Object.assign(model,{city,stop,house,doors,name})
+  render();focusSite()
 }
 function showPlace(q){
   if(!model.ready)return issue('Retry the playable map check to view this place.')
+  model.saved??=model.controller.save()
   const site=siteFor(model.atlas,q.selection)
-  resetStep('published')
-  Object.assign(model,{point:null,site,published:q,mode:site.kind,name:q.name})
-  frameSite(site)
-  render()
+  reset('play',site.mark)
+  const house=site.entry?model.buildings.byDoor.get(site.key)?.house:null
+  Object.assign(model,{site,house,published:q,name:q.name})
+  render();focusSite()
 }
-function showCandidate(item){
-  model.proposal=item.site
-  model.name=item.site.label
-  model.distance=item.d
-  frameSite(item.site)
-  render()
+function activateBuild(){
+  if(!model.startedBuild){model.startedBuild=true;event('expand')}
 }
-function chooseType(mode){
-  resetStep('review')
-  model.mode=mode
-  if(!model.ready){model.request=mode;render();return}
-  const result=pinChoices(model.atlas,model.lookup.marks,model.live,model.point,model.size,mode)
-  if(result.site)return select(result.site.selection,'',false)
-  model.items=result.items||[]
-  model.notice=result.message
-  if(model.items.length)return showCandidate(model.items[0])
-  render()
+function caption(door){
+  if(door.selection.key.startsWith('facade.'))return 'New entrance'
+  if(door.selection.key==='malmo-c.skeppsbron.01')return 'Main entrance'
+  const [,,,x,z,nx,nz]=door.data
+  const c=model.atlas.cities[door.selection.city]
+  const [e,s]=local(c.game,[x,z]),[u,v]=local(c.game,[x+nx,z+nz])
+  const dir=Math.abs(u-e)>Math.abs(v-s)?u>e?'East':'West':v>s?'South':'North'
+  return dir+' entrance'
 }
-function render(){
-  const {stage,mode,site,published:p,controller,notice,point,size,proposal,ready}=model
-  const main=el('pinButton'),label=el('kitButton'),back=el('previousStep'),choices=el('creatorMap').querySelector('.br-modes')
-  const picks=el('siteOptions'),actions=el('siteActions')
-  picks.replaceChildren();actions.replaceChildren()
-  choices.hidden=stage!=='choose'
-  main.hidden=back.hidden=label.hidden=true
-  label.disabled=!ready||!site
-  label.querySelector('span').textContent=p?.own?'Get update kit':'Get Build Kit'
-  el('pinCoords').hidden=!point
-  title('pinCoords',point?coord(point):'')
-  el('serviceState').hidden=ready
-  el('retryServices').hidden=model.pending
-  title('serviceMessage',model.pending?'Checking playable areas…':model.problem)
-  const describe=(tag,name,info='')=>{
-    title('siteType',tag);title('siteName',name);title('siteInfo',info);el('siteInfo').hidden=!info
+function labelDoors(doors){
+  const names=new Map()
+  // Number doors in a stable order even when another entrance is picked.
+  const captions=new Map()
+  for(const d of [...doors].sort((a,b)=>a.selection.key.localeCompare(b.selection.key))){
+    const base=caption(d),n=(names.get(base)||0)+1
+    names.set(base,n)
+    captions.set(d,base+(n>1?' '+n:''))
   }
-  const next=(text,fn)=>{main.hidden=false;main.textContent=text;main.onclick=fn}
-  const previous=(text,fn)=>{back.hidden=false;back.textContent=text;back.onclick=fn}
-  const sizeText=size+' × '+size+' m'+(size===pinPlan.side?' · '+effort:'')
-  const move=()=>btn(actions,'Adjust pin',adjustPin)
-  if(stage==='place'){
-    describe('1 of 3 · Location','Drop a pin','Tap the map or search for a place. Drag the pin to adjust it. Teal dots mark street ends.')
-    next('Place pin at centre',()=>selectionAt({ll:controller.center}))
-  }else if(stage==='pin'){
-    describe('1 of 3 · Location',sizeText,'Drag the pin to adjust the footprint.')
-    for(const n of permittedSize){
-      const size=btn(picks,n+' m',()=>{model.size=n;adjustPin()})
-      size.setAttribute('aria-pressed',String(n===model.size))
-    }
-    previous('Clear',clearPin)
-    if(model.returnView)btn(actions,'Show pin',adjustPin)
-    next('Confirm pin',confirmPin)
-  }else if(stage==='choose'){
-    describe('2 of 3 · Build type','What will you build?')
-    previous('Adjust pin',adjustPin)
-  }else if(stage==='review'){
-    previous('Change type',confirmPin)
-    if(proposal){
-      const kind=proposal.kind
-      const [l,t,r,b]=proposal.bounds
-      const distance=model.distance<.8?'At the pin':Math.round(model.distance)+' m from pin'
-      const desc=kind==='extension'?selectionLabel(proposal)+' · '+distance+'\n'+(r-l)+' × '+(b-t)+' m · '+proposal.joins.length+' fixed joins along the orange edge':
-        kind==='interior'?selectionLabel(proposal)+' · '+distance+'\nEntrance at '+coord(proposal.mark):
-        'Surveyed 8 × 8 m outdoor space · '+distance+'. The surrounding playable area is protected.'
-      describe('3 of 3 · '+modes[kind],proposal.label,desc)
-      if(model.items.length>1)for(const item of model.items){
-        const b=btn(actions,item.site.label,()=>showCandidate(item),'br-choice')
-        node(b,'small',selectionLabel(item.site)+' · '+coord(item.mark.ll))
-        b.setAttribute('aria-pressed',String(proposal===item.site))
-      }
-      const text={extension:'Use this edge',interior:'Confirm building',infill:'Use this space'}[kind]
-      next(text,()=>select(proposal.selection,proposal.label,false))
-    }else{
-      describe('3 of 3 · '+modes[mode],ready?({extension:'No reachable edge',interior:'No eligible doorway',area:'Choose another footprint'})[mode]:'Checking this pin',sizeText)
-      move()
-    }
-  }else if(stage==='published'){
-    describe((p.sample?'Example':'Shared')+' · '+short(p),p.name,p.by+' · '+modes[mode]+' · v'+p.rev)
-    previous('New pin',clearPin)
-    next('Play this place',()=>jump(p.id))
-    label.hidden=!p.own
-  }else if(site){
-    describe('3 of 3 · '+modes[mode],model.name,site.kind==='area'?footprint(site)+(size===pinPlan.side?' · '+effort:''):
-      site.entry?'Confirmed entrance · '+coord(site.mark)+'\nKeep the exit, stairs and lift clear.':
-      site.joins.length?selectionLabel(site)+' · '+site.joins.length+' fixed joins\n'+footprint(site):footprint(site))
-    previous('Change type',confirmPin)
-    label.hidden=false
-  }
-  const warning=site&&!p&&model.notices.find(q=>q.until>Date.now()&&intersectsPlace(site,q))
-  restricted(el('siteNote'),notice||(warning?'Another builder started here. Their notice ends '+when(warning.until)+'. The first valid publication gets the spot.':''))
-  controller?.invalidate()
-  el('creatorMap').querySelector('.br-selection').scrollTop=0
+  return doors.map(d=>({...d,caption:captions.get(d)}))
 }
-function coordinates(){
-  const [lon,lat]=model.point||model.controller.center
-  panel('Location','Enter coordinates')
-  function field(id,label,value){
-    const l=node(body(),'label',label);l.htmlFor=id
-    const input=node(body(),'input')
-    input.id=id;input.autocomplete='off';input.value=value.toFixed(7)
-    input.onfocus=()=>input.select()
-    return input
-  }
-  const y=field('buildLat','Latitude (−85.05 to 85.05)',lat)
-  const x=field('buildLon','Longitude (−180 to 180)',lon)
-  const parse=input=>{const s=input.value.trim().replace('−','-').replace(',','.');return /^[+-]?\d+(\.\d+)?$/.test(s)?Number(s):NaN}
-  command('Place pin',()=>{
-    const ll=[parse(x),parse(y)]
-    if(!ll.every(Number.isFinite)||Math.abs(ll[0])>180||Math.abs(ll[1])>85.05)return issue('Enter both coordinates in decimal degrees within the ranges above.')
-    closePanel();selectionAt({ll})
-  },true)
-  command('Cancel',closePanel)
+function insideDoor(door,fromPlay=false){
+  if(!door)return
+  const from=fromPlay?{ll:model.point,stop:model.stop}:model.returnTo
+  const name=fromPlay?model.name:door.house?.label||door.label
+  select(door.selection,name)
+  model.returnTo=from
 }
 let loadingContext
 const context=()=>loadingContext??=pack('context').catch(e=>{loadingContext=null;throw e})
@@ -504,12 +676,12 @@ function showEvidence(host,e){
   node(host,'div',evidenceCounts(e),'br-counts')
   for(const note of [e.approachWarning,e.densityWarning])if(note)node(host,'div',note,'br-box br-warn')
   node(host,'div',missing?'This does not mean the site is empty.':e.source,'br-source')
-  node(host,'div','Aerial images · none supplied')
-  node(host,'div','Heights · '+(e.heights.renderHints?e.heights.renderHints+' estimates, no measurements':'no measurements'))
   node(host,'div','Street-level photos · none verified')
   node(host,'div','Inferred · '+e.inferred,'br-inference')
   const more=node(host,'details')
   node(more,'summary','Sections and sources')
+  node(more,'div','Aerial images · none supplied')
+  node(more,'div','Heights · '+(e.heights.renderHints?e.heights.renderHints+' estimates, no measurements':'no measurements'))
   node(more,'p','No confirmed street views in this kit. Spend the detail budget first where a licensed view can be verified. Use shared assets elsewhere.')
   for(const part of e.sections){
     const length=part.from?' · '+Math.round(Math.hypot(part.from[0]-part.to[0],part.from[1]-part.to[1]))+' m':''
@@ -519,198 +691,334 @@ function showEvidence(host,e){
   }
   if(e.remainingSections)node(more,'div',e.remainingSections+' more in the source data · inferred finishes')
   node(more,'p',e.provenance+' '+e.license)
-  node(more,'strong','Optional sources · coverage unchecked')
+  if(e.leads.length)node(more,'strong','Optional sources · coverage unchecked')
   for(const lead of e.leads){
     const a=node(more,'a',lead.title+' ↗')
     a.href=lead.url;a.target='_blank';a.rel='noopener noreferrer'
     node(more,'small',lead.license+' · '+lead.limits)
   }
 }
-async function setupKit(atlas,selection,name,edit,chosen=0){
-  const site=siteFor(atlas,selection)
-  panel(edit?'Update · v'+edit.rev:'Build Kit',name)
-  paragraph(modes[site.kind]+' · '+coord(site.mark)+(site.kind==='area'?'\n'+footprint(site)+' · '+effort+' planned':''),'br-kit-place')
-  const report=node(body(),'section','Checking references…')
-  report.id='kitEvidence';report.setAttribute('aria-live','polite')
-  const form=node(body(),'div')
-  const label=node(form,'label','Location name')
-  const input=node(form,'input')
-  input.maxLength=48;input.value=name.slice(0,48);input.id='kitLocation';label.htmlFor=input.id
-  const other=node(form,'label','Assistant')
-  const engine=node(form,'select')
-  other.htmlFor='kitEngine';engine.id=other.htmlFor
-  for(const name of engines)node(engine,'option',name)
-  engine.selectedIndex=chosen
-  paragraph('The ZIP includes the offline game (about 9 MB). Give the ZIP to your assistant. Upload the one .br.json file it returns.','br-kit-note')
-  const ownerPanel=panelId
-  const prior=await drafts('get',startKey(selection)).catch(()=>null)
-  if(panelId!==ownerPanel||!el('buildPanel').open)return
-  paragraph(prior?(prior.until>Date.now()?'Aim to publish by '+when(prior.until)+' local time.':'Your 24-hour notice ended. Your draft is still safe.')+' Downloading again keeps the original deadline.':
-    'Aim to publish within 24 hours. Others see a notice. The first valid publication gets the spot.','br-kit-note')
-  const warning=model.notices.find(q=>q.until>Date.now()&&intersectsPlace(site,q))
-  if(warning)paragraph('Someone else started here. Their notice ends '+when(warning.until)+'. You can still build here.','br-box br-warn')
-  let running=false,reference
-  async function create(acknowledge){
-    if(running)return
-    const id=panelId
-    const present=()=>id===panelId&&el('buildPanel').open
-    const primary=el('buildCommands').querySelector('.br-primary'),normal=primary.textContent
-    running=true
-    try{
-      restricted(el('buildFeedback'))
-      await prepare(acknowledge,present)
-    }catch(e){
-      if(present())issue((e.message||'The kit service did not respond.')+' Your location and footprint are unchanged.')
-    }finally{
-      primary.textContent=normal
-      running=false
+function publishable(site,map){
+  if(model.areaPlan?.directional)model.choices=model.areaPlan.controls(model.chosen)
+  model.survey=map;model.audit=evidence(site,map)
+  setWarning()
+  render()
+}
+async function loadReference(site,id){
+  const [ctx,earth]=await Promise.all([site.city?context():null,globe().catch(()=>emptyEarth)])
+  if(!here(id))return
+  const map=await collectMap(site,model.atlas,ctx,model.live,earth.places,earth.extracts)
+  return here(id)?map:null
+}
+// A failed lookup isn't a decision to change the footprint. In
+// particular, retry must never widen an adjustment or rebase an update.
+async function retryReference(){
+  const {site}=model,id=selectionId
+  model.survey=null;render()
+  try{
+    const mouth=model.areaPlan?.mouth
+    const next=mouth?await atEdge(mouth,id):null
+    const reference=mouth?next?.map:await loadReference(model.areaPlan?.directional?surveyFrame(site.mark):site,id)
+    if(!reference)return
+    if(model.areaPlan?.mode==='estimate'&&reference.lookup!=='unavailable'&&!model.edit){
+      const plan=mouth?next?.plan:streetPlan(model.atlas,site.mark,reference,model.live)
+      model.refit=!intact(site.outline,streetNetwork(reference,site.geo).lots)
+      if(plan&&(plan.mode!=='estimate'||model.refit)){
+        // Keep the existing selection, even if a better fit is available.
+        // Tapping the same pin explicitly will start a new suggestion.
+        model.mappedPlan=plan
+      }
     }
+    publishable(site,reference)
+  }catch{
+    if(!here(id))return
+    content().replaceChildren()
+    heading(model.name);note('Could not refresh streets. Your selection is unchanged.')
+    action('Retry',retryReference)
   }
-  async function prepare(acknowledge,present){
-    const place=input.value.trim()
-    if(!place||/[<>{}\n\r]|https?:|www\./i.test(place))return issue('Choose a short place name in plain text.')
-    const selected=engine.value,current=edit?await readBuild(edit.id):null
+}
+async function atEdge(mouth,id){
+  const framed=connectedFrame(mouth)
+  const [outside,installed]=await Promise.all([loadReference(surveyFrame(framed.pin),id),loadReference(mouth,id)])
+  if(!outside||!installed||!here(id))return
+  const fault={}
+  const plan=connectedPlan(model.atlas,mouth,outside,model.live,fault,installed)
+  if(plan)plan.mouth=mouth
+  return {plan,map:plan?.map||framed.survey(outside,installed),fault}
+}
+async function select(selection,name,edit=null,room=null){
+  if(!model.ready)return
+  activateBuild()
+  const site=siteFor(model.atlas,selection)
+  if(site.kind==='infill'&&!edit)return selectionAt({ll:site.mark})
+  const overlap=conflictOf(site,model.live,edit?.id)
+  if(site.entry&&overlap?.legacy)return blocked(site.mark,'This entrance has changed. Its original room cannot be replaced here.')
+  if(overlap&&!overlap.legacy)return showPlace(overlap)
+  model.saved??=model.controller.save()
+  reset(site.entry||room?'inside':'build',site.mark)
+  const id=selectionId
+  Object.assign(model,{site,name:stamp(name||nearestName(site)),edit,room})
+  if(room){
+    const h=room.pkg.street.houses[room.house],map=interiorMap(site,room)
+    model.point=map.room.mark
+    model.house={geo:site.geo,rings:[h.ring,...h.holes||[]],ll:h.ring.map(p=>project(site.geo,p))}
+    model.doorLabel='Building '+(room.house+1)+' · Door '+(room.entrance+1)
+    publishable(site,map);focusSite()
+    return
+  }
+  if(site.entry){
+    const target=model.buildings.byDoor.get(site.key)
+    model.house=target?.house
+    const others=doorsAt(model,model.house,site.mark)
+    model.doors=labelDoors([target,...others.filter(d=>d!==target)].filter(Boolean))
+    model.door=model.doors[0]
+    model.doorLabel=model.door?.caption||'Entrance'
+  }
+  if(site.kind==='extension'&&!edit&&!site.outline){
+    // Never draw the old narrow validation strip as a proposed build.
+    const pin=connectedFrame(site).pin
+    model.site=null;model.point=pin;model.stage='pending';render()
+    model.controller.frameSite([],pin,166)
+    try{
+      const data=await atEdge(site,id)
+      if(!data)return
+      const {plan,map,fault}=data
+      if(!plan)return blocked(pin,fault.message)
+      Object.assign(model,{stage:'build',areaPlan:plan,chosen:plan.initial,site:plan.initial.site})
+      publishable(model.site,map);focusSite()
+    }catch{
+      if(!here(id))return
+      heading('Street lookup unavailable')
+      action('Retry',()=>select(selection,name))
+    }
+    return
+  }
+  render();focusSite()
+  try{
+    const reference=site.kind==='extension'&&site.outline?
+      (await atEdge(siteFor(model.atlas,{kind:site.kind,city:site.city,key:site.key}),id))?.map:await loadReference(site,id)
+    if(reference)publishable(site,reference)
+  }catch(e){
+    if(!here(id))return
+    content().replaceChildren()
+    heading(model.name);note('Reference data could not load. Your location is unchanged.')
+    action('Retry',()=>select(selection,name,edit))
+  }
+}
+function blocked(ll,reason){
+  reset('unavailable',ll)
+  const nearest=model.marks.extension.map(row=>({row,d:mDist(row.ll,ll)})).sort((a,b)=>a.d-b.d)[0]
+  model.join=nearest?.d<75&&(!reason||reason.includes('overlaps'))?nearest.row:null
+  model.reason=model.join?'The block overlaps a playable area. A connected street end is '+Math.round(nearest.d)+' m away.':
+    reason||'This block would overlap an existing area. Try a nearby street or a yellow + at the playable edge.'
+  render();focusSite()
+}
+async function outside(ll,name,drag){
+  activateBuild()
+  reset('pending',ll)
+  const id=selectionId
+  render()
+  if(!drag)model.controller.frameSite([],ll,137)
+  const reference=await loadReference(surveyFrame(ll),id)
+  if(!reference)return
+  const fault={},plan=streetPlan(model.atlas,ll,reference,model.live,fault)
+  if(!plan)return blocked(ll,fault.message)
+  const {site}=plan.initial
+  Object.assign(model,{stage:'build',areaPlan:plan,chosen:plan.initial,site,
+    name:stamp(name||plan.name||nearestName(site))})
+  publishable(site,reference)
+  focusSite()
+}
+async function selectionAt(input){
+  if(model.busy)return
+  hideFind()
+  if(input.city)return region(input.city)
+  if(input.poi){
+    model.saved??=model.controller.save()
+    reset('play',input.ll)
+    model.opportunity=input
+    render();focusSite();return
+  }
+  if(input.step)return changeSection(input.step)
+  if(input.door)return insideDoor(input.door)
+  if(input.place)return showPlace(input.place)
+  const {row,stop}=input
+  let ll=(input.ll||row?.ll||stop?.ll)?.map(precision)
+  if(!ll)return
+  ll=[precision(wrap(ll[0])),Math.max(-85.05,Math.min(85.05,ll[1]))]
+  model.saved??=model.controller.save()
+  if(!model.ready){
+    // Native visits don't depend on the shared claims endpoint. A failed
+    // catalog check must not grant an unverified building or street slot.
+    const city=model.problem&&atCity(model.atlas,ll)
+    if(city&&!row&&model.buildings)return play(ll,city,stop,buildingAt(model,city,ll))
+    reset('pending',ll);model.queue=input;render();return
+  }
+  if(row?.selection?.kind&&row.selection.kind!=='interior')return select(row.selection)
+  const city=stop?.cityKey||atCity(model.atlas,ll)
+  const p=model.live.find(q=>q.kind!=='interior'&&!q.legacy&&q.ring?.length&&contains(q.ring.map(v=>delta(ll,v)),[0,0]))
+  if(!stop&&p)return showPlace(p)
+  if(city){
+    const key=row?.selection?.key,byDoor=model.buildings.byDoor
+    // A landmark pin can lie just outside a front door, whereas a street
+    // tap must actually hit a footprint. Never move a tap to another door.
+    const door=key?byDoor.get(key):stop?[...byDoor.values()].find(d=>d.label===stop.label&&mDist(d.ll,ll)<5):null
+    const house=door?.house||buildingAt(model,city,ll)
+    return play(ll,city,stop,house,door)
+  }
+  // A tap on an approved continuation is the same operation as its +.
+  const seam=model.marks.extension.find(q=>mDist(ll,q.ll)<56&&
+    contains(siteFor(model.atlas,q.selection).ring.map(p=>delta(ll,p)),[0,0]))
+  if(seam)return select(seam.selection)
+  return outside(ll,input.name,input.drag)
+}
+function handle(input){
+  selectionAt(input).catch(e=>{if(el('creatorMap').open)issue(e.message||'Try another point on the map.')})
+}
+async function setupKit(atlas,selection,name,edit){
+  closePanel()
+  if(!el('creatorMap').open)await openStudio({city:selection.city||'malmo'})
+  return select(selection,name,edit)
+}
+async function downloadSelection(button,acknowledge){
+  const id=selectionId
+  const {site,atlas,edit}=model,{selection}=site
+  const name=model.name.trim(),engine=engines[model.engine],normal=button.textContent
+  const present=()=>here(id)&&['build','inside'].includes(model.stage)&&model.site===site
+  if(!name||/[<>{}\n\r]|https?:|www\./i.test(name))return issue('Choose a short location name in kit details.')
+  const progress=t=>{if(present())button.textContent=t}
+  model.busy=true;model.controller.invalidate()
+  el('sheetContent').inert=true;el('uploadBuild').disabled=true
+  restricted(el('siteNote'))
+  try{
+    progress('Checking location…')
+    const [latest,current]=await Promise.all([listPlaces(),edit?readBuild(edit.id):null])
     if(!present())return
     if(edit&&(!current.place.own||current.place.rev!==edit.rev))
-      return issue('The published version changed. Reopen its link to get the latest kit.')
-    const original=current?.pkg
-    busy('Checking location…')
-    const latest=await listPlaces().catch(()=>{throw Error('Shared build check unavailable. Retry this download.')})
-    if(!present())return
+      throw Error('This place changed. Get an update kit from its latest version.')
     model.live=latest.places;model.notices=latest.notices
+    refreshIndex()
     const overlap=conflictOf(site,model.live,edit?.id)
-    if(overlap)return issue('This location overlaps '+overlap.name+'. Choose another location.')
-    // Recheck ownership/overlap at export, keep the exact survey just
-    // shown. Raster availability never authorizes a join or an interior.
-    const map={...reference,nearby:nearbyPlaces(site,model.live)}
+    if(overlap)throw Error('This location now overlaps '+overlap.name+'. Choose another spot.')
+    const map={...model.survey,nearby:nearbyPlaces(site,model.live)}
     const core=await call('core')
     if(!present())return
-    busy('Including the offline game…')
-    const snapshot=await viewerSnapshot(core,n=>{if(present())busy('Offline game · '+n+'%')})
+    progress('Including the game…')
+    const snapshot=await viewerSnapshot(core,n=>progress('Preparing kit · '+n+'%'))
     if(!present())return
-    busy('Preparing your kit…')
     const result=await call('notice',{selection,edit:edit?.id,acknowledge})
     if(!present())return
     if(result.warning){
-      panel('Overlapping build','Another builder is here')
-      paragraph('Their courtesy notice lasts until '+when(result.until)+' local time. Both of you may build. The first valid publication gets the spot.')
-      command('Get kit anyway',()=>create(true),true)
-      command('Pick another place',closePanel)
+      model.warning=result;render()
       return
     }
     const deadline=when(result.until)
-    const zip=makeKit({site,atlas,core,snapshot,map,engine:selected,deadline,name:place,original,edit})
-    const save=()=>download(kitNames(place).kit,'application/zip',zip)
-    const audit=evidence(site,map)
+    const scope=model.areaPlan?.directional?{mode:model.areaPlan.mode,levels:model.chosen.levels}:null
+    const zip=makeKit({site,atlas,core,snapshot,map,engine,deadline,name,original:model.room?.pkg||current?.pkg,edit,scope})
+    const filename=kitNames(name).kit,save=()=>download(filename,'application/zip',zip)
+    const audit=model.audit
     const range=audit.sections.length>1?'S1–'+audit.sections.at(-1).id:'S1'
     const note=audit.source+'. '+range+' · no verified street photos. Inferred in the starter · '+audit.inferred+'.'
-    await drafts('put',{id:startKey(selection),evidence:note,selection,name:place,until:result.until,kit:true,edit:edit?.id,revision:edit?.rev}).catch(()=>{})
+    const item={id:startKey(selection),evidence:note,selection,name,until:result.until,kit:true,edit:edit?.id,revision:edit?.rev}
+    if(model.room){
+      const {house,entrance,place:{id,draft,rev}}=model.room
+      item.room={id,draft,rev,house,entrance}
+    }
+    await drafts('put',item).catch(()=>{})
     if(!present())return
     save()
-    panel('Build Kit · '+place,'Your kit is ready')
-    paragraph('Attach only this ZIP in '+selected+'. START.md contains the brief. Upload “'+kitNames(place).package+'” here.')
-    paragraph((zip.byteLength/1000000).toFixed(1)+' MB · Offline game included. The kit supports local desktop and touch checks.','br-kit-note')
-    paragraph(result.until>result.now?'Aim to publish by '+deadline+' local time. The notice lasts 24 hours and gives everyone the same chance to publish first.':
-      'Your original notice expired on '+deadline+'. Your draft is still available and you can still publish if the spot is free.','br-box')
-    if(result.also)paragraph('Another builder has an overlapping notice until '+when(result.also)+'.','br-box br-warn')
-    if(map.lookup==='unavailable')paragraph('Coordinates only · geometry lookup failed. Verify the layout independently. The starter is marked approximate.')
-    else if(map.sparse)paragraph((map.remoteUnavailable?'Remote geometry unavailable. The kit contains a limited local extract. ':map.lookup==='installed'?'Only the existing side of this join is surveyed. ':'The map returned limited geometry here. ')+'The starter is marked approximate. Playability and join checks still apply.')
-    else if(map.lookup==='openfreemap')paragraph('Map references from OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors.')
-    else if(map.lookup==='regional')paragraph('Malmö OSM snapshot · widths, façades and planting are estimates.')
-    else if(map.lookup==='local')paragraph('Bundled OpenStreetMap extract. Verify current conditions independently.')
-    command('Upload package',()=>fileChooser({selection}),true)
-    command('Download kit again',save)
-    command('Back to map',closePanel)
+    model.stage='downloaded'
+    model.success={filename,engine,save,result}
+    render();focusSite()
+  }catch(e){
+    if(present())issue((e.message||'The kit service did not respond.')+' Your selection is unchanged. Retry the download.')
+  }finally{
+    if(here(id)){
+      if(button.isConnected){button.textContent=normal;icon(button,'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5')}
+      model.busy=false;model.controller.invalidate()
+      el('sheetContent').inert=false;el('uploadBuild').disabled=false
+    }
   }
-  const present=()=>panelId===ownerPanel&&el('buildPanel').open
-  async function check(){
-    if(running||!present())return
-    el('buildCommands').replaceChildren()
-    command('Cancel',closePanel)
-    report.textContent='Checking references…'
-    report.setAttribute('aria-busy','true')
-    try{
-      const [ctx,earth]=await Promise.all([
-        site.city?context():null,globe().catch(()=>emptyEarth)])
-      if(!present())return
-      reference=await collectMap(site,atlas,ctx,model.live,earth.places,earth.extracts)
-      if(!present())return
-      const audit=evidence(site,reference)
-      showEvidence(report,audit)
-      el('buildCommands').replaceChildren()
-      if(audit.status==='unavailable'){
-        command('Retry geometry',check,true)
-        command('Use coordinates only',()=>create(!!warning))
-      }else command(warning?'Download anyway':'Download kit',()=>create(!!warning),true)
-      command('Cancel',closePanel)
-    }catch{
-      if(!present())return
-      report.textContent='Geometry check unavailable. Your pin and footprint are unchanged.'
-      el('buildCommands').replaceChildren()
-      command('Retry geometry',check,true)
-      command('Back to map',closePanel)
-    }finally{report.removeAttribute('aria-busy')}
-  }
-  await check()
+}
+function hideFind(){
+  el('findPanel').hidden=true
+  el('findAddress').blur()
+  el('findAddress').value=''
 }
 function gotoSearch(q){
-  el('findResults').hidden=true
-  el('findAddress').value='';el('findAddress').blur()
-  if(q.place)return showPlace(q.place)
-  if(q.city){model.controller.fit(q.city);return clearPin()}
-  selectionAt({ll:q.ll})
+  if(q.poi)return handle(q)
+  if(q.city)return region(q.city)
+  if(q.place||q.stop||q.selection)return handle(q.stop||q.place?q:{row:q})
+  return handle({ll:q.ll,name:q.exact?'':q.label})
 }
 function find(){
   const target=el('findResults'),input=el('findAddress')
-  if(!model.lookup)return
-  const options=model.lookup.find(input.value,model.live)
-  target.replaceChildren();target.hidden=!input.value
+  el('findPanel').hidden=false
+  const query=input.value.trim()
+  const options=query?model.lookup.find(query,model.live,model.openKeys,model.landmarks):
+    model.landmarks.filter(q=>q.stop.cityKey===(model.viewRegion||model.region)).slice(0,4)
+  if(query.length>=3&&!options[0]?.exact){
+    const city=model.viewRegion||model.region
+    const hits=(model.opportunities||[]).filter(q=>q.search.includes(query.toLowerCase()))
+      .sort((a,b)=>Number(b.row.city===city)-Number(a.row.city===city))
+    options.splice(Math.min(2,options.length),0,...hits.slice(0,4))
+    options.length=Math.min(8,options.length)
+  }
+  target.replaceChildren()
   for(const q of options){
     const b=btn(target,q.label,()=>gotoSearch(q),'br-result')
-    if(q.place||q.selection)node(b,'small',q.place?'Shared · '+short(q.place):modes[q.selection.kind])
+    const kind=q.selection?.kind
+    const text=q.poi?q.sub:q.stop?'Playable · '+cityNames[q.stop.cityKey]:q.place?'Shared · '+short(q.place):
+      kind==='interior'?'Building':kind==='extension'?'Street end':q.exact?'Map pin':q.city?'City':''
+    if(text)node(b,'small',text)
   }
-  if(!options.length&&input.value)node(target,'p','Try a nearby city, a map point or latitude, longitude.')
+  if(!options.length&&query)node(target,'p','Try a nearby place or latitude, longitude.')
+  if(!query)node(target,'p','Search by place or latitude, longitude.')
   return options
 }
-let release=()=>{},active,draft,openToken=0
-export function bindStudio(cancel){
+function region(city){
+  hideFind();dismiss(false)
+  model.region=city
+  if(city==='world')model.controller.showWorld()
+  else model.controller.fit(city)
+}
+export function bindStudio(cancel,gameplay){
+  model.gameplay=gameplay
   release=cancel
   const modal=el('creatorMap')
-  const back=()=>{modal.close();el('expandMap').setAttribute('aria-expanded','false')}
-  el('creatorBack').onclick=back
-  modal.addEventListener('close',()=>{openToken++;
+  modal.addEventListener('cancel',e=>{e.preventDefault();back()})
+  modal.addEventListener('close',()=>{
+    openToken++;selectionId++
     const done=model.returnView;model.returnView=null
     model.controller?.unmount()
+    reset('browse')
     done?.()
-    el('expandMap').setAttribute('aria-expanded','false')})
-  // Keep the walk map underneath intact. Escape closes one layer at a time.
-  for(const id of ['creatorMap','buildPanel'])el(id).addEventListener('keydown',e=>e.stopPropagation())
+    el('expandMap').setAttribute('aria-expanded','false')
+    el('globe').setAttribute('aria-expanded','false')
+  })
+  for(const id of ['creatorMap','buildPanel'])el(id).addEventListener('keydown',e=>{
+    e.stopPropagation()
+    if(id==='creatorMap'&&mapShortcut(e)){e.preventDefault();modal.close()}
+  })
+  el('creatorBack').onclick=back
+  // The cross clears just the card for a closer look at neighbouring roofs.
+  // The navigation chevron still restores the original map and selection.
+  el('closeSheet').onclick=()=>dismiss(false)
   el('closeBuildPanel').onclick=closePanel
-  el('buildList').onclick=()=>showDrafts().catch(e=>issue(e.message))
-  el('allBuilds').onclick=()=>sharedPlaces().catch(e=>issue(e.message))
-  el('findAddress').oninput=find
+  el('buildList').onclick=()=>{hideFind();showDrafts().catch(e=>issue(e.message))}
+  el('allBuilds').onclick=()=>{hideFind();sharedPlaces().catch(e=>issue(e.message))}
+  el('findAddress').oninput=el('findAddress').onfocus=find
   el('siteSearch').onsubmit=e=>{e.preventDefault();const hits=find();if(hits?.length)gotoSearch(hits[0])}
-  modal.addEventListener('pointerdown',e=>{if(!e.target.closest('#siteSearch'))el('findResults').hidden=true})
-  for(const id of ['malmo','stockholm'])el(id==='malmo'?'atlasMalmo':'atlasStockholm').onclick=()=>{
-    if(!model.controller)return
-    model.controller.fit(id);clearPin()
-  }
-  el('atlasWorld').onclick=()=>{model.controller?.showWorld();clearPin()}
+  modal.addEventListener('pointerdown',e=>{if(!e.target.closest('#siteSearch'))hideFind()})
+  for(const id of ['Malmo','Stockholm','World'])el('atlas'+id).onclick=()=>region(id.toLowerCase())
   el('atlasPlus').onclick=()=>model.controller?.zoom(.5)
   el('atlasMinus').onclick=()=>model.controller?.zoom(2)
-  for(const b of document.querySelectorAll('[data-create]'))b.onclick=()=>{
-    if(model.stage==='choose'&&model.point)chooseType(b.dataset.create)
-  }
-  el('atlasCoordinates').onclick=coordinates
-  el('kitButton').onclick=()=>{
-    if(model.ready&&model.site)setupKit(model.atlas,model.site.selection,model.name,model.published).catch(e=>issue(e.message))
-  }
   el('uploadBuild').onclick=()=>fileChooser()
   el('buildBadge').onclick=()=>{
     if(!active)return
     release()
     if(active.draft&&draft)review(draft)
-    else published(active)
+    else publishedInfo(active)
   }
 }
 export function identify(place,pending){
@@ -727,7 +1035,7 @@ export function afterStart(){
   if(params.get('publish')==='1'&&draftId&&draft&&active?.draft){
     review(draft)
     if(world.signed&&!world.profile)publish(draft)
-  }else if(active&&!active.draft&&params.get('saved')==='1')published(active,true)
+  }else if(active&&!active.draft&&params.get('saved')==='1')publishedInfo(active,true)
   else if(guestPreview()&&['fix','fault','overlap'].includes(params.get('trial')))trial(params.get('trial')).catch(e=>issue(e.message))
   else if(params.has('create'))openStudio({mode:params.get('create'),door:params.get('door')?{slot:params.get('door')}:null})
   if(params.has('publish')||params.has('saved')){
@@ -761,75 +1069,106 @@ async function trial(test){
   command('Back to map',closePanel)
 }
 export function studioOpen(){return el('creatorMap').open||el('buildPanel').open}
-// The catalog depends on the shared DB. Neither the drawing surface nor
-// selecting coordinates depends on that request, network tiles, or a login.
-function loadStudio({door,showActive=false}={}){
+// Load the public surface independently of the publish catalog. A failed
+// request never turns protected land into an empty location.
+async function loadStudio(options={}){
   const token=++openToken
   const same=()=>el('creatorMap').open&&token===openToken
   model.pending=true;model.problem='';model.ready=false
-  const c=model.controller
-  render()
+  updateState()
+  const controller=model.controller
   const base=globe().then(earth=>{
     if(!same())return
-    model.earth=earth;model.lookup=lookup(model.atlas,earth.places);c.invalidate()
-  }).catch(()=>{}) // coordinate mode is usable even without the bundled atlas
-  context().then(data=>{if(same()){model.context=data;c.invalidate()}}).catch(()=>{
-    // Detailed reference geometry is mandatory for a city kit. The kit
-    // retries it explicitly, without discarding the selected door or joins.
-    if(same()){model.context=null;c.invalidate()}
-  })
+    model.earth=earth;model.lookup=lookup(model.atlas,earth.places)
+    if(!el('findPanel').hidden)find()
+    controller.invalidate()
+  }).catch(()=>{})
+  const data=context().then(value=>{if(same())model.context=value})
   const registry=pack('registry').then(atlas=>{
     if(!same())return
     if(!atlas?.cities?.malmo||!atlas.cities.stockholm||!atlas.pin)throw Error('Missing boundary registry')
-    model.atlas=atlas;model.lookup=lookup(atlas,model.earth.places);c.invalidate()
+    model.atlas=atlas
+    if(model.autoFit&&!model.queue&&model.stage==='browse'&&model.region!=='world')controller.fit(model.region,false)
+    controller.invalidate()
   })
-  const catalog=listPlaces().then(result=>{
+  // A busy first frame on a slow device can consume the short API
+  // deadline. Retry the idempotent read once after the map has loaded.
+  const catalog=listPlaces().catch(async e=>{
+    if(e.name!=='TimeoutError'||!same())throw e
+    await Promise.allSettled([registry,data])
+    if(!same())throw e
+    return listPlaces()
+  }).then(result=>{
     if(!same())return
     if(!Array.isArray(result?.places)||!Array.isArray(result.notices))throw Error('Missing shared catalog')
-    model.live=result.places;model.notices=result.notices;c.invalidate()
+    model.live=result.places;model.notices=result.notices
   })
-  return Promise.allSettled([registry,catalog,base]).then(([reg,cat])=>{
-    if(!same())return
-    model.pending=false
-    if(reg.status==='rejected'||cat.status==='rejected'){
-      model.problem=(reg.status==='rejected'?'Playable boundaries unavailable.':'Shared build check unavailable.')+
-        ' Keep placing your pin and retry before export.'
-      el('retryServices').onclick=()=>loadStudio({door,showActive})
-      return render()
+  const [reg,cat,ctx]=await Promise.allSettled([registry,catalog,data,base])
+  if(!same())return
+  model.pending=model.autoFit=false
+  if(reg.status==='rejected'||cat.status==='rejected'||ctx.status==='rejected'){
+    model.problem=reg.status==='rejected'?'Playable boundaries unavailable.':
+      cat.status==='rejected'?'Shared build check unavailable.':'Building outlines unavailable.'
+    if(reg.status==='fulfilled'){
+      if(cat.status==='rejected')model.live=model.notices=[]
+      model.lookup=lookup(model.atlas,model.earth.places)
+      refreshIndex(false)
     }
-    model.ready=true
-    if(model.request)return chooseType(model.request)
-    if(model.stage==='place'){
-      if(door)return select({kind:'interior',city:'malmo',key:door.slot})
-      const shared=showActive&&model.live.find(p=>p.id===active?.id)
-      if(shared)return showPlace(shared)
+    el('retryServices').onclick=()=>loadStudio(options)
+    return render()
+  }
+  model.ready=true
+  model.lookup=lookup(model.atlas,model.earth.places)
+  refreshIndex()
+  if(!el('findPanel').hidden)find()
+  updateState()
+  if(model.queue)return selectionAt(model.queue)
+  if(model.stage==='play'&&!model.published)return selectionAt({ll:model.point,stop:model.stop})
+  if(options.existing)return select(options.existing.selection,options.existing.name)
+  if(options.door){
+    if(options.door.placeRoof){
+      const room=streetInterior(options.door)
+      try{
+        if(!room)throw Error('This door is unavailable.')
+        const edit=interiorEdit(room,model.live)
+        return await select(room.pkg.selection,room.pkg.name,edit,room)
+      }catch(error){
+        el('creatorMap').close()
+        panel('Build true interior',options.door.label)
+        paragraph(error.message)
+        command('Back to game',closePanel,true)
+        return
+      }
     }
-    render()
-  })
+    const target=model.buildings.byDoor.get(options.door.slot)
+    if(target)return select(target.selection)
+  }
+  if(options.showActive){
+    const shared=model.live.find(p=>p.id===active?.id)
+    if(shared)return showPlace(shared)
+  }
+  render()
 }
-export async function openStudio({ll,door,city,mode,point,size,scale,viewport,pin,onReturn}={}){
+export async function openStudio({ll,door,city,mode,point,scale,viewport,pin,onReturn,existing}={}){
   const modal=el('creatorMap')
   if(!modal)return
   release()
   if(!modal.open)modal.showModal()
+  el('globe').setAttribute('aria-expanded','true')
   el('expandMap').setAttribute('aria-expanded','true')
-  el('findAddress').value='';el('findResults').hidden=true
-  event('expand')
-  const c=model.controller??=chart(el('plan'),model,selectionAt)
+  hideFind()
+  const controller=model.controller??=chart(el('plan'),model,handle)
   model.pin=pin||freshPin()
-  model.returnView=onReturn
-  c.mount(viewport)
-  resetStep(model.point?'pin':'place')
-  if(viewport){
-    // The same Viewport already has the correct centre and scale. Changing
-    // the drawer dimensions may crop the view, never recenter on a polygon.
-    render()
-  }else if(point){
-    if(permittedSize.includes(size))model.size=size
-    selectionAt({ll:point})
-  }
-  else if(ll)c.go(ll,scale||2.1)
-  else if(mode==='area')c.showWorld()
-  else c.fit(city||'malmo')
-  await loadStudio({door,showActive:!!active&&!active.draft&&!ll&&!city&&!mode&&!viewport})
+  const at=point||pin?.point
+  reset('browse')
+  model.saved=null;model.region=city||'malmo';model.startedBuild=false;model.problem=''
+  model.ready=false;model.returnView=onReturn
+  controller.mount(viewport)
+  render()
+  model.autoFit=!viewport&&!ll&&!at
+  if(!viewport&&ll)controller.go(ll,scale||2.1,false)
+  else if(!viewport&&mode==='area'&&!at){model.region='world';controller.showWorld(false)}
+  else if(!viewport)controller.fit(model.region,false)
+  if(at)handle({ll:at})
+  await loadStudio({door,existing,showActive:!!active&&!active.draft&&!ll&&!city&&!mode&&!viewport})
 }

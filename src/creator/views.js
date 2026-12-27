@@ -66,13 +66,16 @@ export function draftViews(asset,{player,camera,renderer,drawPeople,outside,room
 
 // All commands here are private test controls. They run the game loop and
 // report state. Only real input handlers can dispatch an action.
-export function inspectionTools(asset,{camera,player,renderer,run,status,mark}){
+export function inspectionTools(asset,{camera,player,renderer,run,status,mark,interiors=()=>[]}){
   const round=v=>Math.round(v*1000)/1000
   function state(){
     const s=status(),[x,z]=s.inside?[player.x,player.z]:asset.here(player.x,player.z)
     const gl=renderer.info,local=[round(x),round(z)]
     const props=asset.street?.props||[]
-    return {...s,broken:props.filter(p=>p.broken).map(p=>p.creatorId),tagged:props.filter(p=>p.tag).map(p=>p.creatorId),local,level:round(player.level||0),heading:round(camera.rotation.y-asset.angle),
+    return {...s,walkIn:!!s.building,storey:s.building?.level??null,
+      openDoors:s.building?.doors.filter(d=>d.open).length??null,
+      brokenPanels:s.building?.damage.broken??null,
+      broken:props.filter(p=>p.broken).map(p=>p.creatorId),tagged:props.filter(p=>p.tag).map(p=>p.creatorId),local,level:round(player.level||0),heading:round(camera.rotation.y-asset.angle),
       calls:gl.render.calls,triangles:gl.render.triangles,materials:gl.programs?.length,textures:gl.memory.textures,
       geometries:gl.memory.geometries,transform:camera.matrixWorld.elements,fov:camera.fov,
       dimensions:[renderer.domElement.width,renderer.domElement.height],
@@ -90,7 +93,7 @@ export function inspectionTools(asset,{camera,player,renderer,run,status,mark}){
   }
   function start(point,paint=true){
     const s=status()
-    if(s.inside||s.roof||s.phase!=='foot'||s.seat||s.busy)throw Error('Choose a street mark while standing free on foot. Wait for the action to finish or stand up first.')
+    if(s.inside||s.building||s.roof||s.phase!=='foot'||s.seat||s.busy)throw Error('Choose a street mark while standing free on foot. Wait for the action to finish or stand up first.')
     if(!Array.isArray(point)||![3,4].includes(point.length)||!point.every(Number.isFinite))throw Error('Use X Z yaw [pitch].')
     const [u,v,yaw,pitch=.12]=point,[x,z]=asset.world(u,v)
     if(!asset.contains(x,z)||asset.clear(x,z)===false)throw Error('Blocked camera mark at '+u+', '+v)
@@ -102,7 +105,7 @@ export function inspectionTools(asset,{camera,player,renderer,run,status,mark}){
     return {bounds:asset.site.bounds,links:graph?.links,roofDetails:graph?.details.features.map(({id,on,kind,box,solid})=>({id,on,kind,ring:box.ring,solid})),guards:graph&&exposedEdges(graph).map(({from,to,row,hole})=>({from,to,deck:row.id,hole})),doors:(asset.street?.doors||[]).map(d=>({door:d.slot,at:asset.here(d.x,d.z),approach:asset.here(d.x+d.nx*1.6,d.z+d.nz*1.6)})),
       cityProps:(asset.street?.props||[]).map(b=>({id:b.creatorId,at:asset.here(b.x,b.z),broken:b.broken,tagged:!!b.tag,occupied:!!b.taken})),
       active:asset.actors.map(o=>({id:o.o.id,at:asset.here(o.x,o.z),broken:!!o.broken,light:!!o.light})),
-      context:asset.street?.report?.(),blocks:asset.blocks.filter(b=>!b.broken).map(({x,z,w,d,h,id,ring,holes})=>({id,x,z,w,d,h,ring,holes}))}
+      interiors:interiors(),context:asset.street?.report?.(),blocks:asset.blocks.filter(b=>!b.broken).map(({x,z,w,d,h,id,ring,holes})=>({id,x,z,w,d,h,ring,holes}))}
   }
   function look(yaw,pitch=.12){
     if(!Number.isFinite(yaw)||!Number.isFinite(pitch))throw Error('Use yaw and pitch in radians.')

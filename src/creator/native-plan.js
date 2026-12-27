@@ -1,7 +1,7 @@
 // An editable starting plan, never a claim about an unobserved street.
 // Every placement is on a source line or explicitly marked as inferred.
 import {contours,identify,plannedHouses} from './survey.js'
-import {checkPackage,districtFormat,currentFormat,streetLimits,threshold,approach,continuation,partyWall} from './contract.js'
+import {blockIntervals,areaOf,starterChecks,districtFormat,currentFormat,budgetsFor,threshold,approach,continuation,partyWall,occupancyVersion} from './contract.js'
 import {section,streetWidth,footStreet,planWidth} from './street-plan.js'
 import {local} from './site.js'
 import {clipped,roundMetric as round} from './reference.js'
@@ -33,14 +33,19 @@ export function nativePlan(site,map,name,coverage={},version=3){
       ['gravel','fine_gravel','ground','unpaved'].includes(surf)?'gravel':
       ['bricks','brick'].includes(surf)?'brick':surf==='concrete'?'concrete':
       surf==='paving_stones'||foot&&surf!=='asphalt'?'pavement':'road'
-    lines.push({strip:[...segment.flat(),w],finish,foot,ref,id})
+    for(const ends of blockIntervals(site.outline,...segment)){
+      if(length(ends.flat())>=2)lines.push({strip:[...ends.flat(),w],finish,foot,ref,id})
+    }
   }
   if(ext){
     for(const j of site.joins.filter(j=>j.kind==='road')){
       const center=continuation(j)
-      lane(center,[center[0]+j.dx*50,center[1]+j.dz*50],j.width)
+      const reach=site.outline&&map.vectors?.length?6:50
+      lane(center,[center[0]+j.dx*reach,center[1]+j.dz*reach],j.width)
     }
-  }else if(map.lookup!=='unavailable')for(const [i,row] of (map.vectors||[]).entries()){
+  }
+  const joins=lines.length
+  if((!ext||site.outline)&&map.lookup!=='unavailable')for(const [i,row] of (map.vectors||[]).entries()){
     const path=row.points||row.lonLat?.map(q=>point(local(site.geo,q)))
     if(!path?.length)continue
     if(row.geometry==='street centreline'&&!row.tags?.brunnel){
@@ -64,13 +69,14 @@ export function nativePlan(site,map,name,coverage={},version=3){
       rows.push({i,shell})
     }
   }
-  const paths=lines.sort((a,b)=>length(b.strip)-length(a.strip)).slice(0,32)
+  const caps=budgetsFor(site,currentFormat)
+  const paths=lines.slice(0,joins).concat(lines.slice(joins).sort((a,b)=>length(b.strip)-length(a.strip))).slice(0,caps.segments||32)
   const lanes=paths.map(p=>p.strip)
-  if(!ext&&version===3)({rows,skipped,outlines}=plannedHouses(site,map,paths,coverage))
+  if((!ext||site.outline)&&version===3)({rows,skipped,outlines}=plannedHouses(site,map,paths,coverage))
   // Estimate the base from mapped cover. A large city block should not
   // be surrounded by grass just because the survey has no surface tags.
   // Leave the residential and legacy defaults alone.
-  const dense=!ext&&version===3&&paths.length&&rows.reduce((n,q)=>n+q.rank,0)>(r-l)*(b-t)*.33
+  const dense=!ext&&version===3&&paths.length&&rows.reduce((n,q)=>n+q.rank,0)>(site.outline?areaOf(site.outline):(r-l)*(b-t))*.33
   const hard=ext||dense||version===3&&paths.length>0&&paths.every(q=>q.foot)
   const pkg={...original,format:version===3?currentFormat:districtFormat,street:{version,ground:hard?'pavement':'lawn',lanes,houses:[]},
     objects:[],meshes:[],credit:'© OpenStreetMap contributors (ODbL 1.0) · Estimate only. Review omitted outlines, all finishes, storeys, openings, planting and street activity.'}
@@ -78,22 +84,35 @@ export function nativePlan(site,map,name,coverage={},version=3){
   if(paths.some(p=>p.finish!=='road'))pkg.street.paving=paths.map(p=>p.finish)
   // Validate through the actual checker. During assembly an otherwise
   // valid shell can temporarily lack its first usable doorway or resident.
+  // Transient geometry trials have no live placements. The returned kit,
+  // upload and publication all run the complete checker.
+  const check=starterChecks(site,true)
   let fault=''
   function valid(partial=false){
-    try{checkPackage(pkg,site,false);return true}
+    try{check(pkg);return true}
     catch(e){fault=e.message;return partial&&e.message.startsWith('Give the player a reachable activity')}
   }
   const houses=pkg.street.houses
   const spawn=!ext&&lanes.length?approach(site,lanes[0]):site.spawn
-  for(const {i,shell,over=[],info} of rows){
-    if(houses.length>=(version===3?streetLimits[site.kind].frontages:12)){skipped.push(i);if(info)info.conflict='Frontage budget';continue}
+  const ready=[]
+  // Reserve the entire street first. A temporarily accessible side door
+  // must never cost us the attached wing filling that space later.
+  for(const row of rows){
+    const {i,shell,info,linked=[]}=row
+    if(site.outline&&rows.length>7&&!shell.skin){
+      shell.skin='brick';shell.roof='flat'
+      shell.height??=shell.levels*3.4
+      info.inferred='Shared envelope. Check roof form, finish and height against the local evidence.'
+    }
+    if(houses.length>=(version===3?caps.frontages:12)){skipped.push(i);if(info)info.conflict='Frontage budget';continue}
     houses.push(shell)
     if(!valid(true)){
       houses.pop();skipped.push(i)
       if(info)info.conflict=fault
       continue
     }
-    if(info){info.status='retained';info.house=houses.length-1}
+    if(info)for(const part of [info,...linked]){part.status='retained';part.house=houses.length-1}
+    ready.push(row)
     const full=h=>h.front||h.ring.map((_,j)=>j)
     for(const h of houses.slice(0,-1)){
       const hide=(p,q)=>{
@@ -103,6 +122,8 @@ export function nativePlan(site,map,name,coverage={},version=3){
       }
       hide(h,shell);hide(shell,h)
     }
+  }
+  for(const {shell,over=[],info} of ready){
     const choices=shell.ring.map((_,j)=>{
       const {x,z,nx,nz,length}=threshold(shell.ring,[j,.5])
       const dist=(u,v)=>lanes.length?min(...lanes.map(line=>nearest(u,v,line))):hypot(spawn[0]-u,spawn[1]-v)
@@ -113,6 +134,7 @@ export function nativePlan(site,map,name,coverage={},version=3){
       if(valid())break
       delete shell.entry
     }
+    if(version===3&&shell.entry&&shell.id)shell.occupancy={version:occupancyVersion}
     if(version===3&&shell.entry&&shell.skin){
       shell.terrace='roof'
       if(!valid()){delete shell.terrace;info.roofGap=fault}
@@ -193,8 +215,8 @@ export function nativePlan(site,map,name,coverage={},version=3){
     find:for(let z=t+1;z<b-1;z+=step)for(let x=l+1;x<r-1;x+=step)
       if(add('neighbour','walker',[x,z]))break find
   }
-  Object.assign(coverage,{sourceOutlines:outlines,modeledOutlines:houses.length,omittedVectorIndices:skipped,
+  Object.assign(coverage,{sourceOutlines:outlines,modeledOutlines:coverage.inventory?.filter(s=>s.status==='retained').length??houses.length,omittedVectorIndices:skipped,
     omittedSegments:lines.length-lanes.length,note:ext?'Only the protected route is verified. Continuation past its lip is inferred.':
-    'Rings may be clipped at the claim. Preserve source points. Review all inferred finishes, access, people, vegetation and road widths. A missing outline never establishes an empty lot.'})
+    (site.outline?'Keep each complete surveyed building and both street faces. ':'Rings may be clipped at the claim. ')+'Preserve source points. Review all inferred finishes, access, people, vegetation and road widths. A missing outline never establishes an empty lot.'})
   return pkg
 }

@@ -1,6 +1,6 @@
 // Files generated here exercise the real upload format and real validator.
 // Preview examples are credited separately and never enter analytics.
-import {format} from './contract.js'
+import {format,occupancyVersion} from './contract.js'
 export const sampleSelections={
   'pildammsvagen':{kind:'extension',city:'malmo',key:'17'},
   'garden-radio':{kind:'infill',city:'malmo',key:'-203_-5'},
@@ -69,6 +69,37 @@ export function template(site,title=site.label){
     joins:site.joins.map(j=>({...j})),meshes:shapes,objects}
 }
 
+// One continuous wing, two ordinary entrances and a third with a local
+// authored room. Use the existing room mesh and action vocabulary.
+export function wingTrace(){
+  // Door movement uses the live controller. A mark sets a street start,
+  // never skips a sill. Both keyboard and touch follow the same route.
+  return [
+    ['mark',0,6.6,0,.12],['expect','primary','Open door'],['primary'],['wait',18],
+    ['expect','primary','Close door'],['forward',18],['expect','walkIn',true],
+    ['expect','storey',0],['expect','openDoors',1],['shot'],
+    ['reverse',32],['expect','walkIn',false],['mark',5,6.72,0,.12],
+    ['expect','alternate','Strike door'],['alternate'],['wait',47],
+    ['alternate'],['wait',47],['forward',18],['expect','walkIn',true],
+    ['expect','openDoors',2],['expect','brokenPanels',1],['shot'],
+    ['reverse',32],['expect','walkIn',false],['mark',-9.72,-2.5,-1.57079633,.12],
+    ['primary'],['wait',24],['expect','inside',true],['exit'],['wait',12],
+    ['expect','inside',false],['reset'],['wait',16],['expect','walkIn',false]
+  ]
+}
+
+export function wing(recipe){
+  recipe.credit='Fictional practice hall · approximate game layout only. No surveyed access or publication.'
+  recipe.street={version:3,ground:'pavement',lanes:[],houses:[
+    {id:'west-hall',ring:[[-8,-10],[8,-10],[8,5],[-8,5]],wall:'brick',roof:'flat',levels:3,
+      height:10.2,style:'modern',terrace:'roof',doors:[[2,.5],[2,.1875],[3,.5]],
+      occupancy:{version:occupancyVersion,roof:true,lift:true,damage:true,rooms:[
+        {entrance:2,meshes:shapes,objects:[{id:'receiver',mesh:'radio',x:1.68,z:.22,turn:0,
+          primary:act('Tune the radio','chime','The tuner finds a local frequency.')}]}]}}]}
+  recipe.objects=[{id:'resident',mesh:'br/walker@1',x:-5,z:9,turn:0,to:[-11,9],outfit:7}]
+  recipe.meshes=[]
+}
+
 // Small deterministic demo for both kit users and browser regression
 // tests. Unrelated to the selected site and never published or placed
 // in a starter. All actions run through the regular input bindings.
@@ -121,4 +152,22 @@ export function rehearsal(touch){
     ['reverse',touch?9:18],check('alternate','Return to lobby'),['alternate'],['wait',26],
     check('inside',true),['exit'],['wait',8],check('inside',false),['reset'],['wait',37],check('broken',[]),check('tagged',[]))
   return steps
+}
+
+// A synthetic eligibility exercise, never part of a generated starter.
+export function waterfront(recipe){
+  const ring=(x,z,u,v)=>[[x,z],[u,z],[u,v],[x,v]]
+  recipe.credit='Fictional practice quay · no surveyed geography. Do not publish.'
+  recipe.street={version:3,ground:'cobble',lanes:[[-58,-5,58,-5,9],[-58,32,58,32,6]],
+    houses:[{id:'arcade',ring:ring(-12,4,12,24),height:9.9,levels:3,entry:[1,.5],
+      wall:'brick',roof:'flat',style:'masonry'}],
+    patches:[{surface:'water',ring:ring(-60,-60,60,-20)}]}
+  recipe.objects=[]
+  recipe.meshes=[]
+  recipe.play={version:1,
+    shops:[{id:'supply',kind:'equipment',house:'arcade',entrance:0}],
+    vehicles:[{id:'utility',kind:'van',x:10,z:32,turn:0},{id:'wet',kind:'jetski',x:-10,z:-21.65,turn:0}],
+    props:[{id:'ball',kind:'football',x:-10,z:1,turn:0}],
+    items:[{id:'hook',kind:'grapple',x:-1,z:1}],
+    activities:[{id:'courier',kind:'delivery',points:[[-47,-5],[0,-5],[47,-5]]}]}
 }

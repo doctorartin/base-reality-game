@@ -1,4 +1,6 @@
-// One canvas, Mercator viewport and pin. Switching tools changes the controls and overlays.
+// One map for play, building selection, street extensions and kit handoff.
+import {playSymbols} from '../play/symbols.js'
+import {blockHandles} from './area-controls.js'
 import {streetTiles} from './street-tiles.js'
 import {regionalScene,regionAt,regionalMatches,exactCoordinates} from './reference.js'
 import {regionalLayer} from '../map-layers.js'
@@ -7,8 +9,9 @@ import neighbourhoods from '../city-maps.gz'
 import towns from '../places.gz'
 import capitals from '../capitals.json' with {type:'json'}
 import {Viewport} from '../viewport.js'
-import {buildingOf,pinRing} from './picker.js'
-import {cityNames,wrap,mDist,project,selectionKey,siteFor,atCity,intersectsPlace} from './site.js'
+import {pinRing} from './picker.js'
+import {bounds2} from './contours.js'
+import {cityNames,wrap,mDist,project,selectionKey,contains,delta,atCity,local} from './site.js'
 const inflate=b=>new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
 let earth,surveyed
 // Share the existing licensed extracts with the walk map. Do not fetch
@@ -29,12 +32,16 @@ function clip(row){
   }
   return cityCache.get(row)
 }
-const keyOf=s=>s?.kind?selectionKey(s):''
 const get=id=>document.getElementById(id)
 const rounded=(c,x,y,w,h,r,ink)=>{
   c.fillStyle=ink;c.beginPath();c.roundRect(x,y,w,h,r);c.fill()
 }
 const cityCentre={malmo:[12.9935,55.6062],stockholm:[18.0703,59.3277]}
+const priorities=['core','MMA-TURNING-TORSO','ebba','MMA-TRIANGELN','STO-SERGELS-TORG','STO-CENTRALSTATION','STO-SLUSSEN','STO-KARLAPLAN','STO-STADSHUSET']
+export function tagPriority(id){
+  const index=priorities.indexOf(id)
+  return index<0?15:index
+}
 const searchTerm=s=>s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().trim()
 const inside=(x,y,w,h,p=0)=>x>=-p&&y>=-p&&x<=w+p&&y<=h+p
 const coord=([lon,lat])=>lat.toFixed(7)+', '+lon.toFixed(7)
@@ -53,28 +60,27 @@ export function lookup(atlas,places){
       ll:project(c.geo,[d[1],d[2]]),label:d[0],selection:{city,key,kind:'interior'}})
     for(const [key,o] of Object.entries(c.extensions))marks.extension.push({
       ll:project(c.geo,o.o),label:c.connections[key].name||cityNames[city]+' · Street end',selection:{city,key,kind:'extension'}})
-    for(const [key,p] of Object.entries(c.pads))marks.infill.push({
-      ll:project(c.geo,p),label:cityNames[city]+' · Outdoor site',selection:{city,key,kind:'infill'}})
   }
   const database=[
     ...Object.entries(cityCentre).map(([city,ll])=>({city,ll,label:cityNames[city]})),
     ...marks.extension.filter(m=>!m.label.endsWith('end')),
-    ...compact(marks.interior.filter(m=>m.label!=='Malmö')),
+    ...compact(marks.interior.filter(m=>m.label!=='Malmö'&&!m.selection.key.startsWith('facade.'))),
     ...capitals.map(([,town,country,x,y])=>({label:town+' · '+country,ll:[x,y]})),
     ...places.map(([name,x,y,,country])=>({label:name+' · '+country,ll:[x,y]}))
   ].map(item=>({...item,terms:searchTerm(item.label)}))
   return {marks,
-    find(input,live){
+    find(input,live,available,landmarks=[]){
       const term=searchTerm(input)
       if(!term)return []
       const numeric=exactCoordinates(term)
       if(numeric)return [{label:'Coordinates · '+term,ll:numeric,exact:true}]
       const builds=live.filter(q=>!q.legacy&&searchTerm(q.name).includes(term)).map(item=>({label:item.name,ll:item.mark,place:item}))
-      const hits=database.filter(o=>o.terms.includes(term)).sort((a,b)=>a.terms.indexOf(term)-b.terms.indexOf(term))
+      const visits=landmarks.filter(m=>[m.label,...(m.stop.aliases||[])].some(label=>searchTerm(label).includes(term)))
+      const hits=database.filter(o=>o.terms.includes(term)&&(!o.selection||available?.has(selectionKey(o.selection)))).sort((a,b)=>a.terms.indexOf(term)-b.terms.indexOf(term))
       // Keep the exact, eligible doorway or street end above a less
       // specific road midpoint. The latter can be hundreds of metres away.
       const exact=hits.filter(o=>o.terms===term)
-      return compact([...builds,...exact,...regionalMatches(term),...hits]).slice(0,8)
+      return compact([...builds,...visits.filter(v=>searchTerm(v.label)===term),...exact,...visits,...regionalMatches(term),...hits]).slice(0,8)
     }
   }
 }
@@ -91,21 +97,24 @@ function border(c,ll,v,fill,stroke,w=1){
   if(p.some((q,i)=>i&&Math.abs(q[0]-p[i-1][0])>180/v.scale))return
   shape(c,p,fill,stroke,w)
 }
-function tag(c,x,y,label,bg='#153c37',fg='#ffffff'){
-  c.font='650 12px system-ui';c.textAlign='center';c.textBaseline='middle'
-  const w=Math.min(208,c.measureText(label).width+24)
-  c.save()
-  c.shadowColor='#172e3252';c.shadowBlur=10;c.shadowOffsetY=3
-  rounded(c,x-w/2,y-14,w,28,8,bg)
-  c.restore();c.fillStyle=fg;c.fillText(label,x,y,w-15)
-}
-function pin(c,x,y,color,picked=false){
-  c.save()
-  if(picked){c.fillStyle='#05847130';c.beginPath();c.arc(x,y,21,0,Math.PI*2);c.fill()}
-  c.fillStyle=color;c.strokeStyle='#fff';c.lineWidth=picked?2.75:1.75
-  c.beginPath();c.arc(x,y,picked?8:5.8,0,Math.PI*2);c.fill();c.stroke()
-  if(picked){c.fillStyle='white';c.beginPath();c.arc(x,y,2.4,0,Math.PI*2);c.fill()}
-  c.restore()
+export function placeLabel(model,ll){
+  const city=atCity(model.atlas,ll)
+  const ctx=model.context?.[city]
+  if(!ctx)return ''
+  let label='',distance=55
+  const p=local(model.atlas.cities[city].geo,ll)
+  const scan=(name,path)=>{
+    if(!name)return
+    for(let i=1;i<path.length;i++){
+      const [x,z]=path[i-1],dx=path[i][0]-x,dz=path[i][1]-z
+      const t=Math.max(0,Math.min(1,((p[0]-x)*dx+(p[1]-z)*dz)/(dx*dx+dz*dz||1)))
+      const d=Math.hypot(p[0]-x-t*dx,p[1]-z-t*dz)
+      if(d<distance){label=name;distance=d}
+    }
+  }
+  for(const [,name,path] of ctx.roads)scan(name,path)
+  if(!label)for(const [name,path] of ctx.streets||[])scan(name,path)
+  return label
 }
 function country(c,earth,v){
   c.fillStyle='#c2dfeb';c.fillRect(0,0,v.w,v.h)
@@ -141,10 +150,10 @@ function grid(c,v){
   c.font='500 11px system-ui';c.fillStyle='#526f69';c.textAlign='left';c.textBaseline='top'
   for(let y=v.h/2-49;y<v.h-50;y+=112)c.fillText(v.at([0,y])[1].toFixed(5)+'°',9,y)
 }
-function locationPin(c,x,y){
+function locationPin(c,x,y,color='#b63821'){
   c.save();c.translate(x,y)
   c.shadowColor='#05221855';c.shadowOffsetY=3;c.shadowBlur=6
-  c.fillStyle='#b63821';c.strokeStyle='white';c.lineWidth=2.4
+  c.fillStyle=color;c.strokeStyle='white';c.lineWidth=2.4
   c.beginPath();c.moveTo(0,1);c.bezierCurveTo(-4,-5,-14,-14,-14,-22)
   c.arc(0,-22,14,Math.PI,Math.PI*2);c.bezierCurveTo(14,-14,4,-5,0,1)
   c.closePath();c.fill();c.stroke()
@@ -160,7 +169,7 @@ function index(c){
     for(const [x,z] of path){l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,z);b=Math.max(b,z)}
     group[to].push({l,r,t,b,path,width,name})
   }
-  for(const [k,,,rings] of c.solids)add(k==='house'?'houses':k==='fixture'?'props':'water',rings[0])
+  for(const [k,,,rings] of c.solids)if(['house','fixture','basin','bank'].includes(k))add(k==='house'?'houses':k==='fixture'?'props':'water',rings[0])
   for(const [path] of c.banks)add('parks',path)
   for(const [w,n,p] of c.roads){add('roads',p,w);if(n)add('labels',p,w,n)}
   for(const [name,p] of c.streets)add('labels',p,3,name)
@@ -260,221 +269,382 @@ export function referenceMap(c,v,model,invalidate,settled){
     :frame.loading&&!frame.covered?'Loading streets…':''
   return {source,unavailable,status,failed:frame.failed,district}
 }
+// Keep just the geographic surface in the canvas. Pins that take an
+// action are actual keyboard- and touch-accessible buttons above it.
+const svgPaths={
+  plus:'M4 12h16M12 4v16',minus:'M4 12h16',
+  ...playSymbols,
+  door:'M4 21h16M6 20V4h12v16M6 4l8 3v13M11 13v1'
+}
+function mapButton(kind){
+  const button=document.createElement('button'),span=document.createElement('span')
+  button.type='button';button.className='map-'+kind;button.append(span)
+  if(svgPaths[kind]){
+    const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),s=document.createElementNS(ns,'path')
+    svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true')
+    s.setAttribute('d',svgPaths[kind]);svg.append(s);span.append(svg)
+  }
+  if(kind==='door')button.append(document.createElement('em'))
+  return button
+}
+const geometry=new WeakMap()
+function housePath(q){
+  if(geometry.has(q))return geometry.get(q)
+  const path=new Path2D()
+  for(const ring of q.rings){
+    path.moveTo(...ring[0])
+    for(let i=1;i<ring.length;i++)path.lineTo(...ring[i])
+    path.closePath()
+  }
+  geometry.set(q,path)
+  return path
+}
+function buildings(c,v,model,city){
+  const rows=model.buildings?.cities[city]
+  if(!rows||v.metres>12)return
+  const {geo}=model.atlas.cities[city]
+  const [x,z]=local(geo,v.center),a=project(geo,[x,z])
+  const [u,s]=v.project(a),[r,t]=v.project(project(geo,[x+1,z])),[p,b]=v.project(project(geo,[x,z+1]))
+  const rad=v.metres*Math.hypot(v.w,v.h)*.54+2
+  c.save();c.translate(u,s);c.transform(r-u,t-s,p-u,b-s,0,0);c.translate(-x,-z)
+  c.lineWidth=v.metres*(v.metres<1?1.1:.65)
+  const selected=model.drag?null:model.house
+  c.fillStyle=v.metres>4?'#b8b7a89c':'#d2cabe'
+  c.strokeStyle=v.metres>4?'#acae9d75':'#9f998d'
+  for(const q of rows){
+    const [l,h,r,b]=q.box
+    if(q===selected||l>x+rad||r<x-rad||h>z+rad||b<z-rad||v.metres>2&&q.area<v.metres*v.metres*1.1)continue
+    const path=housePath(q)
+    c.fill(path,'evenodd')
+    if(v.metres<3)c.stroke(path)
+  }
+  c.restore()
+}
+function highlight(c,v,model){
+  const {house,atlas,site}=model
+  if(house){
+    const frame=house.geo||atlas.cities[house.city].geo
+    c.beginPath()
+    for(const ring of house.rings){
+      c.moveTo(...v.project(project(frame,ring[0])))
+      for(const q of ring)c.lineTo(...v.project(project(frame,q)))
+      c.closePath()
+    }
+    const gold=(site?.entry||model.room)&&!model.published
+    c.fillStyle=gold?'#ffdc5cc7':'#6acb9d91';c.fill('evenodd')
+    c.lineWidth=4;c.strokeStyle='#fffef4d4';c.stroke()
+    c.lineWidth=2.3;c.strokeStyle=gold?'#e4aa02':'#057357';c.stroke()
+  }
+  if(site&&!site.entry&&!model.room&&!model.published){
+    border(c,site.ring,v,'#ffdb4e66','#fffff7',4)
+    border(c,site.ring,v,null,'#ecb316',2.4)
+    if(site.kind==='extension')
+      shape(c,(site.outline?site.outline.filter(p=>p[1]===0).map(p=>project(site.geo,p)):site.ring.slice(2))
+        .map(p=>v.project(p)),null,'#006955',3.3,true)
+  }
+}
 export function chart(canvas,model,pick){
-  const c=canvas.getContext('2d'),contacts=new Map()
-  let v,frame=0,down,handle,moved=false,visible=[],waitTiles=0
-  function go(p,m){
-    v.go([wrap(p[0]),p[1]],m);invalidate()
+  const c=canvas.getContext('2d'),contacts=new Map(),buttons=new Map()
+  const marks=get('placeMarks'),host=get('atlasMap'),modal=get('creatorMap'),sheet=get('mapSheet')
+  let v,frame=0,down,handle,moved=false,waitTiles=0,flight,clicked,restore
+  function layout(){
+    const mobile=!sheet.hidden&&sheet.offsetWidth>v.w*.85
+    const bottom=mobile?sheet.offsetHeight:0
+    const left=mobile||sheet.hidden?0:sheet.offsetLeft+sheet.offsetWidth
+    const px=bottom+'px'
+    if(modal.style.getPropertyValue('--sheet')!==px)modal.style.setProperty('--sheet',px)
+    const w=v.w-left,h=Math.max(85,v.h-bottom)
+    return {w,h,left,bottom,mid:[left+w/2,h/2]}
   }
-  function fit(city){
-    const area=model.atlas?.cities[city]
-    if(!area)return go(cityCentre[city],6)
-    const x=area.outline.map(p=>p[0]),z=area.outline.map(p=>p[1])
-    go(project(area.geo,[(Math.max(...x)+Math.min(...x))/2,(Math.max(...z)+Math.min(...z))/2]),
-      Math.max((Math.max(...x)-Math.min(...x))/v.w,(Math.max(...z)-Math.min(...z))/v.h)*1.24)
+  function stop(){flight=null;delete modal.dataset.flying}
+  // Interpolate logarithmic scale. A nearby tap stays visible throughout,
+  // even when zooming several orders of magnitude from the world view.
+  function go(p,m,smooth=true,offset=true){
+    if(!v)return
+    const end=new Viewport(v.w,v.h,p,m)
+    if(offset)end.move(1,layout().mid,end.mid)
+    const dx=wrap(end.x-v.x),dy=end.y-v.y
+    stop()
+    if(smooth&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      flight={x:v.x,y:v.y,scale:v.scale,ratio:end.scale/v.scale,dx,dy,start:performance.now(),
+        anchored:Math.hypot(dx,dy)/v.scale<Math.hypot(v.w,v.h)*1.8&&end.scale<v.scale}
+      modal.dataset.flying='true'
+    }else{v.x=end.x;v.y=end.y;v.scale=end.scale}
+    invalidate()
   }
-  const showWorld=()=>go([8,26],Infinity)
+  function fit(city,animate=true){
+    const a=model.atlas.cities[city]
+    if(!a)return go(cityCentre[city],6,animate)
+    const pts=a.outline.map(p=>project(a.geo,p)),[l,t,r,b]=bounds2(pts)
+    const scale=Math.max(mDist([l,t],[r,t])/Math.max(120,v.w-85),mDist([l,t],[l,b])/Math.max(100,v.h-146))
+    go([(l+r)/2,(t+b)/2],scale*1.03,animate,false)
+  }
+  function showWorld(smooth=true){go([10,27],Infinity,smooth,false)}
+  function frameSite(points,p,minSpan=74,animate=true){
+    if(!points?.length)return go(p,.4,animate)
+    const [l,t,r,b]=bounds2(points.map(q=>delta(p,q)))
+    const {w,h}=layout(),wide=(r-l),tall=(b-t)
+    const m=Math.max((wide+12)/Math.max(115,w-106),(tall+19)/Math.max(110,h-115),minSpan/Math.max(155,Math.min(w-78,h-65,465)))
+    go([p[0]+(l+r)/2/(111320*Math.cos(p[1]*Math.PI/180)),p[1]-(t+b)/2/111320],m,animate)
+  }
   function size(){
+    if(!v||!modal.open)return
     const {width:w,height:h}=canvas.getBoundingClientRect()
-    if(!w||!h)return false
-    const scale=Math.min(2,devicePixelRatio||1)
+    if(!w||!h)return
+    const ratio=Math.min(2,devicePixelRatio||1)
+    if(w!==v.w||h!==v.h)stop()
     v.size(w,h)
-    canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale)
-    c.setTransform(scale,0,0,scale,0,0)
-    invalidate();return true
+    if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){
+      canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio)
+    }
+    c.setTransform(ratio,0,0,ratio,0,0)
+    layout();invalidate()
   }
-  function invalidate(){if(!frame)frame=requestAnimationFrame(paint)}
+  function invalidate(){if(!frame)frame=requestAnimationFrame(()=>paint())}
+  function setMarkers(area){
+    const {w,h}=v,drawn=new Set(),occupied=[]
+    const put=(id,kind,ll,label,action,text='',force=false)=>{
+      const [x,y]=v.project(ll),wide=kind==='label'?Math.min(112,16+text.length*3.4):21
+      const labelMark=kind==='label'
+      const shift=labelMark?Math.max(wide+5,Math.min(w-wide-5,x))-x:0
+      // Landmarks can share a corner with a real street end. Place the
+      // caption on the free side, keeping both geographic anchors exact.
+      const below=labelMark&&model.stage==='browse'&&y<area.h-70&&model.marks?.extension.some(row=>{
+        const [u,s]=v.project(row.ll)
+        return s>25&&s<y-28&&s>y-68&&Math.abs(u-x-shift)<wide+23
+      })
+      const cy=labelMark?y+(below?17:-17):y
+      if(!force){
+        if(!inside(x,y,w,area.h,-9)||!labelMark&&(x<wide||x>w-wide)||y<(labelMark?44:14)||y>area.h-25||
+          area.left>0&&x<area.left+wide&&y>h-sheet.offsetHeight-60||x>w-65&&y>area.h-190)return false
+        if(occupied.some(([u,s,g,tag])=>Math.abs(u-x-shift)<wide+g+4&&Math.abs(s-cy)<(tag&&labelMark?41:44)))return false
+      }
+      occupied.push([x+shift,cy,wide,labelMark])
+      let button=buttons.get(id)
+      if(!button){button=mapButton(kind);marks.append(button);buttons.set(id,button)}
+      if(kind==='label'&&button.firstChild.textContent!==text)button.firstChild.textContent=text
+      if(kind==='door'){
+        if(id==='door')button.setAttribute('aria-current','location')
+        button.lastChild.hidden=!text
+        if(button.lastChild.textContent!==text)button.lastChild.textContent=text
+      }
+      if(labelMark){
+        button.style.setProperty('--shift',shift+'px')
+        button.classList.toggle('below',!!below)
+      }
+      button.style.left=x.toFixed(2)+'px';button.style.top=y.toFixed(2)+'px'
+      button.setAttribute('aria-label',label);button.title=label
+      button.onclick=e=>{if(!e.detail)pick(action)}
+      button.action=action
+      drawn.add(id)
+      return true
+    }
+    if(!model.drag&&!model.busy){
+      if(model.stage==='build'&&model.areaPlan?.directional){
+        blockHandles(area,v,model,marks,buttons,drawn,pick)
+      }else if((model.site?.entry||model.room)&&!model.published){
+        put('door','door',model.point,model.doorLabel,{door:model.door},model.stage==='entrances'?'':model.doorLabel,true)
+        if(model.stage==='entrances')for(const [i,d] of model.doors.entries())
+          if(d!==model.door)put('door'+i,'door',d.ll,d.caption,{door:d})
+      }else if(model.stage==='browse'&&v.metres>55){
+        for(const [city,a] of Object.entries(model.atlas.cities))put(city,'label',a.geo[0],cityNames[city],{city},cityNames[city])
+      }else if(model.stage==='browse'){
+        let count=0
+        for(const q of model.landmarks){
+          if(v.metres>3&&tagPriority(q.stop.id)>10||count>=(w<650?5:9))continue
+          const label=q.stop.id==='MMA-TRIANGELN'?'Triangeln':q.label
+          if(put(q.stop.id,'label',q.ll,'Play '+q.label,{stop:q.stop,ll:q.ll},label))count++
+        }
+        for(const item of model.live){
+          if(!item.mark||item.legacy||item.sample&&v.metres>3)continue
+          const label=item.name+(item.detail==='approximate'?' · Approx.':'')
+          put('shared-'+item.id,'label',item.mark,'Play '+label,{place:item},label)
+        }
+        let plus=0
+        for(const row of model.marks?.extension||[]){
+          if(plus>=5)break
+          const c=model.atlas.cities[row.selection.city],{o,right}=c.extensions[row.selection.key]
+          // Keep the tap target on the exterior, and the actual surveyed
+          // mouth unchanged. Never cover another live footprint with a +.
+          const step=Math.min(34,Math.max(3,22*v.metres))
+          const ll=project(c.geo,[o[0]+right[1]*step,o[1]-right[0]*step])
+          if(atCity(model.atlas,ll)||model.live.some(p=>p.kind!=='interior'&&p.ring?.length&&contains(p.ring,ll)))continue
+          if(put('join-'+selectionKey(row.selection),'plus',ll,'Expand at '+row.label,{row}))plus++
+        }
+        // Keep the existing collision/overlap mask for labels, joins and
+        // real touch targets. Only reveal nearby detail as scale allows.
+        if(v.metres<12&&model.opportunities){
+          const limit=v.metres>5?2:v.metres>2?3:w<650?4:8
+          const used={shop:0,race:0}
+          for(const q of model.opportunities){
+            if(used[q.poi]>=limit)continue
+            if(put('play-'+q.token,q.poi,q.ll,q.label+' · '+q.sub,q))used[q.poi]++
+          }
+        }
+      }
+    }
+    for(const [key,n] of buttons)if(!drawn.has(key)){n.remove();buttons.delete(key)}
+  }
   function paint(){
     frame=0
-    if(!get('creatorMap').open)return
-    const {atlas,lookup,context,mode,live,notices}=model
-    const site=model.drag?null:model.site||model.proposal
-    const point=model.drag||model.point
-    const w=v.w,h=v.h
-    c.lineJoin=c.lineCap='round'
-    visible=[]
-    const {source,status,failed,district}=referenceMap(c,v,model,invalidate,!contacts.size&&!waitTiles)
-    if(get('atlasCoverage').textContent!==source)get('atlasCoverage').textContent=source
-    get('atlasFallback').hidden=!status
+    if(!modal.open)return
+    if(flight){
+      const f=flight,dt=Math.min(1,(performance.now()-f.start)/440),t=dt*dt*(3-2*dt)
+      const ratio=f.ratio**t,progress=f.anchored?(1-ratio)/(1-f.ratio):t
+      v.x=f.x+f.dx*progress;v.y=f.y+f.dy*progress;v.scale=f.scale*ratio
+      if(dt===1)stop()
+      else invalidate()
+    }
+    const area=layout(),{w,h}=v,{atlas,live,stage}=model
+    const {source,status,failed,unavailable,district}=referenceMap(c,v,model,invalidate,!contacts.size&&!waitTiles&&!flight)
+    const overview=source==='Natural Earth'
+    const tile=source==='OpenStreetMap'||source==='Partial street map'
+    // Keep the licensed basemap continuous at every zoom, temper busy
+    // colours beneath the playable layer and draw real footprints above it.
+    if(tile){
+      c.save();c.globalCompositeOperation='saturation';c.fillStyle='#eeeeee8a';c.fillRect(0,0,w,h);c.restore()
+      c.fillStyle='#fffcf556';c.fillRect(0,0,w,h)
+    }
+    const sourceLabel=overview?'Natural Earth':source==='OpenStreetMap'?'':source.replace('Malmö · OSM snapshot','Malmö snapshot')
+    if(get('atlasCoverage').textContent!==sourceLabel)get('atlasCoverage').textContent=sourceLabel
+    const warning=unavailable||source.startsWith('Partial')||status.startsWith('Showing saved')||status.startsWith('Retrying')
+    get('atlasFallback').hidden=!warning||!status
     if(get('atlasStatus').textContent!==status)get('atlasStatus').textContent=status
     get('tileRetry').hidden=!failed
+    const city=v.metres>55?'world':Object.keys(atlas.cities).find(k=>mDist(v.center,atlas.cities[k].geo[0])<6000)||'world'
+    model.viewRegion=city
+    for(const k of ['malmo','stockholm','world'])get('atlas'+k[0].toUpperCase()+k.slice(1)).setAttribute('aria-pressed',String(city===k))
     for(const [k,a] of Object.entries(atlas.cities)){
-      if(v.metres<65&&district&&district[0]!==k)continue
-      if(v.metres>64){
-        const [x,y]=v.project(a.geo[0])
-        if(inside(x,y,w,h,4)){
-          const label=cityNames[k]
-          tag(c,x,y+(k==='stockholm'?-22:18),label)
-          visible.push({x,y:y+(k==='stockholm'?-22:18),city:k,range:32})
-        }
-      }else border(c,a.outline.map(p=>project(a.geo,p)),v,'#16846712','#267868',2)
+      if(v.metres>55||district&&district[0]!==k||mDist(v.center,a.geo[0])>5000+v.metres*Math.hypot(w,h))continue
+      const ring=a.outline.map(p=>project(a.geo,p))
+      buildings(c,v,model,k)
+      border(c,ring,v,v.metres<1?'#32c38426':'#23bd8150','#008361',2.2)
     }
-    for(const r of notices){
-      if(r.ring&&v.metres<20){c.setLineDash([5,4]);border(c,r.ring,v,'#d2674511','#bd552f',2);c.setLineDash([])}
+    if(v.metres<30)for(const p of live)if(p.kind!=='interior'&&p.ring?.length)
+      border(c,p.ring,v,'#29bd8061','#007b5f',1.9)
+    if(!model.drag)highlight(c,v,model)
+    const point=model.drag||model.point
+    if(point&&(!model.site?.entry&&!model.room||model.published)){
+      const [x,y]=v.project(point)
+      if(inside(x,y,w,h,50))locationPin(c,x,y,model.drag||stage==='pending'?'#485a55':stage==='play'?'#006a50':'#e6b000')
     }
-    const taken=[]
-    for(const p of live){
-      const [x,y]=v.project(p.mark)
-      if(!inside(x,y,w,h,52))continue
-      if(v.metres<8)border(c,p.ring,v,'#6a519e22','#68518d',1.8)
-      if(p.legacy)continue
-      const title=p.name+(p.detail==='approximate'?' · Approx.':'')
-      if(taken.some(([u,z])=>Math.abs(u-x)<36&&Math.abs(y-z)<32))continue
-      pin(c,x,y,'#67558b')
-      if(v.metres<4&&!taken.some(([u,z])=>Math.abs(u-x)<174&&Math.abs(y-z)<68))
-        tag(c,x,y-24,title,'#51416e')
-      taken.push([x,y]);visible.push({x,y,place:p,range:18})
-    }
-    const kinds=['extension']
-    if(district&&v.metres<1.15)kinds.push('interior','infill')
-    if(!site&&v.metres<58)for(const kind of kinds){
-      const occupied=new Set(live.filter(q=>q.kind===kind).map(q=>keyOf(q.selection)))
-      const cells=new Set()
-      for(const row of lookup.marks[kind]){
-        const [x,y]=v.project(row.ll)
-        if(!inside(x,y,w,h,4)||occupied.has(keyOf(row.selection)))continue
-        const cell=Math.floor(x/22)+'_'+Math.floor(y/22)
-        if(cells.has(cell)&&v.metres>.35)continue
-        cells.add(cell)
-        if(kind==='extension'){
-          const q=siteFor(atlas,row.selection)
-          if(live.some(p=>intersectsPlace(p,q)))continue
-          if(v.metres<3)border(c,q.ring,v,'#11705820','#117058',1.2)
-        }
-        pin(c,x,y,kind==='interior'?'#ae542a':kind==='extension'?'#007463':'#5480a4')
-        visible.push({x,y,row,range:kind==='extension'?15:10})
-      }
-    }
-    if(site){
-      const [x,y]=v.project(site.mark)
-      const house=buildingOf(site,context)
-      if(house)border(c,house.map(p=>project(atlas.cities[site.city].geo,p)),v,'#e8aa5238','#ae542a',2)
-      border(c,site.ring,v,'#11987932','#006e5c',2.4)
-      if(!point||site.kind!=='area'){
-        pin(c,x,y,'#005442',true)
-        if(inside(x,y,w,h,-20))tag(c,Math.min(w-92,Math.max(92,x)),y<66?y+42:y-41,model.name||site.label)
-      }
-      if(site.joins.length&&v.metres<2){
-        const edge=[site.ring[3],site.ring[2]].map(q=>v.project(q))
-        shape(c,edge,null,'#fff',8,true)
-        shape(c,edge,null,'#bb531c',4,true)
-        for(const j of site.source){
-          const [u,z]=v.project(j.lonLat)
-          pin(c,u,z,'#c14e14')
-        }
-      }
-    }
-    if(point){
-      proposedPin(c,v,point,model.size,!!site)
-      if(model.drag)get('pinCoords').textContent=coord(point)
-    }
-    const unit=10**Math.floor(Math.log10(v.metres*75))
-    const metric=unit*([5,2,1].find(n=>unit*n<=v.metres*75)||1)
+    setMarkers(area)
+    const unit=10**Math.floor(Math.log10(v.metres*62))
+    const metric=unit*([5,2,1].find(n=>unit*n<=v.metres*74)||1)
     get('atlasScale').textContent=metric>=1000?metric/1000+' km':metric+' m'
     get('atlasScale').style.width=metric/v.metres+'px'
-    get('atlasCoords').textContent=coord(v.center)
+    const pointer=v.at(layout().mid)
+    canvas.title=coord([wrap(pointer[0]),pointer[1]])
   }
   const loc=e=>{const q=canvas.getBoundingClientRect();return [e.clientX-q.left,e.clientY-q.top]}
   const midpoint=()=>{
     const [a,b]=contacts.values()
     return b?[[(a[0]+b[0])/2,(a[1]+b[1])/2],Math.max(10,Math.hypot(a[0]-b[0],a[1]-b[1]))]:[a,0]
   }
-  function select([x,y]){
-    let best,d=Infinity
-    for(const q of visible){
-      const distance=Math.hypot(q.x-x,q.y-y)
-      if(distance<=q.range&&distance<d){best=q;d=distance}
-    }
-    const [lon,lat]=v.at([x,y])
-    if(best?.city){fit(best.city);return}
-    pick({ll:[wrap(lon),lat],metres:v.metres,place:best?.place,row:best?.row})
+  function select(point){
+    const [lon,lat]=v.at(point)
+    pick({ll:[wrap(lon),lat],metres:v.metres})
   }
-  const inputNames=['onpointerdown','onpointermove','onpointerup','onpointercancel','onlostpointercapture','onwheel','onkeydown']
-  const handlers=()=>Object.fromEntries(inputNames.map(k=>[k,canvas[k]]))
-  const walkLabel=canvas.getAttribute('aria-label')
-  let walkHandlers=null
+  function zoom(k,p=layout().mid){
+    stop();const end=new Viewport(v.w,v.h,v.center,v.metres)
+    end.move(k,p)
+    go(end.center,end.metres,true,false)
+  }
   function mount(view){
     v=view||new Viewport(640,480,cityCentre.malmo,5)
-    if(!walkHandlers)walkHandlers=handlers()
-    get('atlasMap').append(canvas)
-    canvas.tabIndex=0
-    canvas.setAttribute('aria-label','Tap to place a pin. Drag the pin to adjust or drag the map to pan. Pinch or scroll to zoom. Use arrows and Enter to place.')
-    canvas.onpointerdown=e=>{
-      if(e.button!==0)return
+    if(!restore){
+      const keys=['onpointerdown','onpointermove','onpointerup','onpointercancel','onlostpointercapture','onwheel','onkeydown']
+      const old=Object.fromEntries(keys.map(k=>[k,canvas[k]])),label=canvas.getAttribute('aria-label')
+      for(const k of keys)canvas[k]=null
+      restore=()=>{
+        Object.assign(canvas,old)
+        canvas.removeAttribute('tabindex');canvas.setAttribute('aria-label',label)
+        get('picker').prepend(canvas)
+      }
+    }
+    host.prepend(canvas);canvas.tabIndex=0
+    canvas.setAttribute('aria-label','Tap a building or location to play or build. Drag to pan, pinch or scroll to zoom. Use arrows, plus, minus and Enter to choose the centre.')
+    host.onpointerdown=e=>{
+      if(e.button!==0||model.busy||e.target.closest('.area-step'))return
+      model.autoFit=false
+      stop()
       const p=loc(e)
-      canvas.setPointerCapture(e.pointerId)
+      host.setPointerCapture(e.pointerId)
       if(!contacts.size){
-        down=p;moved=false;handle=null
-        if(model.point){
+        down=p;moved=false;handle=null;clicked=e.target.closest('button')?.action
+        if(!clicked&&model.point&&model.canDrag){
           const [x,y]=v.project(model.point),dx=p[0]-x,dy=p[1]-y
-          if(Math.hypot(dx,dy+15)<28||Math.hypot(dx,dy)<16)handle=[dx,dy]
+          if(Math.hypot(dx,dy+15)<24||Math.hypot(dx,dy)<12)handle=[dx,dy]
         }
       }else{
-        moved=true;handle=null;model.drag=null
-        if(model.point)get('pinCoords').textContent=coord(model.point)
+        moved=true;clicked=handle=null;model.drag=null
       }
       contacts.set(e.pointerId,p)
     }
-    canvas.onpointermove=e=>{
+    host.onpointermove=e=>{
       if(!contacts.has(e.pointerId))return
       const [before,d]=midpoint(),p=loc(e)
       contacts.set(e.pointerId,p)
-      if(!moved&&Math.hypot(p[0]-down[0],p[1]-down[1])<5)return
+      if(!moved&&Math.hypot(p[0]-down[0],p[1]-down[1])<6)return
       moved=true
       if(handle){
         const [lon,lat]=v.at([p[0]-handle[0],p[1]-handle[1]])
         model.drag=[wrap(lon),Math.max(-85.05,Math.min(85.05,lat))]
-        invalidate();return
+      }else{
+        const [after,r]=midpoint()
+        v.move(d?d/r:1,after,before)
       }
-      const [after,r]=midpoint()
-      v.move(d?d/r:1,after,before)
       invalidate()
     }
-    canvas.onpointerup=e=>{
+    host.onpointerup=e=>{
       if(!contacts.delete(e.pointerId))return
       if(!contacts.size){
-        if(handle&&model.drag)pick({ll:model.drag,metres:v.metres,drag:true})
-        else if(!moved&&!handle)select(loc(e))
-        handle=null;model.drag=null;invalidate()
+        const next=handle&&model.drag?{ll:model.drag,drag:true}:!moved&&clicked
+        handle=clicked=model.drag=null
+        if(next)pick(next)
+        else if(!moved)select(loc(e))
+        invalidate()
       }
     }
-    canvas.onlostpointercapture=canvas.onpointercancel=e=>{
+    host.onlostpointercapture=host.onpointercancel=e=>{
       if(!contacts.delete(e.pointerId))return
-      handle=null;model.drag=null;moved=true
-      if(model.point)get('pinCoords').textContent=coord(model.point)
-      invalidate()
+      handle=clicked=model.drag=null;moved=true;invalidate()
     }
-    canvas.onwheel=e=>{e.preventDefault()
+    host.onwheel=e=>{
+      e.preventDefault();stop()
       clearTimeout(waitTiles);waitTiles=setTimeout(()=>{waitTiles=0;invalidate()},180)
-      v.move(Math.exp(Math.max(-.8,Math.min(.8,e.deltaY*.0025))),loc(e));invalidate()}
+      v.move(Math.exp(Math.max(-.8,Math.min(.8,e.deltaY*.0025))),loc(e));invalidate()
+    }
     canvas.onkeydown=e=>{
-      if(e.code==='Enter'||e.code==='Space'){e.preventDefault();select(v.mid);return}
+      const mid=layout().mid
+      if(e.target.closest('.area-step'))return
+      if(e.code==='Enter'||e.code==='Space'){e.preventDefault();select(mid);return}
+      if(e.key==='+'||e.key==='-'||e.key==='='){e.preventDefault();zoom(e.key==='-'?2:.5);return}
       const d={ArrowLeft:[72,0],ArrowRight:[-72,0],ArrowUp:[0,72],ArrowDown:[0,-72]}[e.code]
-      if(d){e.preventDefault();v.move(1,v.mid,[v.mid[0]-d[0],v.mid[1]-d[1]]);invalidate()}
+      if(d){e.preventDefault();stop();v.move(1,mid,[mid[0]-d[0],mid[1]-d[1]]);invalidate()}
     }
     size()
   }
   function unmount(){
-    if(!walkHandlers)return
-    contacts.clear();handle=model.drag=down=null;visible=[]
+    stop();contacts.clear();handle=clicked=model.drag=down=null
+    if(frame)cancelAnimationFrame(frame);frame=0
     clearTimeout(waitTiles);waitTiles=0
-    Object.assign(canvas,walkHandlers);walkHandlers=null
-    canvas.removeAttribute('tabindex');canvas.setAttribute('aria-label',walkLabel)
-    get('picker').prepend(canvas)
+    marks.replaceChildren();buttons.clear()
+    restore?.();restore=null
   }
-  const resize=new ResizeObserver(()=>{if(get('creatorMap').open)size()})
-  resize.observe(canvas)
+  const resize=new ResizeObserver(()=>{if(modal.open)size()})
+  resize.observe(canvas);resize.observe(sheet)
   get('tileRetry').onclick=raster.retry
-  return {mount,unmount,size,fit,showWorld,go,invalidate,get center(){return v.center},get metres(){return v.metres},
-    frame(ll,span){go(ll,Math.min(2,span/Math.max(90,Math.min(v.w-105,v.h-190,280))))},
-    pickCenter:()=>select(v.mid),zoom:k=>{v.move(k);invalidate()}}
+  return {mount,unmount,size,fit,showWorld,go,invalidate,frameSite,zoom,
+    save:()=>[v.center,v.metres],reset:([p,m])=>go(p,m,true,false),
+    get center(){return v.center},get metres(){return v.metres}}
 }
 
-export function proposedPin(c,v,point,size,chosen=false){
+export function proposedPin(c,v,point,size,chosen=false,protectedArea=false){
   const [x,y]=v.project(point)
   if(!chosen){
     c.setLineDash([7,4])
-    border(c,pinRing(point,size),v,'#07876d20','#006654',2.4)
+    border(c,pinRing(point,size),v,protectedArea?'#ffcd5f28':'#07876d20',protectedArea?'#98572c':'#006654',2.4)
     c.setLineDash([])
   }
   locationPin(c,x,y)

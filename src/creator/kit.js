@@ -1,10 +1,14 @@
-import {pinPlan,footprint,directions,formatGuide,testGuide} from './brief.js'
-export {pinPlan,effort,footprint} from './brief.js'
+import {buildingOptions,buildingSchedule,exampleBuilding} from './construction.js'
+import {workPlan,directions,formatGuide,testGuide} from './brief.js'
+export {pinPlan,effort,footprint,workPlan} from './brief.js'
 import {portableContext} from './surround.js'
 import {nativePlan} from './native-plan.js'
 import {backdropFor} from './street-plan.js'
-import {checkPackage,installed,districts,streetAssets,capabilities,budgetsFor,legacyBytes,styles,finishes,surfaces,paving,effects,terraceFinishes,roofDetailKinds,patterns,panelMaterials,backdropKinds,maxBytes,motions,prefabs,strip} from './contract.js'
-import {sampleSelections,examples,pavilion,rehearsal} from './examples.js'
+import {checkPackage,installed,districts,streetAssets,capabilities,budgetsFor,legacyBytes,styles,finishes,surfaces,paving,effects,terraceFinishes,roofDetailKinds,patterns,panelMaterials,backdropKinds,maxBytes,motions,prefabs,strip,
+  occupancyVersion,maxLocalRooms,surfaceRules,roomEnvelope,limits,currentFormat,localDoorSlot,threshold} from './contract.js'
+import {PLAY_VERSION,vehicleSizes,EQUIPMENT,PROPS,ACTIVITY,SHOPS} from '../play/catalog.js'
+import {playLimits} from '../play/placement.js'
+import {sampleSelections,examples,pavilion,rehearsal,wing,wingTrace,waterfront} from './examples.js'
 import {cityNames,mDist,project,siteFor,local} from './site.js'
 import {library,clips} from './library.js'
 import {regionalReference,extractReference,focusSurvey,roundMetric} from './reference.js'
@@ -14,18 +18,31 @@ import {evidence,evidenceCounts} from './evidence.js'
 import {storeZip} from '../world-kits.js'
 const offline = [
  "import {readFileSync as file,writeFileSync as save} from 'node:fs'",
- "import {checkPackage,panelDiagnostics} from './contract.mjs'",
+ "import {isDeepStrictEqual as same} from 'node:util'",
+ "import {checkPackage,panelDiagnostics,buildingSchedule} from './contract.mjs'",
  "import {createHash} from 'node:crypto'",
  "const read=p=>JSON.parse(file(p,'utf8'))",
  "const name=process.argv[2]||'work.json'",
  "const site=read(process.argv[3]||'site.json')",
  "const res=checkPackage(read(name),site)",
+ "if(site.roomTask){",
+ "  const {house,id,entrance,index,doors}=site.roomTask,all=res.package.street?.houses,h=all?.[house]",
+ "  if(h?.id!==id||h?.occupancy?.rooms?.[index]?.entrance!==entrance)throw Error('Restore the selected interior and the original door order from the kit.')",
+ "  const held=all.map((q,i)=>[q.id||null,q.ring,q.doors||q.entry||null,(q.occupancy?.rooms||[]).filter((_,j)=>i!==house||j!==index)])",
+ "  if(!same(held,doors))throw Error('Keep all original entrances and authored rooms unchanged. Edit only the selected room.')",
+ "}",
  "for(const line of res.repairs)console.info('Snapped',line)",
+ "if(res.play){const p=res.play;console.info('Shared play',p.vehicles.map(o=>o.kind),p.props.map(o=>o.kind),p.items.map(o=>o.kind),p.shops.map(o=>o.kind),p.routes.map(o=>[o.kind,o.x,o.z]));for(const q of p.diagnostics)console.warn('Omitted',q)}",
  "const output=JSON.stringify(res.package)",
  "for(const message of panelDiagnostics(res.package.street))console.warn('Inspect',message)",
  "checkPackage(JSON.parse(output),site,false)",
  "save('place.br.json',output)",
  "checkPackage(read('place.br.json'),site,false)",
+ "if(res.package.street?.version===3){",
+ "  const buildings=res.package.street.houses.map(buildingSchedule)",
+ "  save('buildings.review.json',JSON.stringify(buildings,null,2))",
+ "  console.info('Check',buildings.length,'wings in buildings.review.json. Return only the finished .br.json.')",
+ "}",
  "console.info('SHA-256',createHash('sha256').update(file('place.br.json')).digest('hex'))",
  "if(res.arrival)console.info('Street arrival [x,z,yaw radians]',res.arrival)",
  "console.info('Checked place.br.json',res.stats)"
@@ -159,47 +176,101 @@ export async function viewerSnapshot(core,progress=()=>{}){
   verified={stamp,files}
   return files
 }
-export function makeKit({site,atlas,core,map,snapshot,engine,deadline,name,original,edit}){
+// A local room is an edit to the street, never a new pin or a city claim.
+// Describe its existing opening in street metres and use the same local
+// lobby starter as an installed city door. Do not send the draft to a lookup.
+export function interiorMap(site,{pkg,house,entrance}){
+  const h=pkg.street.houses[house]
+  const at=(h.doors||[h.entry])[entrance]
+  const {x,z,nx,nz,angle}=threshold(h.ring,at)
+  const room={house,entrance,slot:localDoorSlot(site,house,entrance),at,
+    mark:project(site.geo,[x,z]),approach:[x+nx*1.08,z+nz*1.08,angle].map(n=>+n.toFixed(5))}
+  return {room,lookup:'installed',license:pkg.credit,source:'Selected doorway in the supplied street. No verified room plan.'}
+}
+function roomStarter(original,room){
+  const work=structuredClone(original)
+  // Only an explicitly requested copy moves to place/3 for occupancy.
+  // The original file and old play and upload paths keep their versions.
+  work.format=currentFormat
+  work.street.version=3
+  const {house,entrance,slot}=room,h=work.street.houses[house]
+  if(!h.id){
+    let n=house+1
+    while(work.street.houses.some(q=>q.id==='wing-'+n))n++
+    h.id='wing-'+n
+  }
+  const occupancy=h.occupancy??={version:occupancyVersion}
+  const rooms=occupancy.rooms??=[]
+  if(rooms.some(r=>r.entrance===entrance))throw Error('This door already has an authored room.')
+  const {meshes,objects}=nativePlan({...roomEnvelope(),kind:'interior',entry:{slot},joins:[]},{},work.name)
+  // Keep the existing room records in the ZIP only. The offline checker
+  // catches accidental edits to another door before producing the return.
+  const doors=work.street.houses.map(q=>[q.id||null,q.ring,q.doors||q.entry||null,[...q.occupancy?.rooms||[]]])
+  const task={...room,id:h.id,index:rooms.length,doors}
+  rooms.push({entrance,meshes,objects})
+  work.detail='approximate'
+  return {work,task}
+}
+export function makeKit({site,atlas,core,map,snapshot,engine,deadline,name,original,edit,scope}){
   if(original&&edit)site={...site,update:{id:edit.id,revision:edit.rev}}
-  const [lon,lat]=site.mark,output={},audit=evidence(site,map)
-  const references={coordinates:pp(site.mark),
+  const point=map.room?.mark||site.mark,[lon,lat]=point,output={},audit=evidence(site,map)
+  const references={coordinates:pp(point),
     summary:audit.source+' · '+evidenceCounts(audit)+'. No verified aerial or street-level views or measured heights supplied.'+
       (audit.heights.renderHints?' '+audit.heights.renderHints+' estimated rendering heights.':''),
     approachWarning:audit.approachWarning,densityWarning:audit.densityWarning,
     manifest:'coverage.json',lookup:map.lookup,sparse:map.sparse,remoteUnavailable:map.remoteUnavailable,
     ...(map.lookup==='openfreemap'?{schema:'https://openmaptiles.org/schema/',credit:map.license}:{}),
-    map:'https://www.openstreetmap.org/#map=19/'+lat+'/'+lon,
-    imagery:'https://commons.wikimedia.org/wiki/Special:MediaSearch?type=image&search='+encodeURIComponent(name+' '+(cityNames[site.city]||'')),
+    // Keep imported street names and private doorway coordinates out of
+    // outbound search links. The actual location is in the kit itself.
+    ...(!map.room?{map:'https://www.openstreetmap.org/#map=19/'+lat+'/'+lon,
+      imagery:'https://commons.wikimedia.org/wiki/Special:MediaSearch?type=image&search='+encodeURIComponent(name+' '+(cityNames[site.city]||''))}:{}),
     source:'https://www.openstreetmap.org/copyright',license:'https://opendatacommons.org/licenses/odbl/1-0/',
     data:map.source,referenceOnly:'Optional leads only. Verify access, license and location for each view. No images included.'}
   const coverage={}
+  if(map.room){
+    const {work,task}=roomStarter(original,map.room)
+    original=work
+    site={...site,roomTask:task}
+  }
   const work=original?{...original,...(site.update?{update:site.update}:{})}:nativePlan(site,map,name,coverage)
+  if(!original&&work.street?.version===3)for(const h of work.street.houses)
+    h.construction??={version:buildingOptions.version,deformation:'auto',thickness:buildingOptions.thickness.default}
   if(core.basis)work.basis=core.basis
   const backdrop=!original&&(work.street?.version===3?portableContext(site,map,work,coverage):backdropFor(site,map))
   if(backdrop){
     if(work.street)work.street.context=backdrop
     else references.streetContext=backdrop
   }
-  if(work.street){
+  if(map.room){
+    references.limits='Only the target doorway and street geometry are supplied. Interior materials, furnishings and lighting need independent evidence or a labeled approximation.'
+  }else if(work.street){
     references.street=true
     if(!original){const {inventory,...summary}=coverage;references.coverage=summary}
     references.limits='Road widths and all exterior finishes, roof forms, driveways, openings, vegetation, parked car and gameplay props are estimates. Survey data covers lines and outlines only. No private images or textures are included.'
     references.typology='Select finishes, storeys, landscaping and curb detail from independent local evidence. The working example estimates these. Verify actual function and any traffic or access restrictions.'
   }
-  if(site.kind==='area'){
+  if(!map.room&&(site.kind==='area'||site.outline)){
+    references.plan=workPlan(site,audit,scope)
     references.streets=[...new Set(audit.sections.filter(s=>s.from&&s.name!=='Unnamed path').map(s=>s.name)
       .concat((map.vectors||[]).filter(o=>o.geometry==='street centreline'||o.geometry==='street label').map(o=>o.name||o.tags?.name).filter(Boolean)))].slice(0,14)
     references.starter=work.street?(work.street.houses.length?'Mapped outlines with approximate finishes':'Street lines only. No buildings prefilled. Verify missing frontage independently.'):original?'Previous revision':'Generic scale example only. It does not describe the selected place. Replace the scene using independent evidence.'
   }
   if(!original&&map.lookup==='openfreemap')work.credit='OpenFreeMap · © OpenMapTiles (CC BY 4.0) · © OpenStreetMap contributors (ODbL 1.0)'
   const checked=checkPackage(work,site,false)
-  references.review=reviewViews(site,map,work,coverage)
+  if(!map.room)references.review=reviewViews(site,map,work,coverage)
   if(checked.arrival)references.approach=checked.arrival
   const put=(name,data,pretty=false)=>{output[name]=typeof data==='string'?data:JSON.stringify(data,null,pretty?2:undefined)}
   put('START.md',directions(site,engine,deadline,name,references,!!original,work))
   put('FORMAT.md',formatGuide(site,work))
   put('TESTING.md',testGuide)
-  put('site.json',site.kind==='area'?{...site,plan:{targetMinutes:pinPlan.minutes,hardCutoff:false,footprint:footprint(site)}}:site,true)
+  if(work.street?.version===3){
+    put('buildings.json',{version:buildingOptions.version,units:'metres',edit:'Edit only street.houses in work.json. All indices start at zero.',
+      shared:surfaceRules,construction:buildingOptions,houses:work.street.houses.map(buildingSchedule)},true)
+    put('examples/building.json',exampleBuilding,true)
+  }
+  put('PLAY.json',{version:PLAY_VERSION,limits:playLimits,vehicles:vehicleSizes,items:EQUIPMENT,
+    props:PROPS,shops:SHOPS,activities:ACTIVITY},true)
+  put('site.json',references.plan?{...site,plan:references.plan}:site,!map.room)
   put('map.json',map)
   put('coverage.json',{...audit,...(coverage.inventory?{inventory:coverage.inventory}:{})},true)
   put('references.json',references,true)
@@ -213,7 +284,8 @@ export function makeKit({site,atlas,core,map,snapshot,engine,deadline,name,origi
   put('assets.json',{units:'metres',axis:'XYZ',meshes,motions,effects,clips,dimensions,finishes,styles,surfaces,paving,
     ...(['area','extension'].includes(site.kind)?{street:{version:work.street?.version||1,fields:['width','depth','height','triangles','parts','primary','alternate'],
       installed:work.street?.version===3?installed:work.street?.version===2?districts:streetAssets,
-      ...(work.street?.version===3?{terraceFinishes,roofDetailKinds,patterns,panelMaterials,backdropKinds}:{}),
+      ...(work.street?.version===3?{terraceFinishes,roofDetailKinds,patterns,panelMaterials,backdropKinds,
+        construction:buildingOptions,occupancy:{version:occupancyVersion,maxLocalRooms,surfaces:surfaceRules,room:{...roomEnvelope(),budget:limits.interior,maxBytes:legacyBytes}}}:{}),
       actions:capabilities(work.format),budget:budgetsFor(site,work.format),maxBytes:work.street?.version===3?maxBytes:legacyBytes}}:{})})
   if(core.basis){
     for(const n of payload)if(!(snapshot?.['viewer/'+n+'.gz'] instanceof Uint8Array)||!snapshot['viewer/'+n+'.gz'].length)
@@ -242,6 +314,12 @@ export function makeKit({site,atlas,core,map,snapshot,engine,deadline,name,origi
     put('examples/'+alias+'.site.json',demo)
     put('examples/'+alias+'.json',recipe,true)
   }
+  const quay=siteFor(atlas,{...sampleSelections.husavik,lon:-17.34597,size:120})
+  const exercise=nativePlan(quay,{},'Quayside · local practice')
+  waterfront(exercise)
+  checkPackage(exercise,quay,false)
+  put('examples/play.site.json',quay)
+  put('examples/play.json',exercise,true)
   const practice=siteFor(atlas,{...sampleSelections.husavik,size:36})
   const demo=nativePlan(practice,{},'Pavilion · local practice')
   pavilion(demo)
@@ -249,5 +327,12 @@ export function makeKit({site,atlas,core,map,snapshot,engine,deadline,name,origi
   put('examples/pavilion.site.json',practice)
   put('examples/pavilion.json',demo,true)
   for(const mode of ['desktop','mobile'])put('examples/'+mode+'.steps.json',rehearsal(mode==='mobile'))
+  const hall=siteFor(atlas,{...sampleSelections.husavik,lon:-17.34557,size:36})
+  const test=nativePlan(hall,{},'Connected entrances · practice')
+  wing(test)
+  checkPackage(test,hall,false)
+  put('examples/wing.site.json',hall)
+  put('examples/wing.json',test,true)
+  put('examples/wing.steps.json',wingTrace())
   return storeZip(output)
 }
