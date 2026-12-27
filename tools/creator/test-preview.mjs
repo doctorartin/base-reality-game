@@ -1,3 +1,4 @@
+import {portable} from './portable.mjs'
 // Compile first with BR_CREATOR_PREVIEW=1 npm run build. In-memory database,
 // no requests to a hosted site, no changes to any shared project.
 import {readFileSync as file,existsSync} from 'node:fs'
@@ -47,7 +48,7 @@ try{
 }finally{console.error=priorError;guest.close()}
 console.log('PASS reproduced catalog 503 without migrations, independent of registry and tiles')
 const kitCore=await (await worker.fetch(req('creator/core'),env)).json()
-assert.equal(kitCore.source,file('src/creator/contract.js','utf8'),'Rebuild Worker and client together. Offline kit validation differs from import.')
+assert.equal(kitCore.source,portable,'Rebuild Worker and client together. Offline kit validation differs from import.')
 console.log('PASS kit ships the exact current import checker')
 const issue=r=>worker.fetch(r,env), page=path=>issue(new Request('https://playtest.invalid/'+path))
 const html=await page('?create=1')

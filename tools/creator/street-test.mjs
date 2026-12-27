@@ -1,3 +1,4 @@
+import {portable as compiledValidator} from './portable.mjs'
 // Repeatable ZIP -> unedited first-party starter -> one upload.
 // Deliberately no model invocation, user file, network, account or map write.
 import assert from 'node:assert/strict'
@@ -24,7 +25,7 @@ try{
   let t=performance.now()
   function step(key){const end=performance.now();times[key]=+(end-t).toFixed(1);t=end}
   const inflate=p=>JSON.parse(gunzipSync(file('src/'+p+'.gz')))
-  const core={source:file('src/creator/contract.js','utf8'),license:file('LICENSE','utf8')}
+  const core={source:compiledValidator,license:file('LICENSE','utf8')}
   const {roads,buildings}=inflate('malmo'),atlas=inflate('creator/registry')
   const title='Bunkeflo Kastanjeallén'
   const mark=exactCoordinates('55.5602497, 12.9229224')

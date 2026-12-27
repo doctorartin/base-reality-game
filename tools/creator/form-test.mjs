@@ -1,3 +1,4 @@
+import {portable} from './portable.mjs'
 // Run after BR_CREATOR_PREVIEW=1 npm run build. All requests below
 // target the compiled Worker with a throwaway in-memory database.
 import assert from 'node:assert/strict'
@@ -22,7 +23,7 @@ import {doorPath} from '../../src/creator/directions.js'
 const {env,atlas,db,req}=setup()
 const issue=r=>worker.fetch(r,env),get=p=>issue(new Request('https://playtest.invalid'+p))
 const core=await (await get('/api/creator/core')).json()
-assert.equal(core.source,file('src/creator/contract.js','utf8'),'rebuild before testing')
+assert.equal(core.source,portable,'rebuild before testing')
 const body=p=>issue(req('creator/publish','tester',{package:p}))
 const profile=await issue(req('profile','tester',{handle:'Trialmaker',color:'mint'}))
 assert.equal(profile.status,200)

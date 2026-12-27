@@ -1,7 +1,9 @@
+import {portable} from './portable.mjs'
 // The returned file is the only artifact a real creator needs to bring back.
 import './test-map.mjs'
+import './test-blocks.mjs'
 import Pbf from 'pbf'
-import {pinRing,pinChoices,buildingOf} from '../../src/creator/picker.js'
+import {pinRing,pinChoices,buildingOf,opportunities,availableMarks,visitAt} from '../../src/creator/picker.js'
 import assert from 'node:assert/strict'
 import {readFileSync as file,mkdtempSync,writeFileSync,rmSync} from 'node:fs'
 import {gunzipSync as unpack} from 'node:zlib'
@@ -14,7 +16,7 @@ import {checkPackage} from '../../src/creator/contract.js'
 import {sampleSelections} from '../../src/creator/examples.js'
 import {library} from '../../src/creator/library.js'
 const atlas=JSON.parse(unpack(file('src/creator/registry.gz'))),context=JSON.parse(unpack(file('src/creator/context.gz')))
-const core={source:file('src/creator/contract.js','utf8'),license:file('LICENSE','utf8')}
+const core={source:portable,license:file('LICENSE','utf8')}
 for(const [id,m] of Object.entries(library())){
   const tri=m.parts.reduce((n,p)=>n+({box:12,orb:80,drum:48,gable:8})[p.shape],0)
   assert(tri<=m.triangles,id+' over budget')
@@ -97,6 +99,42 @@ try{
   assert.equal(pinChoices(atlas,marks,[],building.mark,36,'interior').items[0].site.entry.slot,building.entry.slot)
   const pad=siteFor(atlas,sampleSelections['garden-radio'])
   assert.equal(pinChoices(atlas,marks,[],pad.mark,36,'area').items[0].site.key,pad.key)
+  // A 120 m square must search past the former 18 m limit and into
+  // the corners. Search results never enlarge the surveyed build itself.
+  const towerPin=[12.9760511,55.6131768]
+  const {city,area:outsideArea,options:optionsAtTower}=opportunities(atlas,marks,[],towerPin,120)
+  assert.equal(city,'malmo')
+  assert(!outsideArea)
+  const openSpace=optionsAtTower.infill[0],street=optionsAtTower.extension[0]
+  assert.equal(Math.round(openSpace.d),40)
+  assert(!openSpace.outside)
+  assert.deepEqual(openSpace.site.bounds,[-4,-4,4,4])
+  assert.equal(Math.round(street.d),348)
+  assert(street.outside)
+  assert.equal(optionsAtTower.interior[0].site.entry.slot,building.entry.slot)
+  const arrival={cityKey:'malmo',label:'Turning Torso',ll:[12.97734,55.6127],id:'torso'}
+  assert.equal(visitAt([arrival],city,towerPin,optionsAtTower.interior).id,'torso')
+  const claims=[building,openSpace.site,street.site]
+  const free=availableMarks(atlas,marks,claims)
+  const occupied=opportunities(atlas,free,claims,towerPin,120)
+  for(const kind of ['interior','extension','infill']){
+    assert(!free[kind].some(m=>m.selection.key===optionsAtTower[kind][0].site.key&&m.selection.city===city))
+    assert(!occupied.options[kind]?.some(i=>i.site.key===optionsAtTower[kind][0].site.key))
+  }
+  const small=opportunities(atlas,marks,[],[12.9762297,55.6133629],36)
+  assert(!small.area&&!small.smaller&&small.options.infill[0].outside)
+  assert(!opportunities(atlas,marks,[],towerPin,96).area)
+  const fresh=opportunities(atlas,marks,[],sample.mark,36)
+  assert(fresh.area&&!Object.keys(fresh.options).length)
+  const blocked=opportunities(atlas,marks,[fresh.area],sample.mark,36)
+  assert(!blocked.area&&blocked.built===fresh.area&&!blocked.smaller)
+  const nearby=[sample.mark[0],sample.mark[1]+50/111320]
+  const partly=opportunities(atlas,marks,[fresh.area],nearby,120)
+  assert(!partly.area&&partly.smaller.selection.size===60)
+  assert.deepEqual(partly.smaller.mark,nearby.map(v=>+v.toFixed(7)))
+  const diagonal=[openSpace.site.mark[0]+54/(111320*Math.cos(towerPin[1]*Math.PI/180)),openSpace.site.mark[1]+54/111320]
+  assert(pinChoices(atlas,marks,[],diagonal,120,'infill').items.some(i=>i.site.key===openSpace.site.key))
+  console.log('PASS Turning Torso choices, protected small pin, occupied sites, smaller alternative and diagonal search')
   console.log('PASS exact pin footprint, occupied areas, no remote sites, all',marks.extension.length,'edges, real door and infill')
   for(const [name,selection] of Object.entries(sampleSelections)){
     const site=siteFor(atlas,selection)
@@ -109,12 +147,18 @@ try{
     const instructions=file(join(cwd,'START.md'),'utf8')
     assert(instructions.includes('Astra 6.3 Persistent')&&instructions.includes('22 Dec 2026 18:00'))
     assert.equal(file(join(cwd,'contract.mjs'),'utf8'),core.source)
-    for(const id of ['street','interactive','interior','animation','work']){
+    for(const id of ['street','interactive','interior','animation','play','work']){
       const p=id==='work'?['work.json']:['examples/'+id+'.json','examples/'+id+'.site.json']
       run(process.execPath,['finish.mjs',...p],{cwd})
       const read=f=>JSON.parse(file(join(cwd,f)))
       const verified=checkPackage(read('place.br.json'),id==='work'?site:read(p[1]),false)
       assert.equal(verified.repairs.length,0)
+      if(id==='play'){
+        assert.equal(read('PLAY.json').items.grapple.slot,'big')
+        assert.equal(verified.play.shops[0].kind,'equipment')
+        assert.equal(verified.play.vehicles[1].kind,'jetski')
+        assert.ok(verified.play.routes.some(r=>r.kind==='delivery'))
+      }
     }
     if(name==='turning-torso'){
       const original=JSON.parse(file(join(cwd,'work.json')))
@@ -129,6 +173,6 @@ try{
       assert(file(join(cwd,'START.md'),'utf8').includes('Fable 5.2'))
       console.log('PASS offline portable update and alternate assistant option')
     }
-    console.log('PASS',name,'standalone kit and 4 examples',bytes.length,'bytes')
+    console.log('PASS',name,'standalone kit and 5 examples',bytes.length,'bytes')
   }
 }finally{globalThis.fetch=previous;rmSync(cwd,{recursive:true,force:true})}
