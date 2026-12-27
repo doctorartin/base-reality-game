@@ -9,13 +9,23 @@ assert.equal(a.hash,'c7ce8236570fe4ff567c7e5aeea8d1030b2f89eb705a3143282defb4cab
 await assert.rejects(()=>inspectPackage(new Uint8Array(kit)))
 const js=read('dist/game.js','utf8'),html=read('dist/index.html','utf8')
 assert(js.includes(zip.toString('base64'))&&js.includes(kit.toString('base64')))
-// The one share cue may persist a Boolean for the tab, never an identity,
-// location, or referral tag. Continue to forbid other session storage uses.
+// The share cue persists a Boolean. A separate interrupted-save journal
+// stores only pending wallet commands and their opaque profile revision
+// guard. Neither belongs in a share link. Forbid any other tab storage.
 const cueKey=js.match(/([\w$]+)="junction\.moment-cue\.1"/)?.[1]
 assert(cueKey)
 const readCue='sessionStorage.getItem('+cueKey+')==="1"',writeCue='sessionStorage.setItem('+cueKey+',"1")'
 assert(js.includes(readCue)&&js.includes(writeCue))
-assert(!/sendBeacon\(|["']\/(playtest|quay)\b|sessionStorage/.test(js.replace(readCue,'').replace(writeCue,'')))
+const saveKey=js.match(/([\w$]+)="br\.play\.pending\.1"/)?.[1]
+assert(saveKey)
+const writeSave=js.match(/sessionStorage\.setItem\([\w$]+,JSON\.stringify\(\{tag:([\w$]+)\.tag,revision:\1\.revision,flight:[\w$]+,pending:[\w$]+\}\)\)/)?.[0]
+assert(writeSave?.startsWith('sessionStorage.setItem('+saveKey+','))
+let rest=js
+for(const expected of [readCue,writeCue,writeSave,'sessionStorage.getItem('+saveKey+')','sessionStorage.removeItem('+saveKey+')']){
+  assert(rest.includes(expected))
+  rest=rest.replace(expected,'')
+}
+assert(!/sendBeacon\(|["']\/(playtest|quay)\b|sessionStorage/.test(rest))
 assert(html.includes("connect-src 'self' blob: data:")&&!html.includes('id="report"'))
 assert(Object.values(play).every(Boolean)&&!visit.enabled)
 for(const f of readdirSync('src').filter(f=>f.endsWith('.js')))

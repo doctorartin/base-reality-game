@@ -1,13 +1,13 @@
 # Stockholm on foot
 
-**[Start at Sergels torg](https://malmo-junction.claynoodle64.chatgpt.site/?area=STO-SERGELS-TORG)**. From Malmö, tap the map, select **Stockholm** and choose **Spawn here**. Open **Browse world** and type a place name to jump directly to it. Return with **Spawn · Malmö C · Börshuset**. The first Stockholm visit assembles the scenery locally. Walking, turning, inspection, seating and riding use the existing game controls.
+**[Start at Sergels torg](https://playbasereality.com/?area=STO-SERGELS-TORG)**. From Malmö, tap the map, select **Stockholm** and choose **Spawn here**. Open **Browse world** and type a place name to jump directly to it. Return with **Spawn · Malmö C · Börshuset**. The first Stockholm visit assembles the scenery locally. Walking, turning, inspection, seating and riding use the existing game controls.
 
 ## Walks to try
 
 * **Sergels torg and Plattan**. Start at the T-Centralen pavilion. Walk down the broad flight into the triangular paving, try a bench and take the narrower steps back up beside Kulturhuset. Walk around the fountain to see the fins and changing reflections of Kristallvertikalaccent. Watch for line 7 on the north side.
-* **[Soltrappan](https://malmo-junction.claynoodle64.chatgpt.site/?area=STO-SOLTRAPPAN)**. Look back at the plaza from Malmskillnadsgatan. The 36 treads lead down to Sveavägen. Hamngatan passes beneath the upper street.
-* **Drottninggatan to Gamla stan**. Go south between the concrete lions to Riksbron and Parliament. Cross to the old town, follow the ramps up Lejonbacken and continue to [Stortorget](https://malmo-junction.claynoodle64.chatgpt.site/?area=STO-STORTORGET). Look for the stepped gables and the old well.
-* **[Slussbron](https://malmo-junction.claynoodle64.chatgpt.site/?area=STO-SLUSSBRON)**. Walk the edge, or take the cycle path between Slussen and Skeppsbron. Look back over the lock and ferries. At [Katarinahissen](https://malmo-junction.claynoodle64.chatgpt.site/?area=STO-KATARINAHISSEN), the on-screen lift action switches between the lookout and the street. Follow the railed walkway over the roofs to the second landing at Mosebacke.
+* **[Soltrappan](https://playbasereality.com/?area=STO-SOLTRAPPAN)**. Look back at the plaza from Malmskillnadsgatan. The 36 treads lead down to Sveavägen. Hamngatan passes beneath the upper street.
+* **Drottninggatan to Gamla stan**. Go south between the concrete lions to Riksbron and Parliament. Cross to the old town, follow the ramps up Lejonbacken and continue to [Stortorget](https://playbasereality.com/?area=STO-STORTORGET). Look for the stepped gables and the old well.
+* **[Slussbron](https://playbasereality.com/?area=STO-SLUSSBRON)**. Walk the edge, or take the cycle path between Slussen and Skeppsbron. Look back over the lock and ferries. At [Katarinahissen](https://playbasereality.com/?area=STO-KATARINAHISSEN), the on-screen lift action switches between the lookout and the street. Follow the railed walkway over the roofs to the second landing at Mosebacke.
 * **Further out**. Browse to Odenplan, Stadshuset, Stureplan, Kungsträdgården, Karlaplan, Vasamuseet, Katarina kyrka or Medborgarplatsen. The 30 destinations are defined in [places.js](src/stockholm/places.js). A share link starts at the nearest named landing.
 
 ## What is modelled
