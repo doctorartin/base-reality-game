@@ -3,7 +3,7 @@
 // The production game does not need Node, a tile API or any of these tools.
 import './headless.mjs'
 import assert from 'node:assert/strict'
-import {Vector3,Ray} from 'three'
+import {Vector3,Ray,Group,MeshBasicMaterial} from 'three'
 import {readFileSync,writeFileSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {printRoom,spec,printWidth,printHeight} from '../../src/malmo/lettering.js'
@@ -15,6 +15,8 @@ import {stops,walks,xz,es,edge,bearing} from '../../src/malmo/places.js'
 const {returnStreets,rundelen}=await import('../../src/malmo/ellenbogen.js')
 const {verifySeats}=await import('./seating.mjs')
 const {load}=await import('../../src/malmo/data.js')
+const {stationPlay}=await import('../../src/malmo/station-play.js')
+const {coach,coachProfile,cars,outline}=await import('../../src/malmo/trains.js')
 const {collectSights}=await import('../../src/malmo/sights.js')
 const {navigation}=await import('../../src/malmo/navigation.js')
 const {segmentIndex,kerbSigns}=await import('../../src/malmo/paving.js')
@@ -211,6 +213,38 @@ for(const high of [false,true]){
   }
 }
 console.log('Passage line / triangle checks',rays)
+// Coaches move independently of the static landmark cells. Reserve all
+// their labels in the same atlas and check the moving meshes as well.
+for(const x of [-43.1,-25.2,-7.3,10.6])for(let m=65;m<=87;m+=.2)
+  assert(nav.safe(x,-m,0,.34),'Blocked platform gate at '+[x,-m])
+// At half-metre intervals and both buffers, check every boarding side.
+const rail=stationPlay({data,group:new Group()},{boxes:[]},null,(x,z)=>nav.safe(x,z,0,.34))
+assert.equal(rail.trains.length,3,'Expected all three station trains')
+let tested=0
+for(const train of rail.trains){
+  assert(train.first<train.homeM&&train.homeM<train.last)
+  for(let m=train.first;m<train.last+.5;m+=.5){
+    train.layout(Math.min(m,train.last))
+    for(const door of train.doors){
+      assert(rail.landing(door),train.model.id+' no platform at '+[door.x,door.z])
+      tested++
+    }
+  }
+}
+console.log('Train doors on usable platforms',tested)
+const paint=new MeshBasicMaterial()
+for(const model of Object.values(cars))for(let j=0;j<outline(model,j).n;j++){
+  const materials={...mats,ink:paint,glass:paint,label:paint}
+  const {root}=coach(materials,model,j,model===cars.silver?1:-1)
+  root.add(coachProfile(materials,model,j))
+  root.traverse(o=>{
+    if(!o.isMesh)return
+    for(const v of Object.values(o.geometry.attributes))assert(v.array.every(Number.isFinite),root.name)
+    assert(o.geometry.index.array.every(k=>k<o.geometry.attributes.position.count),root.name)
+    o.geometry.dispose()
+  })
+}
+paint.dispose()
 const extras=[...extra.values()]
 room.lock(extras)
 const target=file('marquees.json')

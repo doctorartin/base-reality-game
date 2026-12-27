@@ -1,16 +1,11 @@
 // HSB Turning Torso. The surveyed plan fixes the block at grade. A full
 // quarter turn of that same section runs from Lilla Varvsgatan to +190 m.
-import {from,loops,length} from '../stockholm/geometry.js'
+import {center,high,plan,pos} from './torso-profile.js'
+import {loops,length} from '../stockholm/geometry.js'
 import {A} from './materials.js'
 import {elevation,lathe,ellipse} from './detail.js'
 const {cos,sin,PI,round,max}=Math
-const center=[-1424,-489],high=190
-const plan=[[-13.4,6.2],[-11.4,-2.7],[-7.5,-10.1],[13.8,-20],[12.7,3.3],[8.1,10.1],[0.2,15.4],[-7.1,11.8]]
 const white=0xffffff,edge=0xe6e5e2,slate=0x20323b,steel=0xb6c1c6
-function pos(p,y,k=1){
-  const [x,z]=from(...center,-PI*.5*y/high,p[0]*k,p[1]*k)
-  return [x,y,z]
-}
 // The occupied roof follows the top quarter-turn. Its parapet does not
 // line up with the footprint at water level.
 export const topRing=plan.map(p=>{
@@ -163,5 +158,5 @@ export function tower(b,q,near){
 export function basin(nav,q,rings){
   q.basin=rings
   for(const p of rings)nav.insert(p,-.2,.42,'basin')
-  nav.block(-1431.08,-476.939,3.8,3.71,-.591,3.19)
+  nav.block(-1431.08,-476.939,3.8,3.71,-.591,3.19).entryHouse=q
 }

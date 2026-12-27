@@ -1,3 +1,6 @@
+import {lend} from '../human/identity.js'
+import {fleetMesh,streetFleet} from '../play/garage.js'
+import {strideCache,stepDistant} from '../malmo/steps.js'
 import * as T from 'three'
 import {actor,resetActor} from '../people.js'
 import {S,stops} from './places.js'
@@ -36,10 +39,14 @@ export function trafficSpace(city){
   function blockedCar(m,x,z,c,s){
     // Trim the footprint into five overlapping discs. Stay on the street
     // level, never roll off the lip of the sunken square or into water.
-    const r=m.bike?.31:1
+    const r=m.kind?Math.max(.31,m.width*.5):m.bike?.31:1
     for(let i=-2;i<=2;i++){
       const d=(m.length/2-r)*i*.5
       if(!street(x+c*d-S,z-s*d-S,r))return true
+      if(m.height>1.8){
+        const u=x+c*d-S,v=z-s*d-S,h=roadY(u,v)
+        if(nav.solid(u,v,h+m.height,h+1.79,r))return true
+      }
     }
     return false
   }
@@ -49,7 +56,7 @@ export function trafficSpace(city){
 function parked(city,outside,vehicle){
   const vehicles=[],{street,blockedCar}=city
   if(!vehicle)return
-  const models=[false,true].map(bike=>outside.fleet.filter(m=>!m.bus&&!m.lane&&!m.pilot&&!!m.bike===bike)
+  const models=[false,true].map(bike=>outside.fleet.filter(m=>!m.kind&&!m.bus&&!m.lane&&!m.pilot&&!!m.bike===bike)
     .map(m=>m.mesh.children.filter(c=>c.isMesh&&!c.isInstancedMesh&&c.visible)).filter(a=>a.length))
   const places=[...parking,[...goldPoint(-4.3,14.73),gold[2],true]]
   // Keep a cycle near the outlying arrival squares too, on the same
@@ -87,10 +94,11 @@ function parked(city,outside,vehicle){
     if(blockedCar({bike,length:bike?1.79:4.5},x+S,z+S,cos(a),sin(a)))continue
     if(vehicles.some(v=>hypot(v.x-x-S,v.z-z-S)<(bike&&v.bike?1.86:5.1)))continue
     const model=available[Math.floor(rand()*available.length)]
-    const mesh=new T.Group()
+    const kind=!bike&&i%3===0?streetFleet[i%streetFleet.length]:null
+    const mesh=kind?fleetMesh(kind,i):new T.Group()
     mesh.position.set(x+S,0,z+S);mesh.rotation.set(bike?-.095:0,a,0)
-    for(const src of model){
-      const o=new T.Mesh(src.geometry,src.material)
+    if(!kind)for(const src of model){
+      const o=new T.Mesh(src.userData.undamaged||src.geometry,src.material)
       o.position.copy(src.position);o.quaternion.copy(src.quaternion);o.scale.copy(src.scale)
       o.receiveShadow=true
       mesh.add(o)
@@ -99,7 +107,8 @@ function parked(city,outside,vehicle){
     mesh.name='STO-'+(bike?'cycle':'parking')+'-'+i
     mesh.userData.vehicle={bike,proxy:wall}
     outside.scene.add(mesh)
-    const m={id:mesh.name,x:wall.x,z:wall.z,angle:a,bike,mesh,wall,seat:bike?.85:.91,stock:true}
+    if(kind==='police')wall.h=1.76
+    const m={id:mesh.name,kind,x:wall.x,z:wall.z,angle:a,bike,mesh,wall,seat:bike?.85:.91,stock:true}
     if(bike)m.dock={x:sin(a)*1.21,z:cos(a)*1.21,angle:a}
     vehicles.push(m)
     if(i===49)break
@@ -157,39 +166,62 @@ export function activity(city,outside,vehicle){
   parked(city,outside,vehicle)
   if(vehicle?.addTraffic)lanes(city,outside,vehicle)
   const {people,scene}=outside
-  const routes=paths(city),pool=[]
+  const routes=paths(city),pool=[],dress=strideCache()
+  let lastSlot=-1
   // Reuse a bounded set of full game rigs. Release only idle pedestrians
   // outside the silhouette range. Interactions always keep their owner.
   function use(p,r){
-    if(p.stockRoute)p.stockRoute.actor=null
     p.home=[r.p.x,r.p.z,r.az]
-    resetActor(p)
+    lend(p,r,p.stockRoute,pool.indexOf(p),resetActor)
     p.track=r.track;p.dest=1;p.walkSpeed=r.speed;p.level=level(p.x-S,p.z-S,r.y)
-    p.stockRoute=r;r.actor=p
+    p.stockRoute=r
     p.g.visible=p.distant.visible=false
     p.warm=false
   }
   function add(i){
-    const p=actor(scene,[6,9,5,10,8,4,7,3,1,11,2][i%11],0,0,0)
+    const p=actor(scene,[6,9,12,10,8,4,7,3,1,11,2,14,13,15][i%14],0,0,0,null,(i+8)%28)
+    dress(p,i)
     p.additional=true
+    p.shoeFloor=(x,z,h)=>level(x-S,z-S,h)
     p.streetFloor=()=>level(p.x-S,p.z-S,p.level??p.stockRoute.y)
-    p.streetClear=(x,z)=>city.nav.clear(x-S,z-S,p.level)&&
-      !(abs(p.level)<1&&city.tram?.blocks(x-S,z-S,.39))
+    p.streetClear=(x,z)=>city.roomStep?.(x,z,p.x,p.z,p.level)??(city.nav.clear(x-S,z-S,p.level)&&
+      !(abs(p.level)<1&&city.tram?.blocks(x-S,z-S,.39)))
     people.push(p);pool.push(p)
     return p
   }
-  let cx=Infinity,cz=Infinity
+  let cx=Infinity,cz=Infinity,queue=[]
   function walk(x,z,dt){
     if((x-cx)**2+(z-cz)**2>8**2){
       cx=x;cz=z
       const range=p=>(x+S-p.x)**2+(z+S-p.z)**2
-      const idle=pool.filter(p=>!p.angry&&!p.action&&!p.bump&&!p.guided&&!p.flee&&range(p)>164**2)
-      const near=routes.filter(r=>!r.actor&&range(r.p)<156**2).sort((a,b)=>range(a.p)-range(b.p))
-      for(const r of near){
-        const p=idle.pop()||(pool.length<32?add(pool.length):null)
-        if(!p)break
-        use(p,r)
+      queue=routes.filter(r=>!r.actor&&range(r.p)<156**2).sort((a,b)=>range(b.p)-range(a.p))
+    }
+    // Consume nearest first. Don't construct an entire district of rigs when
+    // changing city, and don't retire somebody in the middle of a reaction.
+    const idle=p=>!p.angry&&!p.action&&!p.bump&&!p.guided&&!p.flee&&!p.chat&&!p.ragdoll&&
+      (x+S-p.x)**2+(z+S-p.z)**2>164**2
+    while(queue.length){
+      const r=queue.pop()
+      if(r.actor)continue
+      // Rotate free actors between neighbourhoods. Route ownership
+      // still wins on a return to a familiar street.
+      let p
+      if(r.slot!=null)p=pool[r.slot]
+      else{
+        for(let i=1;i<=pool.length;i++){
+          const q=pool[(lastSlot+i)%pool.length]
+          if(!idle(q))continue
+          // At a map jump, borrow somebody who was already out of
+          // sight before reusing a person the player just walked past.
+          p??=q
+          if(!q.g.visible){p=q;break}
+        }
+        if(!p&&pool.length<18)p=add(pool.length)
       }
+      if(!p||r.slot!=null&&!idle(p))continue
+      lastSlot=pool.indexOf(p)
+      use(p,r)
+      break
     }
     // Distant single-draw bodies follow the same routes. No skeleton or
     // navigation tick beyond their visibility horizon.
@@ -202,7 +234,10 @@ export function activity(city,outside,vehicle){
       if(!p.streetClear(u,v)||city.objects.some(b=>abs((b.floor||0)-p.level)<.73&&abs(b.x-u)<b.w*.5+.31&&abs(b.z-v)<b.d*.5+.31)){
         p.dest=1-p.dest;continue
       }
-      p.angle=atan2(dx,dz);p.x=u;p.z=v
+      const turn=atan2(dx,dz)-p.angle
+      p.angle+=atan2(sin(turn),cos(turn))*min(1,dt*9)
+      p.x=u;p.z=v
+      stepDistant(p,d*step,dt)
     }
   }
   return {walk,pool,routes}

@@ -33,6 +33,7 @@ function balcony(b,f,u,y,w,c,n,near,deep){
     return
   }
   f.lip(u,y-.116,w,.186,v,stone,.022,true)
+  b.balcony?.(f,u,y-.116+.186/2,w,v,y+.99+.036)
   f.panel(l,y+.027,w,.845,c,v,A.cast,[0,0,w/2.5,.801])
   for(const a of [l,r]){
     b.wall(f.pt(a,.044),f.pt(a,v),y+.034,.841,bar,A.cast)

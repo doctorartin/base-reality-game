@@ -55,22 +55,28 @@ function swing(f,to,u,lift,pitch){
  f.planted=false
 }
 function setup(p){
- const width=p.nwField==='walker'?.102:.096
+ const traits=p.mind?.traits
+ const rest=traits?.rest||p.stance
+ const width=(p.nwField==='walker'?.105:.119)+.018*rest+.008*cos(p.outfit)
+ const relaxedToe=.066+.046*sin(p.outfit*2.83+.58)
+ const tempo=(traits?.stride||1)*bounded(p.body.scale.y,.92,1.08)
  const feet=p.limbs.map(l=>{
-   const f=goal(p,p.angle,l.s,width,l.s*.046,{side:l.s,height:0,pitch:0,planted:true})
+   const f=goal(p,p.angle,l.s,width,l.s*relaxedToe,{side:l.s,height:0,pitch:0,planted:true})
    remember(f);return f
  })
- return {x:p.x,z:p.z,heading:p.angle,width,feet,goal:{},support:1,
+ return {x:p.x,z:p.z,heading:p.angle,width,relaxedToe,feet,goal:{},support:1,tempo,
+  offset:p.mind?.phase||0,restBias:rest,armStyle:traits?.swing||1,effort:0,carry:0,
   c:new Float64Array(11),jog:new Float64Array(11),start:new Float64Array(7),stop:new Float64Array(7),
   pivot:new Float64Array(7),rest:new Float64Array(7),speed:0,travel:0,beat:0,weight:0,
   bodyRoll:0,yawRate:0,pitch:0,arms:0,elbow:.29,twist:0,hip:0,run:0,drop:.02,
-  active:false,stopTime:1,t:0,walkTime:0,mode:'rest',events:0}
+  active:false,stopTime:1,t:0,walkTime:0,mode:'rest',events:0,steps:0}
 }
 export function clearPose(p){
   // Remove only offsets which the stock action solver does not overwrite.
   p.body.position.x=0
+  p.body.position.z=0
   p.body.rotation.y=0
-  p.trunk.position.x=0
+  p.trunk.position.x=p.trunk.position.z=0
   for(const l of p.limbs){
     l.hip.position.z=0
     l.foot.rotation.y=l.foot.rotation.z=0
@@ -95,7 +101,7 @@ function settle(p,q,dt){
   for(const f of q.feet){
     const first=f.side!==q.support
     const u=t>=1?1:first?bounded(t/.56):bounded((t-.56)/.44)
-    const to=goal(p,p.angle,f.side,q.width,.046*f.side,q.goal)
+    const to=goal(p,p.angle,f.side,q.width,q.relaxedToe*f.side,q.goal)
     const distance=hypot(to.x-f.fromX,to.z-f.fromZ)
     const k=bounded(distance/.34)
     if(u>0){
@@ -111,18 +117,26 @@ function settle(p,q,dt){
   q.twist=mix(rest[6],q.endTwist||0,w)
   q.hip=(q.endHip||0)*w
   q.pitch=mix(.023+rest[2],q.endPitch||.023,w)+stop[2]
-  q.run*=w;q.walkTime=0
+  q.run*=w;q.effort*=w;q.walkTime=0
+  // The weight transfer runs across several breaths. Feet stay locked.
+  const bias=q.restBias*(.045+.017*cos(q.t*.91+q.offset))+.019*sin(q.t*.78+q.offset)
+  q.weight+=bias*(1-w)
+  q.twist+=(-bias*1.84+.058*sin(q.t*.82+q.offset))*(1-w)
+  q.pitch+=(.026*q.restBias+.009*cos(q.t*1.91+q.offset))*(1-w)
 }
 function stride(p,q,dist,change,dt){
   const speed=dist/max(dt,.001)
   const pivot=(1-fade(speed,.1,.76))*fade(abs(change)/max(dt,.001),.22,1.3)
-  const run=fade(q.speed,2.38,4.35)
+  const run=fade(q.speed,1.84,3.54)
+  // Jog and full sprint share contact times, with deeper heel recovery,
+  // drive from the shoulders and more flight as the stride opens.
+  const fast=q.effort=fade(q.speed,3.35,5)
   // Two steps per arm-swing cycle. At an ordinary 1.2 to 1.35 m/s
   // this follows about .86 to .89 cycles a second. Shorter steps at
   // low stick travel and a reach limit keep the pace distance-driven.
   const v=q.active?q.speed:speed
   const comfortable=bounded(v/(1.65+.31*(v-1)),.26,.78)
-  const normal=mix(comfortable,1.11,run)
+  const normal=mix(comfortable,1.002+.218*fast,run)*q.tempo*(1-.28*q.steps)
   const length=mix(normal,.365,pivot)
   // Spend some of each step on turning instead of overreaching.
   const arc=.21*q.bend*(1-pivot)
@@ -165,7 +179,7 @@ function stride(p,q,dist,change,dt){
   const swivel=sample(keys.pivot,u,q.pivot)
   const power=fade(q.speed,.07,.87), strength=mix(power,.26,pivot)
   for(let i=1;i<a.length;i++)a[i]=mix(a[i],b[i],run)
-  q.mode=pivot>.4?'pivot':q.walkTime<.34?'setoff':run>.5?'jog':'walk'
+  q.mode=pivot>.4?'pivot':q.walkTime<.34?'setoff':fast>.45?'run':run>.35?'jog':'walk'
   const first=q.startLength
   for(const f of q.feet){
     if(f.side===q.support){
@@ -174,13 +188,13 @@ function stride(p,q,dist,change,dt){
         const end=goal(p,p.angle,f.side,spacing,-.305*side,q.goal)
         f.x=mix(f.x,end.x,airborne);f.z=mix(f.z,end.z,airborne)
       }
-      f.height=.156*airborne
+      f.height=(.12+.05*fast)*airborne
       f.pitch=a[9]*side*strength*(first?start[4]:1)
       f.planted=f.height<.001
     }else{
       const lead=(q.length*(1-u)+.5*length*(1-.41*run))*(1-pivot)
       const to=landing(p,q,f.side,spacing,lead*side,q.goal)
-      const lift=mix(a[7]*mix(.48,1,power),swivel[5],pivot)*(first?.65:1)
+      const lift=mix((a[7]*(1-.18*run+.39*fast)+.078*q.steps*sin(PI*u))*mix(.48,1,power),swivel[5],pivot)*(first?.65:1)
       const pitch=a[8]*side*strength
       swing(f,to,u,lift,mix(f.fromP,pitch,fade(u,0,.18)))
     }
@@ -190,10 +204,32 @@ function stride(p,q,dist,change,dt){
   q.drop=mix(.023,a[1],strength*fade(q.walkTime,0,.135))+.48*start[3]+pivot*swivel[3]
   q.weight=mix(q.weight,q.support*(mix(a[2],swivel[1],pivot)+start[1]),blend)
   q.hip=gait*a[3]*strength*k*(1+.36*fade(q.speed,.82,1.5)*(1-run))*(1-.65*q.bend)
-  q.arms=mix(q.arms,gait*a[5]*strength*k,blend)
+  q.arms=mix(q.arms,gait*a[5]*strength*k*q.armStyle*(1+.21*fast),blend)
   q.elbow=mix(q.elbow,mix(.29,a[6],strength),blend)
-  q.twist=mix(q.twist,gait*a[4]*strength*k+q.yawRate*(.027+pivot*.018),blend)
-  q.pitch=mix(q.pitch,mix(.02,a[10],power)+start[2]+pivot*swivel[2],blend)
+  q.twist=mix(q.twist,gait*a[4]*strength*k*(1+.19*fast)+q.yawRate*(.027+pivot*.018),blend)
+  q.pitch=mix(q.pitch,mix(.02,a[10]+.066*fast+.043*q.steps,power)+start[2]+pivot*swivel[2],blend)
+}
+// Sample a tread about the middle of the planted shoe. Never let a foot
+// seek another floor, the road below a bridge, or the top of a high prop.
+function surface(p,q,f){
+ if(!p.shoeFloor)return 0
+ const y=p.level||0
+ const forward=sin(f.yaw),along=cos(f.yaw)
+ const mid=p.shoeFloor(f.x+forward*.037,f.z+along*.037,y)
+ if(!Number.isFinite(mid)||abs(mid-y)>.34)return 0
+ const diff=mid-y
+ if(abs(diff)<.004&&!q.steps)return 0
+ if(abs(diff)>.043)q.nextSlope=1
+ if(f.planted||f.height<.075){
+   const toe=p.shoeFloor(f.x+.145*forward,f.z+.145*along,y)
+   const heel=p.shoeFloor(f.x-.063*forward,f.z-.063*along,y)
+   const rise=toe-heel
+   // Rest flat on a discrete step, tip the ankle on a continuous slope.
+   if(Number.isFinite(rise)&&abs(rise)>.004&&abs(rise)<.121&&abs(.5*(toe+heel)-mid)<.033){
+     f.pitch-=atan2(rise,.208)*(1-fade(f.height,0,.074))
+   }
+ }
+ return diff
 }
 function solve(p,q,dt){
  const {body,trunk}=p, sc=body.scale
@@ -213,10 +249,17 @@ function solve(p,q,dt){
  // Preserve vertical continuity when an extended support leg releases.
  // Rise into the next step progressively, allowing the knee to fold.
  const riseSpeed=.35+.17*fade(q.speed,1.15,2.2)+.55*q.run
- const restingFloor=(q.actualDrop||q.drop)-dt*riseSpeed
+ const restingFloor=(q.actualDrop||q.drop)-dt*(riseSpeed+q.steps*.83)
+ q.nextSlope=0
  let drop=max(q.drop,restingFloor)
+ // The root follows a smooth stair ramp. Preserve that trajectory while
+ // planting each ankle on its own step, including the downhill foot.
  for(let i=0;i<2;i++){
-   const l=p.limbs[i],f=q.feet[i],h=f.pitch
+   const l=p.limbs[i],f=q.feet[i]
+   const neutral=f.pitch
+   const floor=f.floor=surface(p,q,f)
+   const h=f.banking=f.pitch
+   f.pitch=neutral
    const toe=h>=0?.159:-.075
    // Roll the shoe around the heel or forefoot, compensating the ankle
    // offset in model space. The lock itself is stored in world coordinates.
@@ -231,7 +274,7 @@ function solve(p,q,dt){
      const gap=max(.082+.035*q.bend*sin(PI*q.beat)**2,min(.30,.175-stance))
      lat=l.s*max(lat*l.s,(gap-l.s*q.weight)/sc.x-l.s*l.hip.position.x)
    }
-   f.sole=(.073*cos(h)+toe*sin(h))*sc.y+f.height
+   f.sole=(.073*cos(h)+toe*sin(h))*sc.y+f.height+floor
    // A free knee can flex more as the foot passes forward. Absorb
    // overshoot here rather than jolting the entire pelvis down.
    const projected=.91-(max(q.drop,restingFloor)+f.sole)/sc.y
@@ -244,9 +287,15 @@ function solve(p,q,dt){
    drop=max(drop,(.91-below)*sc.y-f.sole)
  }
  body.position.set(q.weight*cos(pelvis),-drop,-q.weight*sin(pelvis));body.rotation.set(0,pelvis,0)
+ q.steps=mix(q.steps,q.nextSlope,1-Math.exp(-dt*(q.nextSlope?24:5)))
  const lean=bounded(q.yawRate,-3,3)*.035
+ const relaxed=(1-fade(q.speed,.07,.87))*(1-q.bend)*(q.active?0:q.stopTime)
+ const sway=relaxed*(.89*q.restBias+.36*sin(q.t*1.17+q.offset))
+ const breath=sin(q.t*1.8+q.offset)
+ const effort=q.effort
  const role=p.nwField==='walker'?.92:1
- trunk.rotation.set(q.pitch,q.twist*role,-q.weight*.92-lean+.009*sin(2.2*q.t))
+ trunk.rotation.set(q.pitch+.015*relaxed,q.twist*role,-q.weight*(.92-.77*relaxed)-lean-.021*sway+.009*breath)
+ trunk.position.z=.006*breath*relaxed
  trunk.position.x=-q.weight*.18
  if(p.head){
    p.head.rotation.y=bounded(.35*(p.turn||0)-q.twist*.62+lean*.52,-.72,.72)
@@ -261,20 +310,42 @@ function solve(p,q,dt){
    l.hip.quaternion.setFromEuler(look.set(leg.hip,0,hipZ,'ZXY'))
    l.knee.rotation.set(leg.knee,0,0)
    const yaw=bounded(turn(f.yaw-heading),-.62,.62)
-   ankle.setFromEuler(look.set(f.pitch,yaw,0,'YXZ'))
+   ankle.setFromEuler(look.set(f.banking,yaw,0,'YXZ'))
    l.foot.quaternion.copy(l.hip.quaternion).multiply(l.knee.quaternion).invert().multiply(ankle)
    const swing=q.arms*s, idle=.022*sin(q.t*1.65+s*.83)
    // Upper arm leads. Wrists trail with a soft elbow through reversals.
-   const flex=mix(.397,1.07,q.run)-.32*swing+.27*(q.elbow-mix(.31,1.08,q.run))
-   l.arm.rotation.set(.155+swing*role+.18*q.run+idle,-s*.058+swing*.081,
-       s*(.112+.071*abs(swing)+.046*q.run)+q.weight*.54+lean*.68)
-   l.elbow.rotation.set(-flex+.024*sin(q.t*1.46+s),-s*.052,-s*(.047+.24*q.run))
+   const flex=mix(.378,1.085,q.run)-.36*swing+.34*(q.elbow-mix(.31,1.08,q.run))+.10*effort
+   const hang=s*sway
+   const lift=max(0,hang)
+   const dropSide=max(0,-hang)
+   l.arm.rotation.set(.152+swing*role+.17*q.run+idle+.109*hang,-s*.084+swing*.096-.076*sway,
+       s*(.119+.094*abs(swing)+.051*q.run+.034*lift)+q.weight*.47+lean*.68)
+   l.elbow.rotation.set(-flex+.029*sin(q.t*1.46+s)-.265*lift+.071*dropSide,
+     -s*(.07+.097*lift),-s*(.06+.26*q.run+.041*lift))
+   if(!p.angry&&!p.flee){
+     // A loaded hip, offset clavicles and asymmetric arm rests avoid a
+     // symmetrical idle pose. Keep walking hands clear of the pockets.
+     const bend=relaxed*max(0,s*sin(q.offset+1.6)+.14*sin(q.t*1.43))
+     l.arm.rotation.z+=s*(.026+.064*bend)
+     l.arm.rotation.x+=.12*bend-.055*relaxed
+     l.elbow.rotation.x-=.36*bend+.049*relaxed
+     l.elbow.rotation.z-=s*(.036+.16*bend)
+     if(p.outfit===2&&s>0){
+       l.elbow.rotation.x-=.255*relaxed
+       l.elbow.rotation.z-=.19*relaxed
+     }
+   }
+   if(p.studyBag&&s===1){
+     l.arm.rotation.set(.133+swing*.42,-.036,.206)
+     l.elbow.rotation.set(-.188-.099*q.run,0,-.045)
+   }
  }
  q.actualDrop=drop
  p.nwPose=true
 }
-export function fieldPose(p,dt,allowed){
-  if(!p.nwField||!allowed||p.heldArcade||p.action||p.angry||p.bump||!p.g.visible){
+export function fieldPose(p,dt,allowed,paired=false){
+  const chasing=p.angry&&p.action==='run'&&!p.armed?.gun.visible
+  if(!p.nwField||!allowed||p.heldArcade||((p.action||p.angry)&&!chasing&&!paired)||p.bump||!p.g.visible){
     p.nwSteps=null;return false
   }
   let q=p.nwSteps

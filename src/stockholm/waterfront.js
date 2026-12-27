@@ -233,7 +233,8 @@ function vasa(b,d,nav){
   }
 }
 const oakColour=0x755136
-function ship(b,x,z,a,kind){
+function ship(b,data,x,z,a,kind){
+  data.moorings.push({x,z,angle:a,length:28.7,width:6.9})
   const p=elevation(b,x,z,a),red=kind===1,steamer=kind===2
   const hull=red?0xb5392d:steamer?0x292f32:0xf9f6e8
   const shape=[[-14,-.2],[-12.4,-2.31],[-6,-3.32],[8,-3.32],[12,-1.97],[14,0],[12,1.97],[8,3.32],[-6,3.32],[-12.4,2.31]]
@@ -260,6 +261,7 @@ function ship(b,x,z,a,kind){
 }
 export function waterfront(parent,mats,nav,data){
   const b=new Batch(mats),d=new Batch(mats)
+  data.moorings=[]
   lift(b,d,nav)
   b.finish(parent,'Slussen · Katarinahissen')
   d.finish(parent,'Slussen · ironwork',true,true,221)
@@ -267,16 +269,16 @@ export function waterfront(parent,mats,nav,data){
   b.finish(parent,'Slussplan · the lock and the square')
   d.finish(parent,'Slussen · shops and roof terrace',true,true,169)
   galleries(b,d,nav)
-  for(const [x,z,a] of [[316,573,-1.06],[337,606,-1.05],[576,361,-.16]])ship(b,x,z,a,0)
+  for(const [x,z,a] of [[316,573,-1.06],[337,606,-1.05],[576,361,-.16]])ship(b,data,x,z,a,0)
   b.finish(parent,'Strömkajen · Nationalmuseum and Grand Hôtel')
   d.finish(parent,'Blasieholmen · sculpture',true,true,257)
   vasa(b,d,nav)
-  ship(b,1033,1143,.18,1)
-  ship(b,1050,1181,.46,2)
+  ship(b,data,1033,1143,.18,1)
+  ship(b,data,1050,1181,.46,2)
   b.finish(parent,'Djurgården · Vasamuseet')
   d.finish(parent,'Vasa · rigging',true,true,261)
-  ship(b,-742,367,-.35,0)
-  ship(b,-637,344,-.35,0)
+  ship(b,data,-742,367,-.35,0)
+  ship(b,data,-637,344,-.35,0)
   b.finish(parent,'Stadshuskajen')
 }
 
@@ -360,8 +362,8 @@ function slussen(b,d,nav,data){
     nav.box(x,z,4.076,4,.678,0,1.74)
   }
   // Ferries along Skeppsbron and Stadsgårdskajen.
-  ship(b,46,1279,.665,0)
-  ship(b,-122,1426,-.896,2)
-  ship(b,-47,1516,-.893,0)
-  ship(b,-285,1196,.233,2)
+  ship(b,data,46,1279,.665,0)
+  ship(b,data,-122,1426,-.896,2)
+  ship(b,data,-47,1516,-.893,0)
+  ship(b,data,-285,1196,.233,2)
 }

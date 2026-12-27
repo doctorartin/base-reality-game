@@ -1,3 +1,4 @@
+import {playApi,playReport} from './play.js'
 import {creatorApi,creatorReport,legacyGuard} from './creator.js'
 import {loopReport,recordStep} from './share-report.js'
 import {loading} from './covers.js'
@@ -45,6 +46,7 @@ export async function api(request,env,{owner,areas,stock,cover,atlas}){
  const listed="SELECT p.id,p.label,p.status,p.created,p.size,h.handle FROM places p LEFT JOIN profiles h ON p.uid=h.uid"
  const list=async()=>rows(listed+" ORDER BY p.created DESC")
  const data=async()=>JSON.parse(new TextDecoder().decode(await bounded(request.body,2048)))
+ if(path.startsWith('play/'))return playApi(request,{assets:atlas,q,rows,uid,profile,visitor,now,event,id,write,path,digest})
  if(path.startsWith('creator/'))return creatorApi(request,{assets:atlas,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path})
  if(path==='world'&&!write)return json({signed:!!uid,account:uid?request.headers.get('oai-authenticated-user-email')||'Account '+uid.slice(0,8):null,admin,profile:await profile(),places:await rows(listed+" WHERE p.status!='removed' ORDER BY p.created DESC"),stockDisabled:!!(await q('SELECT id FROM places WHERE id=?',post).first())})
  if(path==='file'&&!write){
@@ -162,7 +164,7 @@ export async function api(request,env,{owner,areas,stock,cover,atlas}){
    const health=await rows('SELECT kind,area,count(distinct substr(visitor,1,64)) people,sum(hits) total,max(last) latest'+where+"AND kind GLOB 'health_*' GROUP BY kind,area ORDER BY latest DESC LIMIT 80",from,to)
    const controls=await controlReport(rows,from,to)
    const loop=await loopReport(rows,from,to,now)
-   return json({creator:await creatorReport(rows,from,to),loop,live:await live(),engagement,discovery,health,stats,daily,recent,funnel:funnel[0],controls,places:await list(),from,to})
+   return json({creator:await creatorReport(rows,from,to),play:await playReport(q,from,to,now),loop,live:await live(),engagement,discovery,health,stats,daily,recent,funnel:funnel[0],controls,places:await list(),from,to})
  }
  return bad('Not found',404)
 }

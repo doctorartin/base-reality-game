@@ -1,4 +1,6 @@
-import * as T from 'three'
+import {hipFaces} from '../rooms/envelope.js'
+import {panePrints} from '../creator/window-rows.js'
+export {hipFaces}
 import {A} from './materials.js'
 import {seaside,seaFloor,officeFloor,serviceDoor} from './housing.js'
 import {displayTile,displayCrop} from './showcase.js'
@@ -81,30 +83,10 @@ export function roof(b,q,t,detail){
   for(const ring of hip)b.surface(ring,top+rise,t.cover,t.roofTile,4.5)
 }
 
-// Each court is outside the roof. If the upper inset surrounds a court,
-// the inner slope has its own outside contour. Otherwise it belongs to
-// the outer slope: clipping just the top face would span the courtyard.
-export function hipFaces(poly,hip,top,rise){
-  const inner=hip.flatMap(q=>q.slice(1))
-  const rings=[[poly[0],...hip.map(p=>p[0])],...inner.map(r=>[r])]
-  const low=new Set(poly),faces=[]
-  for(const hole of poly.slice(1)){
-    const k=inner.findIndex(r=>inside(r,...hole[0]))
-    rings[k+1].push(hole)
-  }
-  for(const polygon of rings){
-    const coords=polygon.map(r=>r.map(([x,z])=>new T.Vector2(x,z)))
-    const vertices=polygon.flatMap(r=>r.map(([x,z])=>[x,low.has(r)?top:top+rise,z]))
-    for(const f of T.ShapeUtils.triangulateShape(coords[0],coords.slice(1))){
-      faces.push(f.map(k=>vertices[k]))
-    }
-  }
-  return faces
-}
-
 function balcony(b,w,x,y,width,port){
   const d=port?1.27:.95
   w.box(x,y-.07,width,.15,d,0xc0bcae,d*.5,A.concrete,2,true)
+  b.balcony?.(w,x,y-.07+.15/2,width,d,y+.92+.054/2)
   const bar=port?0x5c6664:0x303d3b
   w.box(x,y+.92,width,.054,.084,bar,d)
   const count=port?4:9
@@ -187,7 +169,7 @@ function storefronts(b,q,t,w,edge,storeH){
   return true
 }
 
-function window(w,u,y,l,h,shell,trim,tile,uv,arched,accent){
+function window(w,u,y,l,h,shell,trim,tile,uv,arched,accent,rise){
   const left=u-l*.5
   w.panel(left-.095,y-.069,l+.19,h+.17,0x3b342e,.046)
   w.panel(left,y,l,h,white,.061,tile,uv,.83)
@@ -199,11 +181,40 @@ function window(w,u,y,l,h,shell,trim,tile,uv,arched,accent){
   }
   w.lip(u,y-.065,l+.31,.114,.166,trim,.04)
   if(arched){
-    w.voussoirs(u,y+h-l*.42,l*.5+.02,l*.43,.142,trim,.13,7)
+    w.voussoirs(u,y+h-(rise??l*.42),l*.5+.02,rise?rise+.01*l:l*.43,.142,trim,.13,7)
   }else if(accent){
     w.lip(u,y+h+.09,l+.29,.115,.13,trim,.045,true)
     for(const side of [-1,1])w.panel(u+side*(l*.5+.12)-.057,y,.113,h+.095,trim,.067)
   }else w.panel(left-.04,y+h,l+.08,.06,shell,.075)
+}
+
+// Overrides share the ordinary Malmö joinery, balcony and contact atlas.
+// The opaque substrate belongs to the calling wall. A solid row adds no
+// geometry over it, including on an otherwise glazed elevation.
+export function paintWindowRow(b,w,q,row,k){
+  if(!row.panes.length)return
+  const t=q.appearance,low=q.h*k/q.floors
+  const tile=row.pattern==='glass'?A.curtain:A[row.pattern]
+  const [cols,rows,margin,top,height,spring]=panePrints[tile]
+  const v=(k+q.id)%rows+1-top
+  for(const [j,p] of row.panes.entries()){
+    const x=(j+q.id)%cols
+    const uv=[(x+margin)/cols,(v-height)/rows,(x+1-margin)/cols,v/rows]
+    const rise=spring&&(spring-top)*p.h/height
+    window(w,p.u,low+p.sill,p.w,p.h,t.shell,t.trim,tile,uv,tile===A.arch,false,rise)
+    if(p.balcony)balconyAtRow(b,w,p.u,low,min(w.w/row.panes.length-.2,p.w+.54),false)
+  }
+}
+
+// Keep each untouched section of a repeated wall as one quad. A single
+// override in a high-rise should add at most two cuts to its substrate.
+export function wallBands(rows,start,end,paint){
+  for(let k=start;k<end;){
+    let next=k+1
+    while(next<end&&!!rows[next]===!!rows[k])next++
+    paint(k,next,!!rows[k])
+    k=next
+  }
 }
 
 function face(b,q,t,i,detail){
@@ -217,12 +228,21 @@ function face(b,q,t,i,detail){
   const cols=max(1,round(d/t.columns))
   const bays=d/cols
   const isShop=front&&ground<.3&&d>3.5&&q.shops.some(s=>s[0]===i)
-  const shopH=min(H,isShop?min(4.44,H/max(1,F)*1.24):min(4.46,H/F*1.14))
+  const rows=q.windows?.[i]
+  const shopH=rows?H/F:min(H,isShop?min(4.44,H/max(1,F)*1.24):min(4.46,H/F*1.14))
   if(!detail||!front||d<2.8||F>24){
     const naked=!open||d<1.74||H<2.3||k===COURT
     const tile=naked?t.tile:t.modern?A.tower:t.industrial||k===FUNKIS?A.office:A.stucco
     const UV=naked?[0,0,d/3.4,H/3.4]:[0,0,cols/(tile===A.stucco?4:tile===A.tower?8:6),F/(tile===A.stucco?3:4)]
-    w.panel(0,ground,d,H,t.wall,0,tile,UV,.7)
+    if(rows){
+      wallBands(rows,0,F,(k,next,custom)=>{
+        const ht=(next-k)*shopH
+        if(custom){
+          w.panel(0,k*shopH,d,ht,t.wall,0,t.tile,[0,0,d/3.18,ht/3.18],.72)
+          for(let j=k;j<next;j++)paintWindowRow(b,w,q,rows[j],j)
+        }else w.panel(0,k*shopH,d,ht,t.wall,0,tile,[0,k*UV[3]/F,UV[2],next*UV[3]/F],.7)
+      })
+    }else w.panel(0,ground,d,H,t.wall,0,tile,UV,.7)
     const reveal=q.upper[i]
     if(naked&&reveal){
       const step=H/F
@@ -253,6 +273,10 @@ function face(b,q,t,i,detail){
   const balconies=t.balconies&&d>8
   const narrow=k===WORKS||k===PARKING
   for(let row=0;row<F;row++){
+    if(rows?.[row]){
+      paintWindowRow(b,w,q,rows[row],row)
+      continue
+    }
     if(row===0&&shop)continue
     const low=row===0?ground:top+(row-1)*step,ht=row===0?shopH:step
     if(ht<1.32)continue
@@ -317,7 +341,7 @@ function face(b,q,t,i,detail){
       if((q.id+i+row*23+j*7)%23===2&&t.soft&&cols>2)w.awning(u,low+height+bottom,width+.18,.71,.46,t.awning)
     }
   }
-  if(q.plaque===i&&ground<.3&&shopH>3.36){
+  if(q.plaque===i&&!rows?.[0]&&ground<.3&&shopH>3.36){
     const W=min(d-.73,5.74,max(1.34,.192*q.name.length+.327))
     const col=enamel?.doors.size?enamel.doors.keys().next().value:door
     const u=max(W*.5+.231,min(d-W*.5-.231,(col+.5)*bays))

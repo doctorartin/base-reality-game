@@ -53,7 +53,7 @@ export const bays=[
 export function copyVehicle(group,part,flanks){
   for(const src of part.children){
     if(!src.isMesh||src.isInstancedMesh||!src.visible)continue
-    let shape=src.geometry
+    let shape=src.userData.undamaged||src.geometry
     // The historic Central bus boards at its island. Put the active
     // door flank of the same livery on the right at kerbside stops.
     // Swap atlas rows on the panel only. Neither text nor axles flip.
@@ -74,7 +74,7 @@ export function copyVehicle(group,part,flanks){
     group.add(o)
   }
 }
-function busParts(v,source,flanks){
+export function busParts(v,source,flanks){
   const spans=Array.from({length:10},()=>({x:v.x,z:v.z,w:2.7,d:1.8,h:3.19}))
   Object.assign(v,{bus:true,doorSide:-1,spans,wall:spans[0]})
   for(const key of ['front','tail','joint']){
@@ -88,7 +88,7 @@ function busParts(v,source,flanks){
 export function parking(city,outside,vehicle,lists=[]){
   const vehicles=[],barriers=[]
   if(!vehicle)return barriers
-  const models=outside.fleet.filter(m=>!m.lane&&!m.pilot&&!m.tesla&&!m.stock&&!m.retired)
+  const models=outside.fleet.filter(m=>!m.kind&&!m.lane&&!m.pilot&&!m.tesla&&!m.stock&&!m.retired)
   const bus=models.find(m=>m.bus)
   const pool=[false,true].map(bike=>models.filter(m=>!m.bus&&!!m.bike===bike))
   const flanks=new Map()

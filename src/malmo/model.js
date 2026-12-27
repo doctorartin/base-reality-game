@@ -1,3 +1,4 @@
+import {captureBalconies} from '../rooms/balconies.js'
 import * as T from 'three'
 import {Batch} from '../stockholm/geometry.js'
 import {entrances} from './access.js'
@@ -28,7 +29,10 @@ function dispose(g){
 }
 function draw(group,mats,tile,near){
   const g=new T.Group(),b=new Batch(mats)
-  for(const q of tile.houses)if(!q.covered)mats.access.visit(b,q,paintHouse,near)
+  for(const q of tile.houses)if(!q.covered){
+    if(near)captureBalconies(b,q,group,g)
+    mats.access.visit(b,q,paintHouse,near)
+  }
   const bind=batchItems(b,tile,near)
   b.finish(g,near?'Street detail':'Roofscape')
   bind(g)

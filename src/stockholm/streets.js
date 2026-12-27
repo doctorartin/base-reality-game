@@ -1,4 +1,4 @@
-import {bounds,oval,quad,from} from './geometry.js'
+import {bounds,oval,quad,from,loops} from './geometry.js'
 import {onWalk,liftTop} from './skywalk.js'
 import {S,tilt} from './places.js'
 const {abs,min,max,hypot,sin,cos}=Math
@@ -48,6 +48,35 @@ export function along(x,z,a,b){
   const u=b[0]-a[0],v=b[1]-a[1]
   const k=max(0,min(1,((x-a[0])*u+(z-a[1])*v)/(u*u+v*v||1)))
   return (x-a[0]-k*u)**2+(z-a[1]-k*v)**2
+}
+// Large connected rings (particularly the moat and canals) mustn't turn
+// every step into a walk of the entire shoreline. Cache edges per scan band.
+export function collider(ring){
+  const cell=v=>Math.floor(v/23)
+  if(ring.length<42)return (x,z,r)=>{
+    if(inside(ring,x,z))return true
+    if(r>0)for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+      const a=ring[j],b=ring[i]
+      if((a[1]-z)*(b[1]-z)>r*r||(a[0]-x)*(b[0]-x)>r*r)continue
+      if(along(x,z,a,b)<r*r)return true
+    }
+    return false
+  }
+  const spans=new Map()
+  loops(ring,(a,b)=>{
+    for(let i=cell(min(a[1],b[1])-4);i<=cell(max(a[1],b[1])+4);i++){
+      if(!spans.has(i))spans.set(i,[])
+      spans.get(i).push([a,b])
+    }
+  })
+  return (x,z,r)=>{
+    let hit=false
+    for(const [a,b] of spans.get(cell(z))||[]){
+      if((a[1]>z)!==(b[1]>z)&&x<a[0]+(z-a[1])*(b[0]-a[0])/(b[1]-a[1]))hit=!hit
+      if(r>0&&(a[0]-x)*(b[0]-x)<r*r&&along(x,z,a,b)<r*r)return true
+    }
+    return hit
+  }
 }
 function near(r,x,z,radius){
   for(let i=0;i<r.length;i++)if(along(x,z,r[i],r[(i+1)%r.length])<radius*radius)return true
@@ -149,13 +178,18 @@ export function navigation(data,observe){
   for(const r of data.water)register(r,-4,.64)
   register([fountain],-.5,.72)
   register([oval(1.3,0,2.1,2.1,12)],0,37.5)
-  function solid(x,z,top,bottom,r){
+  function solid(x,z,top,bottom,r,omit=null){
     const bin=grid.get(key(cell(x),cell(z)))
     if(!bin)return false
     for(const o of bin){
-      if(o.h<=bottom||o.lo>=top||x<o.x-r||z<o.z-r||x>o.X+r||z>o.Z+r)continue
+      if(o.poly===omit||o.h<=bottom||o.lo>=top||x<o.x-r||z<o.z-r||x>o.X+r||z>o.Z+r)continue
       const rings=o.poly
-      if(!inside(rings[0],x,z)&&!near(rings[0],x,z,r))continue
+      // Indoor routes sweep several positions through the same cell.
+      // Reuse Malmö's scan bands for long shores and keep street queries
+      // on their existing path. The whole shell is ignored only by rooms.
+      if(omit&&rings[0].length>=42&&r<=2){
+        if(!(o.hit??=collider(rings[0]))(x,z,r))continue
+      }else if(!inside(rings[0],x,z)&&!near(rings[0],x,z,r))continue
       let yard=false
       for(let j=1;j<rings.length;j++)if(inside(rings[j],x,z)&&!near(rings[j],x,z,r)){yard=true;break}
       if(!yard)return true

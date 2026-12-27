@@ -2,6 +2,7 @@
 // new textures, changed rig ranges, shadow or resolution changes.
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
+import {followSurface} from '../human/surface.js'
 import {pose} from '../people.js'
 
 // The character is already made of rigid joint meshes. Group the torso and
@@ -12,7 +13,7 @@ function pack(nodes,scene){
   if(nodes.length!==count||nodes.some(n=>!n))return null
   const base=nodes[0].material
   if(!base.isMeshLambertMaterial||base.stencilWrite||base.transparent||
-      nodes.some(o=>o.material!==base||!o.receiveShadow||o.castShadow||!o.geometry.index||
+      nodes.some(o=>(o.material!==base&&o.material!==base.undercoat)||!o.receiveShadow||o.castShadow||!o.geometry.index||
         o.renderOrder!==0||o.geometry.groups.length||o.geometry.drawRange.count!==Infinity))return null
   const input=nodes.map(m=>m.geometry)
   // Use C's indices, UVs, colors and normals literally. The new scalar
@@ -38,6 +39,7 @@ function pack(nodes,scene){
       .replace('#include <project_vertex>', 'vec4 mvPosition = crowdMV[cj]*vec4(transformed,1.0); gl_Position=projectionMatrix*mvPosition;')
       .replace('#include <worldpos_vertex>', 'vec4 worldPosition = crowdW[cj]*vec4(transformed,1.0);')
   }
+  followSurface(material,base,true)
   const proxy=new T.Mesh(geometry,material)
   proxy.name='NPC rigid palette'
   proxy.frustumCulled=false
@@ -63,12 +65,12 @@ function compile(p,scene){
   for(const l of p.limbs)joints.push(l.hip,l.knee,l.foot,l.arm,l.elbow)
   const nodes=joints.map(j=>j?.children.find(m=>m.isMesh))
   if(nodes.some(m=>!m||m.material.stencilWrite))return null
-  const far=!!p.far
+  const far=!!p.far,faceNear=p.faceNear
   let hi,lo
   try{
     p.detail(false);hi=pack(nodes,scene)
     p.detail(true);lo=pack(nodes,scene)
-  }finally{p.detail(far)}
+  }finally{p.detail(far,faceNear)}
   return {hi,lo}
 }
 function matching(batch){
@@ -113,7 +115,7 @@ export function crowdPass(outside,camera,player,renderer){
     f.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     for(const p of people){
       const dx=player.x-p.x,dz=player.z-p.z
-      const ordinary=p.head&&!p.action&&!p.angry&&!p.bump&&!p.guided&&!p.dog&&!p.flee&&
+      const ordinary=p.head&&!p.ragdoll&&!p.action&&!p.angry&&!p.bump&&!p.guided&&!p.dog&&!p.flee&&
         !p.resting&&!p.outing&&!p.cycle&&!p.chat&&!p.armed?.gun.visible
       const eligible=p.g.visible&&p.far&&ordinary&&dx*dx+dz*dz>100
       sphere.center.set(p.x,(p.level||0)+.94,p.z)
@@ -139,7 +141,7 @@ export function crowdPass(outside,camera,player,renderer){
         if(!p.distant?.visible)park(p.distant)
         if(!root.visible||p.nwCold){park(root);continue}
         const b=packs.get(p)
-        if(!b||!p.nwInside||p.action||p.guided||p.angry||p.bump||p.armed?.gun.visible||!p.body.visible||!p.trunk.visible)continue
+        if(!b||!p.nwInside||p.action||p.guided||p.angry||p.bump||p.phone?.visible||p.resting||p.armed?.gun.visible||!p.body.visible||!p.trunk.visible)continue
         const part=p.far?b.lo:b.hi
         // Selected outlines, costume or mesh swaps automatically fall back.
         if(!matching(part))continue

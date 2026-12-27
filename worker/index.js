@@ -75,6 +75,6 @@ export default {
    const [type,data,etag]=assets[key]
    const cache={...(restricted?{}:{etag}),...(atlas.examples?{'X-Robots-Tag':'noindex, nofollow'}:{})}
    if(!restricted&&unchanged(request,etag))return new Response(null,{status:304,headers:{etag,'Cache-Control':'no-cache'}})
-   return new Response(request.method==='HEAD'?null:data,{headers:{...cache,'Content-Type':type+'; charset=utf-8','Cache-Control':restricted?'private, no-store':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://tile.openstreetmap.org; connect-src 'self' blob: data: https://tiles.openfreemap.org; object-src 'none'; base-uri 'none'; form-action 'none'"}})
+   return new Response(request.method==='HEAD'?null:data,{headers:{...cache,'Content-Type':type+'; charset=utf-8','Cache-Control':restricted?'private, no-store':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://tile.openstreetmap.org; connect-src 'self' blob: data: https://tiles.openfreemap.org; object-src 'none'; base-uri 'none'; form-action 'none'"+(key==='/people'&&atlas.examples?"; media-src data:":"")}})
  }
 }

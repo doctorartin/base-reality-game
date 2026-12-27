@@ -1,3 +1,4 @@
+import {captureBalconies} from '../rooms/balconies.js'
 import * as T from 'three'
 import {stallPoint} from './places.js'
 import {Batch,from} from '../stockholm/geometry.js'
@@ -212,7 +213,7 @@ export function collectSights(data,nav){
   gardens(data,nav,add,claim)
   castleCourt(data,nav,add,claim)
   bangarden(data,nav,add,claim)
-  additionalHall(claim)
+  additionalHall(claim,nav)
   terminus(data,nav,claim)
   portPlaza(data,nav,add,claim)
   lindhSquare(data,nav,add,claim)
@@ -248,6 +249,7 @@ export function install(group,data,mats,nav,access){
   const anchors=collectSights(data,nav),pending=[]
   function draw(q,build,near){
     const g=new T.Group(),b=new Batch(mats)
+    if(near&&q.ring)captureBalconies(b,q,group,g)
     if(access)access.visit(b,q,build,near)
     else build(b,q,near)
     b.finish(g,q.name+(near?' · detail':' · profile'))
