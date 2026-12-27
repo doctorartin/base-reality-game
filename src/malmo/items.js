@@ -4,6 +4,8 @@ import * as T from 'three'
 import {Batch} from '../stockholm/geometry.js'
 import {drawItem} from './furniture.js'
 import {es,xz,bearing} from './places.js'
+import {carveGeometry} from '../rooms/solid-cut.js'
+import {spanGeometry,propRadius} from '../prop-cuts.js'
 
 const {min,max,sin,cos,hypot}=Math
 const light=new Set(['bicycle_parking','bench','tree','waste_basket','lamp','crossing','parking','flagpole','post_box','planter'])
@@ -12,9 +14,45 @@ const clear=g=>{
   g.removeFromParent()
   g.traverse(o=>o.geometry?.dispose())
 }
+// Both streamed levels use the same metre frame. The stored centres live
+// in that frame, so reloading a tile never needs another world raycast.
+const spansByMesh=new WeakMap(),localMatrix=new T.Matrix4()
+function hide(span){
+  const {index,offset,end}=span
+  index.array.fill(index.array[offset],offset,end)
+  index.addUpdateRange?.(offset,end-offset)
+  index.needsUpdate=true
+}
+function trim(span,cuts){
+  const {draw,k,piece}=span
+  if(k!=='ink'&&k!=='label')return false
+  let source=piece?.geometry
+  if(!source){
+    const idx=span.index.array.subarray(span.offset,span.end)
+    let low=Infinity,high=0
+    for(const i of idx){low=min(i,low);high=max(i,high)}
+    if(low>=high||high-low>=8192)return false
+    source=spanGeometry(draw.geometry,low,high-low+1,idx.map(i=>i-low))
+  }
+  if(!source)return false
+  const next=carveGeometry(source,localMatrix,k==='label'?cuts.map(c=>({...c,through:true})):cuts)
+  if(!next)return false
+  if(piece){
+    piece.geometry.dispose();piece.geometry=next
+  }else{
+    const child=span.piece=new T.Mesh(next,draw.material)
+    child.castShadow=draw.castShadow;child.receiveShadow=draw.receiveShadow
+    child.name='Cut '+span.p.kind;child.renderOrder=draw.renderOrder
+    hide(span);draw.add(child);child.updateWorldMatrix(true,false)
+    spansByMesh.set(child,[span])
+  }
+  return true
+}
 export function batchItems(b,tile,near){
   const spans=[],cursor=new Map()
   for(const [k,v] of b.bins)cursor.set(k,v.idx.length)
+  // Furniture shares the draw, never the building cut or damage target.
+  const buildings=new Map(cursor)
   for(const p of tile.props){
     if(p.covered||p.broken||(!near&&p.kind!=='tree'))continue
     drawItem(b,p,near)
@@ -26,13 +64,20 @@ export function batchItems(b,tile,near){
   }
   const modes=[...b.bins].filter(([,v])=>v.idx.length).map(([k])=>k)
   return g=>{
+    for(const [i,key] of modes.entries())g.children[i].userData.shellSpan=[0,buildings.get(key)||0]
     const slot=near?'resident':'distant'
     for(const span of spans){
-      span.index=g.children[modes.indexOf(span.k)].geometry.index
+      const draw=span.draw=g.children[modes.indexOf(span.k)]
+      span.index=draw.geometry.index
+      if(span.k==='ink'||span.k==='label')spansByMesh.set(draw,spans)
+      if(span.p.cuts)trim(span,span.p.cuts)
       const list=span.p[slot]??=[]
       list.push(span)
     }
-    g.userData.detach=()=>{for(const {p} of spans)p[slot]=null}
+    g.userData.detach=()=>{for(const {p,piece} of spans){
+      if(piece)clear(piece)
+      p[slot]=null
+    }}
   }
 }
 
@@ -52,6 +97,9 @@ export function fittings(group,mats,nav,props,seats,stream){
     if(p.kind==='waste_basket')b.kind='bin'
     if(posts.has(p.kind))b.post=true
     b.knock=(vx,vz)=>scatter(p,vx,vz)
+    // Only the surveyed freestanding park chairs can be picked up. Their
+    // old batch span and seat collider sleep while the single loose copy lives.
+    if(p.kind==='bench'&&p.stool)b.extractChair=()=>scatter(p,0,0,true)
     b.mask=()=>focus(b).searchMask
     targets.set(p,b)
     return b
@@ -103,20 +151,85 @@ export function fittings(group,mats,nav,props,seats,stream){
     byProp.get(p).dirty=true
     stream.invalidate()
   }
-  function scatter(p,vx,vz){
+  // Only test the visible furniture ranges. Buildings have a separate,
+  // accelerated ray and share neither ownership nor damage with these.
+  const hits=[]
+  let edited=0
+  function trace(ray){
+    if(!group.visible)return
+    let best
+    const limit=ray.far
+    function test(m){
+      const spans=spansByMesh.get(m)
+      if(!spans)return
+      const g=m.geometry,{start,count}=g.drawRange,lo=m.userData.shellSpan?.[1]||0
+      hits.length=0
+      if(lo)g.setDrawRange(lo,g.index.count-lo)
+      try{m.raycast(ray,hits)}finally{if(lo)g.setDrawRange(start,count)}
+      for(const h of hits)if(h.distance>.02&&h.distance<ray.far){
+        const i=h.faceIndex*3
+        const part=spans.find(s=>s.piece===m||s.draw===m&&s.offset<=i&&i<s.end)
+        if(!part||part.p.broken||part.p.covered)continue
+        h.fixture=part
+        best=h;ray.far=h.distance
+      }
+    }
+    for(const tile of group.children)if(tile.visible&&tile.userData.detach){
+      for(const draw of tile.children)if(draw.visible&&spansByMesh.has(draw)){
+        test(draw)
+        for(const child of draw.children)if(child.visible)test(child)
+      }
+    }
+    hits.length=0
+    ray.far=limit
+    return best
+  }
+  function strike(hit,id){
+    const {p}=hit.fixture
+    if(p.broken||p.covered)return ''
+    if(id==='vista'&&p.kind==='tree')
+      return scatter(p,hit.rayDirection.x*14,hit.rayDirection.z*14)?'broken':''
+    if(edited>=32||p.cuts?.length>=4)return ''
+    const cut={center:hit.object.worldToLocal(hit.point.clone()),radius:propRadius(id)}
+    let changed=false
+    for(const spans of [p.resident,p.distant])if(spans)for(const span of spans){
+      if(trim(span,[cut]))changed=true
+    }
+    if(!changed)return ''
+    ;(p.cuts??=[]).push(cut);edited++
+    dirty.add(p);api.shadow=true
+    return 'prop'
+  }
+  function pulse(point,radius){
+    if(!group.visible)return
+    const [x,z]=es(point.x,point.z)
+    // The local index already pads each fixture by four metres.
+    for(const dx of [-radius/2,radius/2])for(const dz of [-radius/2,radius/2]){
+      for(const {prop:p} of nav.fixtures(x+dx,z+dz)){
+        if(!p||p.broken||p.covered||!p.resident&&!p.distant||
+          hypot(p.x-x,p.z-z,max(0,point.y-(p.h||1)))>radius)continue
+        const [u,v]=xz(p.x,p.z),k=16/(hypot(u-point.x,v-point.z)||1)
+        scatter(p,(u-point.x)*k,(v-point.z)*k)
+      }
+    }
+  }
+  function scatter(p,vx,vz,extract=false){
     if(p.broken||p.covered||!light.has(p.kind))return false
     p.broken=true;dirty.add(p);api.shadow=true
     if(targets.has(p))targets.get(p).broken=true
-    for(const spans of [p.resident,p.distant])if(spans)for(const {index,offset,end} of spans){
-      index.array.fill(index.array[offset],offset,end)
-      index.addUpdateRange?.(offset,end-offset)
-      index.needsUpdate=true
+    for(const spans of [p.resident,p.distant])if(spans)for(const span of spans){
+      hide(span)
+      if(span.piece){clear(span.piece);span.piece=null}
     }
-    if(!p.resident&&!p.distant)return true
+    if(extract||!p.resident&&!p.distant)return true
     if(motion.length>=12)clear(motion.shift().root)
     const root=new T.Group(),body=new T.Group(),batch=new Batch(mats)
     drawItem(batch,p,true)
     batch.finish(body,'Loose furniture',false)
+    if(p.cuts)for(const m of body.children)if(m.material===mats.ink||m.material===mats.label){
+      const next=carveGeometry(m.geometry,localMatrix,p.cuts)
+      if(next){m.geometry.dispose();m.geometry=next}
+    }
     body.position.set(-p.x,0,-p.z)
     root.add(body);group.add(root)
     root.position.set(p.x,0,p.z)
@@ -137,8 +250,9 @@ export function fittings(group,mats,nav,props,seats,stream){
   }
   function reset(){
     for(const {root} of motion)clear(root)
-    motion.length=0
+    motion.length=edited=0
     for(const p of dirty){
+      delete p.cuts
       p.broken=false;p.loaned=0
       if(targets.has(p))targets.get(p).broken=false
       byProp.get(p).dirty=true
@@ -147,6 +261,6 @@ export function fittings(group,mats,nav,props,seats,stream){
     if(dirty.size){stream.invalidate();api.shadow=true}
     dirty.clear()
   }
-  const api={bins,local,focus,scatter,reset,update,light:p=>light.has(p.kind)}
+  const api={bins,local,focus,scatter,trace,strike,pulse,reset,update,light:p=>light.has(p.kind)}
   return api
 }

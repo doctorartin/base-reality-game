@@ -376,7 +376,7 @@ def verify_actions(steps):
         if key in ('primary','alternate'):action=row
         if action and row.get('asserted') and key=='expect':
             field=row['input'][1]
-            if field in ('action','busy','phase','roof','seat','broken','tagged','direction','support','inside','feedback') and (
+            if field in ('action','busy','phase','roof','seat','broken','tagged','direction','support','inside','walkIn','openDoors','brokenPanels','storey','feedback') and (
                 action['before'].get(field)!=row['state'].get(field)):
                 outcomes.append([action['input'][0],field,row['state'].get(field)])
                 action=None

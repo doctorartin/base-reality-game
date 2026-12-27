@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto'
 import {library} from '../../src/creator/library.js'
 import {prefabs} from '../../src/creator/contract.js'
 import {setup} from './env.mjs'
-import {siteFor,geoOverlap,selectionKey,project,local} from '../../src/creator/site.js'
+import {siteFor,geoOverlap,selectionKey,project,local,blockSelection} from '../../src/creator/site.js'
 import {checkPackage,strip} from '../../src/creator/contract.js'
 import {nativePlan} from '../../src/creator/native-plan.js'
 import {sampleSelections,template} from '../../src/creator/examples.js'
@@ -206,4 +206,20 @@ await ask(200,'publish',alice,{package:postKit},A)
 assert((await legacyGuard(q,rows,state.areas,postal)).conflict)
 assert.equal((await send('moderate?id='+postal,'curator',{status:'removed',created:0}))[0],409)
 report('mounted kit doors replace hidden doors and protect the owning street in both directions')
+
+// Two disjoint claims fit inside the same computation envelope. Only
+// their actual footprints determine notices and ownership.
+const custom=ring=>siteFor(atlas,blockSelection([4.75,52.4],ring))
+const shape=custom([[-19,-18],[44,-18],[44,6],[9,6],[9,41],[-19,41]])
+const pkgFor=site=>nativePlan(site,{lookup:'unavailable',vectors:[]},'Test block')
+const saved=await ask(200,'publish',alice,{package:pkgFor(shape)},A)
+const savedPlay='play?id='+saved.id
+assert.deepEqual((await ask(200,savedPlay)).package.selection,shape.selection)
+const pocket=siteFor(atlas,blockSelection(project(shape.geo,[26,23]),[[-12,-11],[13,-11],[13,11],[-12,11]]))
+await ask(200,'publish',bob,{package:pkgFor(pocket)},B)
+await ask(409,'publish',bob,{package:pkgFor(shape)},B)
+const reshape=custom([[-19,-18],[44,-18],[44,6],[8,6],[8,41],[-19,41]])
+await ask(409,'publish?id='+saved.id,alice,{revision:1,package:pkgFor(reshape)},A)
+assert.deepEqual((await ask(200,savedPlay)).package.selection,shape.selection)
+report('exact street claims, a clear pocket, overlap and update protection')
 db.close()

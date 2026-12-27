@@ -141,13 +141,17 @@ export function salvage(scene,coal){
    if(n)mesh.instanceMatrix.needsUpdate=true
   }
  }
+ function restore(v){
+  const state=wrecks.get(v)
+  if(!state)return
+  state.body.removeFromParent()
+  if(v.bus)state.body.children[1].geometry.dispose()
+  for(const [o,visible] of state.children)o.visible=visible
+  wrecks.delete(v)
+ }
  function reset(){
-  for(const {body,children} of wrecks.values()){
-   body.removeFromParent()
-   for(const [o,visible] of children)o.visible=visible
-  }
-  wrecks.clear()
+  for(const v of wrecks.keys())restore(v)
   for(const g of debris){g.mesh.visible=false;g.items.length=0}
  }
- return {strip,shatter,update,reset}
+ return {strip,shatter,update,restore,reset}
 }

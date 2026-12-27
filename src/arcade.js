@@ -7,12 +7,12 @@ import {componentHits} from './component-hits.js'
 import {shotFeedback} from './shot-feedback.js'
 import {tyres} from './tyres.js'
 import {wrecks} from './wrecks.js'
+import {isShot,shots} from './play/gear-rules.js'
 
 
 // Toy collectibles in the game's local play space. No live map or external data.
 export const finds=[['pop',-15.95,2.25],['burst',25.8,2.4],['puff',-39,34.4],['bat',-29,3.8],['bat',17,12],['bat',-73,-9],['bat',-102,-40],['bat',467,-283]]
-export const ranged=id=>id==='pop'||id==='burst'||id==='puff'||id==='vista'
-const delay={vista:.87,pop:.66,burst:.83,puff:1.55}
+export const ranged=isShot
 export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>null){
   const {scene,people,boxes,fleet}=outside
   const confetti=new T.InstancedMesh(new T.IcosahedronGeometry(1,0),
@@ -24,12 +24,21 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
   scene.add(confetti)
   const feedback=shotFeedback(scene),components=componentHits(scene,driver)
   let result=''
-  const wheels=tyres(scene),flare=wrecks(scene)
+  const wheels=tyres(scene,driver?.prepareBody),flare=wrecks(scene)
+  outside.restoreTyres=wheels.restore
+  outside.restoreWreck=flare.restore
+  outside.extinguish=flare.extinguish
+  outside.burning=flare.burning
   let struckDog=false,cooldown=0,age=0,effect=null
   const bikes=[],decor=[],sceneRay=new T.Raycaster()
   const comet=flightFX(scene,arrive)
   const span=5.1
   function arrive(point,subject){
+    // The effect lands with the visible comet, never on launch. A
+    // cancelled flight (including Reset) owns no pending surface edit.
+    const impact=outside.buildings?.pulse(point,subject?.contact)
+    if(impact)outside.surfaceFeedback?.(impact)
+    outside.malmo?.items?.pulse?.(point,span)
     sound.play('explosion',point)
     const near=(b,h=1)=>Math.hypot(Math.max(0,Math.abs(point.x-b.x)-(b.w||0)/2),
       Math.max(0,Math.abs(point.z-b.z)-(b.d||0)/2),Math.max(0,point.y-h))<=span
@@ -43,7 +52,7 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
       onActor(p)
     }
     for(const v of fleet){
-      if(v.wrecked||driver.occupied===v)continue
+      if(v.boat||v.forklift||v.wrecked||driver.occupied===v)continue
       if(v!==subject&&!(v.spans||v.sections||[v.wall]).some(b=>near(b,v.bus?3.15:1.55)))continue
       if(!v.bike){flare.burn(v);continue}
       const angle=Math.atan2(v.x-point.x,v.z-point.z)
@@ -53,7 +62,8 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
     }
     for(const b of boxes){
       if(b.broken||b.vehicle||!near(b,b.h??1.8))continue
-      if(b.shelter||b.parts?.length||b.pane)driver.scatterProp(b,point)
+      if(b.cargo)outside.impactCargo?.(b,point,'puff')
+      else if(b.shelter||b.parts?.length||b.pane)driver.scatterProp(b,point)
     }
     // Interactive, independently modelled package props can be animated
     // without touching the shell, streets or shared material batches.
@@ -69,7 +79,7 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
     })
   }
   function launch(to,subject){
-    cooldown=delay.puff
+    cooldown=shots.puff.delay
     comet.launch(player,to,subject)
     return true
   }
@@ -78,6 +88,8 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
     const draw=[]
     outside.block.traverseVisible(o=>{if(o.isMesh)draw.push(o)})
     if(outside.dogTarget?.visible)draw.push(outside.dogTarget)
+    for(const b of outside.cargo||[])if(!b.broken&&b.mesh?.visible)
+      b.mesh.traverseVisible(o=>{if(o.isMesh&&o.name!=='Focus contour')draw.push(o)})
     const hit=sceneRay.intersectObjects(draw,false)[0]
     let end=hit?.point||sceneRay.ray.at(far,new T.Vector3()),subject=null
     if(direction.y<0&&-eye.y/direction.y<eye.distanceTo(end))end=sceneRay.ray.at(-eye.y/direction.y,new T.Vector3())
@@ -88,6 +100,11 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
       const h=sceneRay.intersectObjects(meshes,false)[0]
       if(h&&h.distance<eye.distanceTo(end)){end=h.point;subject=v}
     }
+    sceneRay.far=eye.distanceTo(end)
+    const fixture=outside.malmo?.items?.trace?.(sceneRay)
+    if(fixture){end=fixture.point;subject=null}
+    const hitWall=outside.buildings?.trace(eye,direction,eye.distanceTo(end)+(subject||fixture?0:.001))
+    if(hitWall)return launch(hitWall.point,{contact:hitWall})
     return launch(end,subject)
   }
   const floor={floor:true}
@@ -137,7 +154,7 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
     const hits=[]
     function test(root,who){
       root.traverseVisible(o=>{
-        if(!o.isMesh||o.name==='Focus contour'||o.material?.visible===false||o.material?.opacity===0)return
+        if(!o.isMesh||o.userData.distantBody||o.name==='Focus contour'||o.material?.visible===false||o.material?.opacity===0)return
         hits.length=0
         o.raycast(sceneRay,hits)
         for(const h of hits)if(h.distance<sceneRay.far&&h.distance>.02&&h.face){
@@ -150,34 +167,58 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
       test(v.mesh,v)
     }
     if(outside.dogTarget?.visible)test(outside.dogTarget,'dog')
+    for(const b of outside.cargo||[])if(!b.broken&&b.mesh?.visible)test(b.mesh,b)
     test(outside.block,null)
     if(outside.canal?.visible)test(outside.canal,'water')
+    const fixture=outside.malmo?.items?.trace?.(sceneRay)
+    if(fixture){first=fixture;subject=null;ground=false;sceneRay.far=fixture.distance}
+    const wall=outside.buildings?.trace(eye,direction,sceneRay.far+(subject||ground||fixture?0:.001))
+    if(wall){
+      sceneRay.far=wall.distance
+      subject=null;ground=false
+      if(wall.face||first?.distance>wall.distance+.001)first=null
+    }
     const hit=sceneRay.ray.at(sceneRay.far,new T.Vector3())
     if(first)first.rayDirection=direction
-    let normal=ground?new T.Vector3(0,1,0):null
-    if(subject==='dog'){
+    const normal=ground?new T.Vector3(0,1,0):null
+    const mark=id==='paintball'||id==='bow'
+    if(mark&&(!actor||subject!==actor)&&(first||wall||ground||subject&&subject!=='water')){
+      const n=wall?.face?.normal?.clone()||normal||(first?first.face.normal.clone().applyNormalMatrix(
+        new T.Matrix3().getNormalMatrix(first.object.matrixWorld)):direction.clone().negate())
+      if(n.dot(direction)>0)n.negate()
+      outside.gearFX?.sticker(id,hit,n,direction,subject?.mesh,outside.gearFX.muzzle?.(id)||eye)
+    }
+    if(actor&&subject===actor)result='actor'
+    else if(subject?.cargo){
+      if(id!=='paintball')outside.impactCargo?.(subject,eye,id,first)
+      result='prop'
+    }else if(mark)result=first||wall||ground||subject?'mark':''
+    else if(wall?.face){
+      const impact=outside.buildings.effect(wall,id)
+      if(impact){
+        result=impact.glass?'glass':'wall'
+        outside.surfaceFeedback?.(impact)
+      }
+    }else if(subject==='dog'){
       outside.hitDog();struckDog=true;result='dog'
-    }else if(actor&&subject===actor)result='actor'
-    else if(subject&&subject!=='water'){
-      result=wheels.strike(subject,hit)?'tyre':components.strike(first,null,subject)?'glass':'vehicle'
+    }else if(subject&&subject!=='water'){
+      result=wheels.strike(subject,hit)?'tyre':components.strike(first,null,subject,id)||'vehicle'
+    }else if(first?.fixture){
+      result=outside.malmo.items.strike(first,id)
     }else if(first&&!subject){
       const o=first.object,b=proxy(o)||owner(first,boxes)
-      if(components.strike(first,b,null))result='glass'
-      else if(id==='vista'&&b&&!b.broken&&(b.tree||b.kind==='tree'||b.kind==='sign')){
+      if(id==='vista'&&b&&!b.broken&&(b.tree||b.kind==='tree'||b.kind==='sign')){
         if(b.authored){
           b.broken=o.userData.scattered=true
           decor.push({o,b,pos:o.position.clone(),q:o.quaternion.clone(),t:0,angle:Math.atan2(direction.x,direction.z)})
         }else driver.scatterProp(b,eye)
         if(b.broken)result='broken'
       }
-      if(!result&&!o.isInstancedMesh&&!o.userData.rule&&!b?.parts&&!b?.pane){
-        normal=first.face.normal.clone().applyNormalMatrix(new T.Matrix3().getNormalMatrix(o.matrixWorld))
-        if(normal.dot(direction)>0)normal.negate()
-      }
+      if(!result)result=components.strike(first,b,null,id)||''
     }
-    feedback.show(eye,hit,direction,normal,id==='vista')
-    cooldown=delay[id];age=0
-    effect=first||subject||ground?{id,x:hit.x,y:hit.y,z:hit.z}:null
+    if(!mark)feedback.show(eye,hit,direction,id==='vista',outside.gearFX?.muzzle?.(id),id==='minigun')
+    cooldown=shots[id].delay;age=0
+    effect=wall||first||subject||ground?{id,x:hit.x,y:hit.y,z:hit.z}:null
     return true
   }
   function impact(id,subject,yaw){
@@ -188,14 +229,22 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
     const center=floorPlay?{x:player.x-3*Math.sin(yaw),z:player.z-3*Math.cos(yaw)}:subject
     if(id==='puff'){
       if(floorPlay&&!onStone(center.x,center.z))return false
-      return launch(new T.Vector3(center.x,(center.level||0)+(floorPlay?.04:car?.bike ? .64 : 1.02),center.z),subject)
+      const to=new T.Vector3(center.x,(center.level||0)+(floorPlay?.04:car?.bike ? .64 : 1.02),center.z)
+      const eye=new T.Vector3(player.x,(player.level||0)+1.28,player.z)
+      const h=outside.buildings?.trace(eye,to.clone().sub(eye).normalize(),eye.distanceTo(to))
+      return h?launch(h.point,{contact:h}):launch(to,subject)
     }
     if(dist(player,center)>=(id==='vista'?vistaReach:arcadeReach)||
       !(player.rooftop&&!car?clearTag(player,center,boxes):unobstructed(player,center,boxes,car)))return false
     if(floorPlay)return false
-    cooldown=delay[id]
+    cooldown=shots[id].delay
     age=0
     effect={id,x:center.x,z:center.z,y:(center.level||0)+1.04}
+    if(id==='minigun'||id==='burst'){
+      const end=new T.Vector3(effect.x,effect.y,effect.z)
+      const eye=new T.Vector3(player.x,(player.level||0)+1.2,player.z)
+      feedback.show(eye,end,end.clone().sub(eye).normalize(),false,outside.gearFX?.muzzle?.(id),id==='minigun')
+    }
     return true
   }
   function update(dt,street){

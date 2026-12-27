@@ -1,6 +1,6 @@
 import {bounded} from './scene.js'
 import {checkPackage,maxBytes} from '../src/creator/contract.js'
-import {briefSite,contractOf,intersectsPlace,siteFor,selectionKey,groupOf} from '../src/creator/site.js'
+import {project,briefSite,contractOf,intersectsPlace,siteFor,selectionKey,groupOf} from '../src/creator/site.js'
 const day=86400000
 const postal='MMA-REACH-NEPTUNIGATAN-1'
 const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'private, no-store'}})
@@ -14,13 +14,27 @@ async function catalog(assets){
   }
   return registry
 }
+// Rebuild challenge geometry from the currently published, checked package.
+// Never trust coordinates or activity templates supplied by a score request.
+export async function publishedPlay(q,assets,id){
+  if(!validId(id))return null
+  const row=await q('SELECT rev,body FROM creator_current WHERE id=?',id).first()
+  const pkg=row?JSON.parse(row.body):assets.approved?.items?.find(i=>i.id===id)?.package
+  if(!pkg)return null
+  const site=siteFor(await catalog(assets),pkg.selection)
+  return {id,site,pkg,play:checkPackage(pkg,site,false).play,rev:row?.rev||0}
+}
 const raw=async(request,limit=3072)=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await bounded(request.body,limit)))
 const validId=id=>typeof id==='string'&&/^[a-z0-9-]{1,48}$/.test(id)
 const select='SELECT v.id,v.rev,v.created,v.uid,v.meta,p.handle FROM creator_current v LEFT JOIN profiles p ON v.uid=p.uid'
 const publicRow=(r,uid)=>({...JSON.parse(r.meta),id:r.id,rev:r.rev,created:r.created,own:!!uid&&uid===r.uid,
   by:r.uid===':sample'?'Base Reality · Example':'@'+(r.handle||'creator'),sample:r.uid===':sample'})
 const field=async(q,id)=>q('SELECT * FROM creator_current WHERE id=?',id).first()
-export const metadata=(site,pkg)=>({...briefSite(site),selection:site.selection,
+// Cache only checked marker positions. Scoring still reloads the live course.
+const mapPlay=(site,play)=>[...play.shops,...play.routes.filter(q=>!q.hidden)]
+  .map(({id,kind,name,x,z})=>({id,kind,name,ll:project(site.geo,[x,z]).map(k=>+k.toFixed(7))}))
+export const metadata=(site,pkg,play)=>({...briefSite(site),selection:site.selection,
+  ...(play?{play:mapPlay(site,play)}:{}),
   mark:site.mark,name:pkg.name,detail:pkg.detail,credit:pkg.credit,contract:contractOf(site)})
 function occupied(site,list,id=''){
   return list.find(item=>item.id!==id&&intersectsPlace(item,site))
@@ -129,7 +143,8 @@ export async function creatorApi(request,{assets,areas,q,rows,profile,uid,admin,
     let data,site
     const atlas=await catalog(assets)
     try{
-      data=await raw(request)
+      // Only a kit notice carries the long, canonical street outline.
+      data=await raw(request,8192)
       site=siteFor(atlas,data.selection)
     }catch(e){return bad(e.message||'Choose an available site.')}
     const key=selectionKey(site.selection)
@@ -181,13 +196,13 @@ export async function creatorApi(request,{assets,areas,q,rows,profile,uid,admin,
       if(!edition)return bad('That revision is unavailable.',404)
       candidate=JSON.parse(edition.body)
     }
-    let site,pkg
+    let site,pkg,play
     try{
       site=siteFor(atlas,candidate?.selection)
       if(previous&&JSON.parse(previous.meta).contract!==contractOf(site))
         return bad('Update refused. Keep the approved footprint, doorway and connections.',409)
       // Any fixed seam must already have been presented in the preview.
-      pkg=checkPackage(candidate,site,false).package
+      ;({package:pkg,play}=checkPackage(candidate,site,false))
       if(pkg.update){
         if(!previous||pkg.update.id!==id||pkg.update.revision!==previous.rev)
           return bad('Update refused. Use a fresh kit from the original place. Your draft is safe.',409)
@@ -200,7 +215,7 @@ export async function creatorApi(request,{assets,areas,q,rows,profile,uid,admin,
     if(conflict)return bad('Already built · '+conflict.name+'. Your draft is saved. Pick another location and rebase it.',409)
     const rev=(previous?.rev||0)+1
     const r=await q('INSERT INTO creator_versions (id,rev,uid,created,category,meta,body,source) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COALESCE(MAX(seq),0) FROM map_revision)=?',
-      publicId,rev,previous?.uid||uid,now,groupOf(site),JSON.stringify(metadata(site,pkg)),JSON.stringify(pkg),rollback?input.to:0,seq).run()
+      publicId,rev,previous?.uid||uid,now,groupOf(site),JSON.stringify(metadata(site,pkg,play)),JSON.stringify(pkg),rollback?input.to:0,seq).run()
     if(r.meta.changes)return json({id:publicId,rev,href:'/?build='+publicId})
   }
   return bad('The map changed during the check. Your draft is safe. Try Publish again.',409)

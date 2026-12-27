@@ -1,4 +1,5 @@
 import {roadAxis} from './frontage.js'
+import {fleetMesh,streetFleet} from './play/garage.js'
 import * as T from 'three'
 import {midnight} from './cameos.js'
 import {actor,resetActor} from './people.js'
@@ -43,17 +44,18 @@ export function traffic(outside,player,place,camera){
    const lanes=route?[[route.x,route.z,route.angle,route.length,0]]:north?[[115.1,-28,-PI/2,47,0]]:[[-52,0,0,138,3],[86,0,PI,138,36]]
    for(const [x,z,angle,length,start] of lanes){
      const dir={x:cos(angle),z:-sin(angle)}
-     const mesh=new T.Group(),wall={x,z,h:1.55}
+     const kind=route?streetFleet[cars.length%streetFleet.length]:null
+     const mesh=kind?fleetMesh(kind,cars.length):new T.Group(),wall={x,z,h:kind==='police'?1.76:1.55}
      const src=models[cars.length%models.length]
      if(!src)continue
-     for(const m of src.mesh.children){
+     if(!kind)for(const m of src.mesh.children){
        if(!m.isMesh||!m.visible||m.isInstancedMesh||m===src.dent)continue
-       const copy=new T.Mesh(m.geometry,m.material)
+       const copy=new T.Mesh(m.userData.undamaged||m.geometry,m.material)
        copy.position.copy(m.position);copy.quaternion.copy(m.quaternion);copy.scale.copy(m.scale)
        mesh.add(copy)
      }
      mesh.name='City traffic '+(cars.length+1)
-     const m={id:mesh.name,mesh,wall,seat:.91,angle,x:x+dir.x*start,z:z+dir.z*start}
+     const m={id:mesh.name,kind,mesh,wall,seat:.91,angle,x:x+dir.x*start,z:z+dir.z*start}
      const lane={x,z,dir,length,start,progress:start,velocity:0,north,route,pullIn:!north&&!route&&dir.x<0}
      if(!route&&!north)lane.z=course(lane,0).z
      Object.assign(m,course(lane,start))
@@ -78,7 +80,7 @@ export function traffic(outside,player,place,camera){
    for(const m of cars){
      if(!m.pilot||m===occupied)continue
      const l=m.lane,{dir}=l
-     if(m.wrecked||m.airTime||m.vx||m.vz||m.yawRate||m.tyres?.size){
+     if(m.wrecked||m.airTime||m.tumble||m.vx||m.vz||m.yawRate||m.tyres?.size){
        l.velocity=0;l.parked=true
        if(m.wrecked)m.pilot=null
      }

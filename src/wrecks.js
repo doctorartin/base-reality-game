@@ -92,15 +92,30 @@ export function wrecks(scene){
       }
     }
   }
-  function reset(){
-    fragments.reset()
-    for(const [v,{jets,saved}] of rubble){
-      for(const [part,material] of saved)part.material=material
-      for(const p of jets){p.removeFromParent();p.dispose()}
-      v.wrecked=false
-    }
-    for(const f of bursts)f.reset()
-    pending.length=0;rubble.clear()
+  // The extinguisher cools only this wreck. Its driving state, finish and
+  // collision shell stay damaged until a separate repair completes.
+  function extinguish(v){
+    const record=rubble.get(v)
+    if(!record?.jets.length)return false
+    for(let i=pending.length-1;i>=0;i--)if(pending[i].v===v)pending.splice(i,1)
+    for(const p of record.jets){p.removeFromParent();p.dispose()}
+    record.jets.length=0
+    return true
   }
-  return {burn,update,reset,shatter:fragments.shatter}
+  function restore(v){
+    const record=rubble.get(v)
+    if(!record)return
+    extinguish(v)
+    fragments.restore(v)
+    for(const [part,material] of record.saved)part.material=material
+    rubble.delete(v)
+    v.wrecked=false
+  }
+  function reset(){
+    for(const v of rubble.keys())restore(v)
+    fragments.reset()
+    for(const f of bursts)f.reset()
+    pending.length=0
+  }
+  return {burn,update,reset,restore,extinguish,burning:v=>!!rubble.get(v)?.jets.length,shatter:fragments.shatter}
 }

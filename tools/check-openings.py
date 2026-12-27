@@ -268,7 +268,7 @@ def check(case):
                     ui('help');copied('copyHere',mode)
                     p.locator('#guide .close').first.click()
                 if mode=='huang' and not args.entry_only:
-                    assert 'Jensen Huang' in p.locator('#targetNote').inner_text()
+                    assert p.locator('#targetNote').count()==0 and p.locator('#primaryName').inner_text()=='Hug'
                     x,y= ((110,482 if stock else 470) if mobile else (460,367))
                     use(x,y)
                     p.locator('#momentCue').wait_for(state='visible',timeout=155000)
@@ -280,7 +280,7 @@ def check(case):
             # share, account, API responses, stored progress or a managed login.
             assert p.locator('#primaryName').inner_text()=='Hug'
             assert p.locator('#alternateName').inner_text()=='Punch'
-            assert 'Jensen Huang' in p.locator('#targetNote').inner_text()
+            assert p.locator('#targetNote').count()==0 and p.locator('#primaryName').inner_text()=='Hug'
             check_controls()
             if args.entry_only:
                 ui('help');ui('copyHere')

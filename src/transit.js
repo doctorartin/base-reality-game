@@ -57,20 +57,20 @@ export function busDoor(m,player,clear,route,leaving=false){
   return door
 }
 
-export function busController(boxes,people,stairs,breakPane,contact,bystander,street){
+export function busController(boxes,people,stairs,breakPane,contact,bystander,street,strike){
   const probes=Array.from({length:10},()=>({}))
-  let across,obstacle,side
+  let across,obstacle,side,span
   function block(b,p){
     const dx=b.x-p.x,dz=b.z-p.z
     across=(p.w+(b.w??.56))*.5-abs(dx)<(p.d+(b.d??.56))*.5-abs(dz)
-    obstacle=b
+    obstacle=b;span=p
     side=Math.sign(across?dx:dz)||1
     return false
   }
   function clear(m,x,z,a,bend,forecast=false,probeOnly=false){
     spans(probes,x,z,a,bend)
     if(street)for(const p of probes)if(!street(m,p,forecast,probeOnly)){
-      if(!probeOnly)obstacle=null
+      if(!probeOnly){obstacle=null;span=p}
       return false
     }
     for(const b of boxes){
@@ -102,11 +102,12 @@ export function busController(boxes,people,stairs,breakPane,contact,bystander,st
     m.rollRate+=(-71*m.roll-8*m.rollRate)*h
     m.pitch=stop(m.pitch+m.pitchRate*h,-.055,.055)
     m.roll=stop(m.roll+m.rollRate*h,-.085,.085)
-    let desired=stick*(stick<0?3.2:8.5)
+    const spec=m.spec
+    let desired=stick*(stick<0?spec.reverse:spec.top)*(1-(m.wear?.power||0))
     // A short preview of the swept turn brakes before a solid contact.
     // Never modify glass or trigger effects during that preview.
     if(abs(m.speed)>1.3&&desired*m.speed>0){
-      const d=m.speed*abs(m.speed)/17+.42*Math.sign(m.speed)
+      const d=stop(m.speed*abs(m.speed)/(2*spec.brake)+.42*Math.sign(m.speed),-6,9)
       const a=m.angle-d*m.steering*.101
       const bend=stop(m.bend*Math.exp(-abs(d)/4.4)-(a-m.angle),-.44,.44)
       if(!clear(m,m.x+d*cos((a+m.angle)/2),m.z-d*sin((a+m.angle)/2),a,bend,true))
@@ -118,12 +119,16 @@ export function busController(boxes,people,stairs,breakPane,contact,bystander,st
     // A held stick must not erase a rebound on the next substep.
     const backing=m.recoil>0 && desired*m.speed<=0
     const braking=abs(desired)<abs(m.speed)||desired*m.speed<0
-    const rate=backing?1.8:braking?9:4.6
+    const rate=backing?1.8:braking?spec.brake:spec.launch*(1-.65*(m.speed/spec.top)**2)
+    m.braking=braking&&abs(m.speed)>.18
+    m.load=braking?0:min(1,abs(desired-m.speed)/3)
     m.speed+=stop((backing?0:desired)-m.speed,-rate*h,rate*h)
-    m.steering+=(steer-m.steering)*(1-Math.exp(-h*7))
-    if(!m.speed){m.vx=m.vz=0;return true}
+    m.steering+=(steer-m.steering)*(1-Math.exp(-h*spec.rack))
+    m.hitYaw*=Math.exp(-h*3.2)
+    if(!m.speed&&abs(m.hitYaw)<.015){m.vx=m.vz=0;return true}
     const ds=m.speed*h
-    const turn=-ds*m.steering*.101
+    const maxTurn=h*spec.grip/abs(m.speed)
+    const turn=stop(-ds*m.steering*.101,-maxTurn,maxTurn)*(1-(m.wear?.steer||0))+h*m.hitYaw
     // Bound reverse folding. The rear follows the hitch rather than
     // rotating all 17 metres around the vehicle centre.
     for(let attempt=0;attempt<3;attempt++){
@@ -136,14 +141,23 @@ export function busController(boxes,people,stairs,breakPane,contact,bystander,st
       parkBus(m)
       return true
     }
-    if(!obstacle){m.vx=m.vz=m.speed=0;return true}
+    if(!obstacle){
+      if(!m.contactHold&&abs(m.speed)>1.3&&strike?.(m,null,span)){
+        m.recoil=.21;m.contactHold=.86
+        return false
+      }
+      m.vx=m.vz=m.speed=0;return true
+    }
     // All three hinge sweeps failed. Use the normal of the final blocked
     // span, then test one tangent-only move without firing contact effects.
     const normal=abs(across?m.vx:m.vz)
     const tangent=across?m.vz:m.vx
     const fresh=m.contactHold===0
+    const direction=Math.sign(m.speed)
     if(fresh){
-      m.pitchRate=-Math.sign(m.speed)*min(.89,.22*normal)
+      if(!obstacle.vehicle&&obstacle.w&&normal>1.3)
+        strike?.(m,obstacle,span,across?side:0,across?0:side)
+      m.pitchRate=-direction*min(.89,.22*normal)
       m.rollRate=side*min(1.1,.19*normal+.06*abs(tangent))
       m.spring=min(1.12,.32*normal)
     }
@@ -167,7 +181,7 @@ export function busController(boxes,people,stairs,breakPane,contact,bystander,st
       // The first impulse was applied at contact, only damp sustained pressure.
       if(!fresh)m.speed*=Math.exp(-h*1.25)
     }else{
-      m.speed=fresh&&normal>.45?-Math.sign(m.speed)*min(3.1,normal*.73):0
+      m.speed=fresh&&normal>.45?-direction*min(3.1,normal*.73):0
       m.recoil=m.speed?.21:0
     }
     m.vx=cos(m.angle)*m.speed;m.vz=-sin(m.angle)*m.speed

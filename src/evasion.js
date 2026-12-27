@@ -13,13 +13,13 @@ export function evasion(player,scene){
  let count,alert,lock,roll,duck,side,exposed,grace
  function reset(){alert=count=lock=duck=exposed=grace=0;side=1;roll=null;trace.visible=false}
  reset()
- function fire(p,arcade=false){
+ function fire(p,arcade=false,direct=false){
   if(!alert)count=0
   alert=2.1;duck=.48
   side=++count%2?1:-1
   // The drill already checked cover. Count only exposed attempts, independently
   // of the standard chase counter and of gaps between shots.
-  const landed=!roll&&(arcade?grace<=1e-9&&exposed++%3===0:count%3===0)
+  const landed=!roll&&(direct|| (arcade?grace<=1e-9&&exposed++%3===0:count%3===0))
   const start=new T.Vector3(p.x,1.31+(p.level||0),p.z)
   const end=new T.Vector3(player.x,(player.level||0)+(landed?.95:1.55),player.z)
   const line=end.clone().sub(start)
@@ -85,67 +85,6 @@ export function evasion(player,scene){
   }
  }
  return {reset,fire,tick,move,begin,pose,warn(){alert=max(alert,.54)},get rolling(){return !!roll},get alert(){return alert}}
-}
-
-// The game owns HP. On this guest link only, fly the existing heart glyph
-// to the counter. Simulation time keeps pause, reset and rapid hits ordered.
-export function escapeHearts(meter,player,camera){
- const badge=meter.previousElementSibling,origin=new T.Vector3()
- const delta=document.createElement('small'),flights=[]
- delta.className='escape-delta'
- delta.setAttribute('aria-hidden','true')
- meter.parentElement.append(delta)
- let target,shown,fade=0
- function reset(value){
-  for(const f of flights)f.icon.remove()
-  flights.length=0
-  delta.hidden=true;fade=0
-  meter.textContent=shown=target=value
- }
- function sync(value){
-  if(value===target)return
-  const icon=document.createElement('b')
-  icon.className='escape-heart'+(value>target?' gain':'')
-  icon.textContent=badge.textContent
-  icon.setAttribute('aria-hidden','true')
-  origin.set(player.x,(player.level||0)+1.23,player.z).project(camera)
-  const x=(1+origin.x)*innerWidth/2,y=(1-origin.y)*innerHeight/2
-  const r=badge.getBoundingClientRect()
-  const f={icon,value,x,y,dx:r.left+r.width/2-x,dy:r.top+r.height/2-y,t:0}
-  target=value
-  flights.push(f)
-  place(f)
-  document.body.append(icon)
- }
- function place(f){
-  const k=f.t*(2-f.t)
-  f.icon.style.transform='translate3d('+(f.x+k*f.dx)+'px,'+(f.y+k*f.dy-28*sin(PI*k))+'px,0) translate(-50%,-50%) scale('+(1.2-.38*k)+')'
- }
- function tick(dt){
-  if(fade>0){
-   fade=max(0,fade-dt)
-   delta.hidden=!fade
-   delta.style.opacity=min(1,fade/.18)
-  }
-  if(!flights.length)return
-  const before=shown
-  for(const f of flights){
-   f.t=min(1,f.t+dt/.32)
-   place(f)
-  }
-  while(flights[0]?.t===1){
-   const f=flights.shift()
-   f.icon.remove()
-   shown=f.value
-  }
-  if(shown===before)return
-  meter.textContent=shown
-  delta.textContent=(shown>before?'+':'−')+Math.abs(shown-before)
-  delta.classList.toggle('gain',shown>before)
-  delta.style.opacity=1;delta.hidden=false;fade=.75
- }
- reset(Number(meter.textContent))
- return {sync,tick,reset}
 }
 
 // One opt-in street encounter. The cue uses existing HUD feedback and

@@ -2,7 +2,8 @@
 // a nearby photo result and a checked package are not facade observations.
 import {clipped,roundMetric} from './reference.js'
 import {local,contains,project} from './site.js'
-import {streetLimits} from './contract.js'
+import {overlaps} from './site.js'
+import {blockIntervals,streetLimits,blockBudget} from './contract.js'
 
 const municipal=[
   {title:'Malmö city · building polygons',url:'https://opendata.malmo.se/@malmo/byggnader-primarkarta',
@@ -27,7 +28,7 @@ const sources={
 }
 export function evidence(site,map){
   const sections=[],footprints=[]
-  let paths=0,heights=0,sectionCount=0,enclosed=false
+  let paths=0,metres=0,corners=0,heights=0,sectionCount=0,enclosed=false
   function add(q){
     // A bounded, readable index. The full source stays in map.json.
     if(++sectionCount>80)return
@@ -39,19 +40,24 @@ export function evidence(site,map){
     for(let k=1;k<points.length;k++){
       const edge=clipped(points[k-1],points[k],site.bounds)
       if(!edge||distance(...edge)<.01)continue
-      hit=true
-      const [a,b]=edge,n=Math.ceil(distance(a,b)/24)
-      for(let i=0;i<n;i++)add({name:name||'Unnamed path',ref,from:between(a,b,i/n),to:between(a,b,(i+1)/n)})
+      for(const [a,b] of blockIntervals(site.outline,...edge)){
+        hit=true
+        metres+=distance(a,b)
+        const n=Math.ceil(distance(a,b)/24)
+        for(let i=0;i<n;i++)add({name:name||'Unnamed path',ref,from:between(a,b,i/n),to:between(a,b,(i+1)/n)})
+      }
     }
     if(hit)paths++
   }
   function outline(points,ref,height){
-    if(!intersects(points,site.bounds))return
+    if(!intersects(points,site.bounds)||site.outline&&!overlaps(points,site.outline,.01))return
     const estimate=Number.isFinite(height)&&height>0
     if(estimate)heights++
+    corners+=Math.max(0,points.length-4)
     footprints.push({ref,...(estimate?{estimatedHeight:height}:{})})
   }
-  if(site.entry)add({name:'Doorway and room',slot:site.entry.slot})
+  const entry=site.entry||map.room
+  if(entry)add({name:'Doorway and room',slot:entry.slot})
   else if(map.lookup==='installed'){
     const convert=p=>local(site.cityFrame,p).map(roundMetric)
     map.roads.forEach(([,name,p],i)=>path(p.map(convert),name,'roads/'+i))
@@ -72,25 +78,27 @@ export function evidence(site,map){
   })
   if(!sections.length)for(const {ref} of footprints)add({name:'Building outline',ref})
   if(!sections.length)add({name:'Selected footprint',bounds:site.bounds})
+  const capacity=(site.outline?blockBudget:streetLimits.area).frontages
   const failed=map.lookup==='unavailable'
-  const status=failed?'unavailable':site.entry?'doorway':map.lookup==='installed'?'installed':
+  const status=failed?'unavailable':entry?'doorway':map.lookup==='installed'?'installed':
     !paths&&!footprints.length?'no lines or outlines here':!paths||!footprints.length||map.sparse?'limited':'layout only'
   const source=sources[map.lookup]
   const regional=site.city==='malmo'||map.lookup==='regional'
   return {
     source,status,provenance:map.source,license:map.license,...(map.scope?{surroundings:map.scope}:{}),
-    ...(!failed&&site.kind==='area'&&footprints.length>streetLimits.area.frontages?
-      {densityWarning:'This selection crosses '+footprints.length+' outlines. A street can hold up to '+streetLimits.area.frontages+' buildings. A smaller area may give a better result.'}:{}),
+    ...(!failed&&site.kind==='area'&&footprints.length>capacity?
+      {densityWarning:'This selection crosses '+footprints.length+' outlines. A street can hold up to '+capacity+' buildings. A smaller area may give a better result.'}:{}),
     ...(enclosed&&!failed?{approachWarning:'An outline covers the whole selection. For a visible exterior, include the building edge and some of the street.'}:{}),
     scope:'Selected footprint only. Ref indexes map.json from zero. Segment endpoints use local site metres. Midpoints are WGS84 [lon, lat]. Paths may be split features. Outlines may be clipped or generalized. No claim of completeness.',
     lines:failed?null:paths,outlines:failed?null:footprints.length,
+    streetMetres:failed?null:Math.round(metres),extraCorners:failed?null:corners,
     heights:{measured:0,renderHints:heights},aerial:{verified:0},ground:{verified:0},
-    inferred:site.entry?'Room finishes, lighting and furnishings':failed?'Street layout, buildings, heights and façades':
+    inferred:entry?'Room finishes, lighting and furnishings':failed?'Street layout, buildings, heights and façades':
       'Street widths, unmeasured heights, roof shapes, windows, finishes and planting',
     sections,remainingSections:sectionCount-sections.length,footprints:footprints.slice(0,100),
     remainingOutlines:Math.max(0,footprints.length-100),
     // Catalog links are optional research leads, never evidence of a match.
-    leads:[...(regional?municipal:[]),{title:'Wikimedia Commons · nearby media',
+    leads:map.room?[]:[...(regional?municipal:[]),{title:'Wikimedia Commons · nearby media',
       url:'https://commons.wikimedia.org/wiki/Special:MediaSearch?type=image&search='+encodeURIComponent('nearcoord:0.2km,'+site.mark[1]+','+site.mark[0]),
       license:'Check each file and author',limits:'Search only. Neither position nor distance establishes a usable view.'}]
   }

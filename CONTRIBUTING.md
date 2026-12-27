@@ -1,33 +1,36 @@
-# Build a block in Base Reality
+# Contribute to Base Reality
 
-## Push 5 guest preview
+[Play](https://playbasereality.com/) · [V49 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
 
-1. Open the [guest game](https://base-reality-first-three.claynoodle64.chatgpt.site/) and select **Map → Expand the map**. Drop or move the pin. Confirm the outline and choose an exterior, an available extension or an eligible interior. Check the evidence summary. A 36 m square is the starting estimate for roughly one hour of work.
-2. Give the downloaded ZIP alone to Astra Persistent. The root `START.md` covers the site, reference checks, real materials, existing actions and local tests. The model should return exactly one `place.br.json`. It needs no publishing credentials, scripts in the return, separate photos or second prompt.
-3. Use **Upload** in the same game to open the unchanged file privately. Walk the street, test its doors and use appropriate everyday interactions. Compare the result to the evidence. Record missing views, approximations and omissions. A data check alone cannot verify appearance.
-4. Only **Publish** requires a profile. Guest publications stay in the guest world. Keep private experiments as drafts. Use a new kit to get the latest tools and retain old supported returns for compatibility tests.
+## Add a place
 
-## Previous production builder
+1. Open the minimap in [the game](https://playbasereality.com/). Search or tap. Green marks playable areas. Choose a building for an available interior, a yellow **+** for a connected expansion, or unbuilt land for a new place.
+2. Check the proposed footprint and entrances. **Adjust area** changes adjacent sections. Keep complete street blocks and both sides of a street. Check estimated edges against available evidence. The time estimate can grow with the area.
+3. Choose **Download Builder Kit**. Give the ZIP alone to Astra in Persistent Mode. For example, `Övägen Builder Kit.zip` asks for one `Övägen 3D package.br.json`. Keep a copy. Use licensed evidence and label approximations.
+4. Select **Upload finished build** or the upload icon beside **Find a place**. Upload the returned file unchanged. In the private draft, walk across each seam, check the doors, stairs and roofs, try nearby interactions and drive where appropriate. Compare street-level views with your evidence.
+5. Only **Publish** requires a profile. Review the place before sharing it. A 24-hour notice is advisory. Existing published areas and entrances stay protected.
 
-The instructions below describe the older live flow. They do not apply to a Push 5 ZIP.
+See [building rules](docs/creator-occupancy.md) and [playable activities](docs/activity-routes.md). Use the shared materials, people, vehicles and actions. Keep scripts, credentials and raw reference photos out of the returned package.
 
-The most useful contribution is a street you know. You can build the playable map without installing the game, writing code or opening a pull request.
+## Local checks
 
-1. [Play in a browser](https://malmo-junction.claynoodle64.chatgpt.site/). Open the round **Map** at the top right or press **M**. Select **Expand the map** and pick a plot. You can also select a yellow area directly. For more plots, zoom in and choose **Generate Areas** in the expansion list.
-2. Choose a builder. Give your AI the downloaded Build Kit ZIP and the copied prompt. Attach your own or permitted views from opposite sides, then confirm the last batch. Avoid recognizable bystanders, number plates, private spaces and personal information.
-3. Upload the exported 3D ZIP in the game. Walk across each edge with the adjoining street. Check the entrances, the route to the roof, steps and ledges, vehicle clearance and the results of single and double taps. Fix issues in the private preview.
-4. Sign in with ChatGPT, save a handle and choose **Publish**. Your package and handle become public. Other players can visit before the owner verifies the block. The owner can remove it. Select **Play now** to enter.
+Use Node 24 and Python 3. The tools expect both `python` and `python3` in a POSIX shell.
 
-Keep a local copy of your ZIP. Two people can preview the same plot. The first successful publication claims it. If that happens, choose another available plot and download its own kit.
+```sh
+npm ci
+npm run build
+npm test
+npm run test:launch
+npm run test:creator
+npm run test:rooms
+npm run test:play
+npm run dev
+```
 
-## Report a problem
+Open [localhost](http://localhost:4173/) and check the normal game and Map flow. Local changes use temporary storage. For local test starts stop the server, run `BR_CREATOR_PREVIEW=1 npm run build`, then `npm run test:creator:preview` and `npm run dev`. See the [room checks](docs/interiors.md#reproduce-locally) for optional browser tests. Rebuild without the preview flag to restore the normal entry point.
 
-Include the area, device, browser, steps to reproduce and what you expected. Crop any screenshots to remove account details. Keep private reference photos, logs and personal information out of public issues.
+## Report a problem or propose code
 
-## Code changes
+Include a reproducible starting place, device, browser, exact inputs, expected and observed behavior. Crop identifying details from screenshots and use fixtures you may redistribute. Report physical phones separately from emulation.
 
-Use Node.js 24 and Python 3. Run `npm ci`, `npm run build`, `npm test` and `npm run test:launch`. Include a regression test for behavior changes. For visual or touch changes, list the devices actually tested. Update `tools/source-files.txt` when adding files for distribution. Keep the public source list free of credentials, deployment identifiers, reviewer files and personal data. Never include a live database or user uploads.
-
-## Street life checks
-
-Read STREET-LIFE.md in the Build Kit. Leave pavement routes clear past several props, with room for seating and bike access. Watch the right-hand lane and yielding at crossings. Check nearby faces and distance detail on a phone. Keep the shared simulation profile from the exporter. Report untested behavior with your submission.
+For code, start from the current public branch, add a focused regression test and update the affected guides. Check the [license boundaries](README.md#license-and-credits) before adding an asset. Keep the public source list free of accounts, credentials, service configuration, uploads, private notes and reference photography. GitHub pull requests have no access to the live game. Maintainers review changes in a separate development checkout and sync the approved export after each production release.

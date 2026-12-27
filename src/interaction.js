@@ -27,32 +27,26 @@ export function personChoice(person,weapon,asked,reward,guest,puff=false) {
 
 export function actionHints(el) {
   const root=el('actionHint')
-  const rows=['primary','alternate'].map(id=>({
-    row:el(id+'Hint'),name:el(id+'Name'),effect:el(id+'Karma')
-  }))
+  const rows=['primary','alternate'].map(id=>({row:el(id+'Hint'),name:el(id+'Name')}))
   let prior
   return (menu,touch) => {
-    const key=menu && [touch,menu.primary.label,menu.primary.karma,
-      menu.alternate?.label,menu.alternate?.karma,menu.note].join('|')
-    if (key===prior) return
+    const key=menu&&[touch,menu.primary.id,menu.primary.label,menu.alternate?.label].join('|')
+    if(key===prior)return
     prior=key
     root.hidden=!menu
     if (!menu) return
     root.dataset.input=touch?'touch':'mouse'
-    const note=el('targetNote')
-    note.hidden=!menu.note
-    note.textContent=menu.note
-    for (const [i,{row,name,effect}] of rows.entries()) {
+    root.dataset.shop=menu.primary.id==='purchase'?'yes':'no'
+    for(const [i,{row,name}] of rows.entries()){
       const op=i?menu.alternate:menu.primary
       row.hidden=!op
-      if (!op) continue
-      name.textContent=op.label
-      const value=op.karma>0?'+'+op.karma:op.karma<0?'−'+(-op.karma):''
-      effect.hidden=!value
-      effect.textContent=value?'☯︎ '+value:''
-      effect.dataset.loss=String(op.karma<0)
+      if(!op)continue
+      let label=op.id==='purchase'?op.label.replace(' · ','\n'):op.label.split(' · ')[0]
+      if(label.startsWith('Fire '))label='Fire'
+      if(label.length>18&&/^(Collect|Equip|Drop) /.test(label))label=label.split(' ')[0]
+      name.textContent=label
       const input=touch?(i?'Double-tap':'Tap'):(i?'Right click':'Left click')
-      row.setAttribute('aria-label',input+' · '+op.label+(value?' · Karma '+value:''))
+      row.setAttribute('aria-label',input+' · '+label)
     }
   }
 }

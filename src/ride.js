@@ -1,5 +1,11 @@
+import {marina} from './play/marina.js'
+import {plates,fleetDetail} from './play/garage.js'
+import {cargoLift,restoreVehicle,steerBoat,driftBoat} from './play/handling.js'
+import {instantiate,packageBlocked,riderPose,vehicleFits} from './play/mobility.js'
 import {launchRoadster,flyRoadster} from './tesla-stunt.js'
 import {vehicleMargin} from './playable.js'
+import {es} from './malmo/places.js'
+import {touches} from './creator/contract.js'
 import {roadY} from './stockholm/streets.js'
 import {S} from './stockholm/places.js'
 import {traffic} from './traffic.js'
@@ -14,7 +20,9 @@ import { startMotion,clamp } from './chassis.js'
 import {cast,bumpPath} from './contacts.js'
 import { channel } from './canal.js'
 import { integrate } from './backend.js'
-import { tracks, damage, tilt, rearLights } from './drive-effects.js'
+import {bodywork} from './bodywork.js'
+import {boxContact,contact,resolveImpact,destabilise,settle,openFrame,shock} from './impact.js'
+import { tracks, tilt, rearLights, tailSignal } from './drive-effects.js'
 const {abs,sin,cos,hypot,PI,min,max}=Math
 const duration=.74
 // Only the rendered, recessed channel is water. The schematic blue map is
@@ -47,9 +55,36 @@ function overlaps(v,box,b,c,s){
 }
 export function ride(outside, player, notify, crash=()=>false, camera){
   const {fleet,people,boxes,scene}=outside
-  const marks=tracks(scene)
+  const port=marina(outside,player,notify)
+  const ground=(m,x,z)=>m.stock?roadY(x-S,z-S):0
+  const roadLevel=(m,x,z)=>ground(m,x,z)+(m.stock||m.place ? .018:grade(m,x,z))
+  const marks=tracks(scene,roadLevel)
   const stats={impacts:0,slides:0,marks:0,peak:0,signs:0,bumps:0,rails:0,scrapes:0,trees:0,bikes:0,wheels:0}
+  Object.assign(stats,{totaled:0,roofs:0,dents:0,parts:0,kicks:0,shattered:0,smoke:0})
   const glass=glassPool(scene)
+  const shell=bodywork(scene,boxes,stats,glass,ground,(b,x,z)=>{
+    const m=b.from
+    if(inWater(x,z)||m.place&&!m.place.clear(x,z))return false
+    if(m.stock?!outside.stockholm.street(x-S,z-S,.23):!m.place&&outside.malmo?.nav.safe(x,z,0,.25)===false)return false
+    for(const o of boxes){
+      if(o.broken||o.vehicle||o.fragment||o.channel||o.h<b.y)continue
+      if(abs(x-o.x)<o.w*.5+.17&&abs(z-o.z)<o.d*.5+.17)return false
+    }
+    return true
+  })
+  let loadContact
+  const cargo=cargoLift(outside,notify,(m,obj,x,z)=>{
+    const r=hypot(obj.w,obj.d)*.5
+    if(inWater(x,z)||personAt(x,z,r+.33))return false
+    if(m.place){
+      if(!m.place.roomClear(x,z,null,r)||m.place.clearance(x,z)<r)return false
+    }else if(m.stock?!outside.stockholm.street(x-S,z-S,r):outside.malmo?.nav.safe(x,z,0,r)===false)return false
+    loadContact=boxes.find(b=>!b.broken&&b!==obj&&b!==obj.wall&&b.vehicle!==m&&
+      abs(b.x-x)<(b.w+obj.w)*.5&&abs(b.z-z)<(b.d+obj.d)*.5)
+    if(loadContact)loadContact={obstacle:loadContact,x,z}
+    return !loadContact
+  })
+  let impactView=0
   const falling=[],bumped=[]
   Object.assign(stats,{panes:0,rolls:0,airborne:0,shelters:0,steadies:0,tumbles:0})
   function breakPane(b,m){
@@ -61,7 +96,9 @@ export function ride(outside, player, notify, crash=()=>false, camera){
   }
   const stops=[...new Set(boxes.map(b=>b.shelter).filter(Boolean))]
   const rollBus=busController(boxes,people,stairs,breakPane,busContact,passPerson,(m,p,forecast,probeOnly)=>
-    !outside.malmo||outside.malmo.nav.safe(p.x,p.z,0,1.59,probeOnly?null:districtImpact(m,!forecast)))
+    m.place?m.place.clearance(p.x,p.z)>1.59&&m.place.roomClear(p.x,p.z,null,1.59):
+    m.stock?outside.stockholm.street(p.x-S,p.z-S,1.59):
+    !outside.malmo||outside.malmo.nav.safe(p.x,p.z,0,1.59,probeOnly?null:districtImpact(m,!forecast)),busStrike)
   let support=0
   function toss(m,force,side,lever=0){
     if(kick(m,force,side,lever)){
@@ -72,7 +109,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
   // At most four independently moving proxies, including two bicycles.
   // Leave the next contact solid if the active budget is full.
   function loose(m){
-    return (m!==v||mode==='diving')&&(m.vx||m.vz||m.airTime||m.yawRate)
+    return (m!==v||mode==='diving')&&(m.vx||m.vz||m.airTime||m.yawRate||m.tumble)
   }
   // Check a few metres around the contact only. Tall fixed obstacles
   // block the entire arc. Low racks can clear underneath it, never at
@@ -90,7 +127,11 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     const clearance=(sourceWidth+abs(lateralX)*end.w+abs(lateralZ)*end.d)*.5+.09
     return bikeFlight(m,nx,nz,side,speed,(dx,dz)=>{
       end.x=m.x+dx;end.z=m.z+dz
-      if(outside.malmo?.nav.car(m,end.x,end.z,cos(m.angle),sin(m.angle))||!supported(end.x,end.z)||personAt(end.x,end.z,1.2)||intersects(end,stairs))return false
+      const c=cos(m.angle),s=sin(m.angle)
+      if((m.place||m.stock||outside.malmo)&&vehicleMargin(m,end.x,end.z,c,s)<.02)return false
+      if(m.place?packageBlocked(m,end.x,end.z,c,s):m.stock?outside.stockholm.blockedCar(m,end.x,end.z,c,s):
+        outside.malmo?.nav.car(m,end.x,end.z,c,s))return false
+      if(!supported(end.x,end.z)||personAt(end.x,end.z,1.2)||intersects(end,stairs))return false
       // Keep the landing out of the moving vehicle's path even when an
       // oblique front corner made first contact.
       if(abs((end.x-source.x)*lateralX+(end.z-source.z)*lateralZ)<clearance)return false
@@ -107,7 +148,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     })
   }
   function push(m,other,across,normal,p){
-    if(other===v||other.flight||m.bus&&other.bus)return 0
+    if(other===v||other.flight)return 0
     const nx=across?normal:0,nz=across?0:normal
     const closing=(m.vx-other.vx)*nx+(m.vz-other.vz)*nz
     if(closing<=.002)return 0
@@ -130,8 +171,24 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     }
     const arm=abs((p.x-other.x)*nz-(p.z-other.z)*nx)
     const lever=m.bus?min(1,arm*.65+abs(nx*sin(other.angle)+nz*cos(other.angle))*.8):0
+    const before=m.vx*nx+m.vz*nz
     transfer(m,other,nx,nz,p.x,p.z)
-    if(!m.bike&&closing>1.6)other.damage?.(other,p.x,p.z)
+    if(m.bus){
+      // The contacting span supplies the lever, not the hinge. Retain
+      // the original heavy push and its checked landing trajectory.
+      const loss=before-m.vx*nx-m.vz*nz
+      const q={x:p.x+nx*p.w*.5,z:p.z+nz*p.d*.5,nx,nz}
+      const arm=(q.z-m.z)*nx-(q.x-m.x)*nz
+      const lateral=nx*sin(m.angle)+nz*cos(m.angle)
+      react({m,loss,torque:-arm*loss*.021,lateral:-lateral,dir:-1},q,false,closing)
+      const transferred=min(19,loss*m.spec.mass/other.spec.mass)
+      if(openFrame(other))react({m:other,loss:transferred,torque:other.yawRate,
+        lateral:nx*sin(other.angle)+nz*cos(other.angle),dir:1},{...q,nx:-nx,nz:-nz},false,closing)
+      else if(!other.contactTime&&transferred>=2.1){
+        shell.mark(other,{...q,nx:-nx,nz:-nz},transferred)
+        other.contactTime=.52;other.fixed=0
+      }
+    }else if(!m.bike&&closing>1.6)other.damage?.(other,p.x,p.z)
     if(!other.wrecked&&(!m.bike||other.bike))toss(other,closing,side,lever)
     if(other.flight){
       const f=other.flight
@@ -160,6 +217,16 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       (b.parts||b.kind==='bin'&&b.model)
   }
   function clearProp(m,b){
+    if(b.cargo){
+      if(m.bike&&b.id!=='cart'||m.forklift&&b.liftable||abs(m.speed)<.11||!b.push)return false
+      if(!b.push(m.vx*.86,m.vz*.86))return false
+      if(b.id==='cart'){
+        const k=m.spec.mass/(m.spec.mass+.046)
+        m.speed*=k;m.vx*=k;m.vz*=k
+        m.hitYaw+=clamp((b.x-m.x)*sin(m.angle)+(b.z-m.z)*cos(m.angle))*(1-k)*1.3
+      }
+      return true
+    }
     if(!light(b)||m.bike||abs(m.speed)<.001)return false
     const a=m.angle,c=cos(a),s=sin(a)
     const side=Math.sign((b.x-m.x)*s+(b.z-m.z)*c)||1
@@ -176,11 +243,18 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     m.spring=.19
     return true
   }
-  function clearBike(m,other){
-    if(!other?.bike||m.bike||other.rider||other.retired||abs(m.speed)<.001)return false
+  function clearBike(m,other,span=m){
+    if(!other?.bike||m.bike||other===v||other.rider||other.retired||abs(m.speed)<.001)return false
     if(other.flight||other.flat)return true
-    const a=m.angle,d=Math.sign(m.speed),force=max(3.1,abs(m.speed))
+    const a=m.angle,d=Math.sign(m.speed),force=abs(m.speed)
     const side=Math.sign((other.x-m.x)*sin(a)+(other.z-m.z)*cos(a))||1
+    if(force<3){tip(other,.28,side);return false}
+    if(!other.hitTime&&bikesHit.length>=2)return false
+    // Keep the bicycle's safe flight, but apply the reciprocal impulse
+    // and both frames' wear before assigning a checked landing.
+    const nx=d*cos(a),nz=-d*sin(a)
+    const q=contact(m,nx,nz,other.x-span.x,other.z-span.z,other.width*.5)
+    if(!exchange(m,other,q,false))return false
     const flight=releaseBike(other,cos(a)*d,-sin(a)*d,side,force,m)
     if(!bikesHit.includes(other))bikesHit.push(other)
     other.hitTime=.58;other.fall=side;other.docked=false
@@ -201,7 +275,8 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     return true
   }
   function busContact(m,b,p){
-    if(clearProp(m,b)||clearBike(m,b.vehicle))return true
+    if(b.fragment){shell.kick(b,m);return true}
+    if(clearProp(m,b)||clearBike(m,b.vehicle,p))return true
     // Resolve from the touching articulated span rather than the pivot.
     const dx=b.x-p.x,dz=b.z-p.z
     const across=(p.w+b.w)*.5-abs(dx)<(p.d+b.d)*.5-abs(dz)
@@ -262,14 +337,16 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     falling.push(b)
   }
   function passPerson(m,p){
-    if(p.action||bumped.length>=12)return false
+    if(p.action||bumped.length>=12||p.ragdoll?.driven)return false
     const side=Math.sign((p.x-m.x)*sin(m.angle)+(p.z-m.z)*cos(m.angle))||1
     displace(m,p,side)
     stats.bumps++
     return true
   }
   function displace(m,p,side){
-    bumpPath(p,m,side,(x,z)=>supported(x,z)&&(m.stock?outside.stockholm.street(x-S,z-S,.39):outside.malmo?.nav.safe(x,z,0,.39)!==false)&&!boxes.some(b=>b.vehicle!==m&&!b.broken&&intersects({x,z,w:.68,d:.68},b)))
+    const onDeck=(x,z,r=.39)=>supported(x,z)&&(m.stock?outside.stockholm.street(x-S,z-S,r):outside.malmo?.nav.safe(x,z,0,r)!==false)
+    bumpPath(p,m,side,(x,z)=>onDeck(x,z)&&!boxes.some(b=>b.vehicle!==m&&!b.broken&&intersects({x,z,w:.68,d:.68},b)))
+    if(p.vehicleHit)p.vehicleHit.onDeck=onDeck
     bumped.push(p)
   }
   function enterCanal(){
@@ -291,12 +368,17 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     m.home={x:m.x,z:m.z,angle:m.angle,lean:m.mesh.rotation.x}
     if(m.bus){
       m.home.bend=0
-      m.width=2.68;m.length=17.56
+      m.width=2.68;m.length=17.56;m.lights=rearLights(m.tail,true)
       return
     }
-    m.width=m.bike?.51:1.93
-    m.length=m.bike?1.79:4.5
-    if(!m.bike){m.damage=damage(m.mesh);m.lights=rearLights(m.mesh)}
+    m.width??=m.bike?.51:1.93
+    m.length??=m.bike?1.79:4.5
+    if(!m.bike&&!m.boat){
+      m.damage=markProp;m.lights=rearLights(m.mesh,false,m.kind)
+      if(m.kind)m.lights.position.x=2.2-m.length*.5+(m.forklift||m.kind==='truck'||m.kind==='van'?.015:.039)
+      if(m.forklift)m.lights.scale.z=.82
+      if(m.mesh.userData.driveModel&&!m.kind&&!m.tesla)m.plates=plates(m.mesh,Math.abs(fleet.indexOf(m))%7)
+    }
     m.mesh.rotation.order='YXZ'
   }
   for(const m of fleet)prepare(m)
@@ -308,10 +390,11 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       if(m.lane?.route?.stock)m.stock=true
       prepare(m)
       startMotion(m)
-      m.hitTime=0;m.docked=m.bike
+      m.hitTime=0;m.docked=m.bike&&!m.kind
       m.wall.vehicle=m
       // Thin slices avoid blocking the boarding side of a diagonal car
       // with the vacant corners of its axis-aligned bounding rectangle.
+      if(m.boat){port.add(m);place(m);fleet.push(m);continue}
       if(m.bus){for(const b of m.spans)b.vehicle=m}
       else m.sections=Array.from({length:5},()=>({vehicle:m,h:m.wall.h}))
       place(m)
@@ -320,10 +403,17 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     }
   }
   function place(m){
+    if(m.boat){
+      m.mesh.position.set(m.x,m.basin.y+m.lift,m.z)
+      m.mesh.rotation.set(m.roll,m.angle,m.pitch,'YXZ')
+      bounds(m,m.x,m.z,m.angle,m.wall)
+      return
+    }
     rollWheels(m)
+    tailSignal(m,m===v&&mode==='driving')
     if(m.bus)return parkBus(m)
     const k=bank(m)
-    const rotation=m.airTime*m.rollSpeed
+    const rotation=m.tumble?.angle??(m.inverted?PI:m.airTime*m.rollSpeed)
     // Models pivot at ground level. Raise the roof while inverted to
     // rotate about the cabin, without translating the collision footprint.
     const floor=m.stock?roadY(m.x-S,m.z-S):0
@@ -332,14 +422,9 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       const x=m.x-S,z=m.z-S,c=cos(m.angle),s=sin(m.angle)
       incline=(roadY(x+c,z-s)-roadY(x-c,z+s))*.5
     }
-    m.mesh.position.set(m.x,floor+m.lift+m.alt+.75*(1-cos(rotation)),m.z)
+    const stand=m.bike?min(.2,m.width*.29)*abs(sin(m.roll)):0
+    m.mesh.position.set(m.x,floor+m.lift+m.alt+stand+(m.totaled?.63:.75)*(1-cos(rotation)),m.z)
     m.mesh.rotation.set(m.docked?m.home.lean:m.roll+rotation+m.spin*k+(m===v&&m.bike?-fallSide*support*.095:0),m.angle,incline+m.pitch+m.nose*k,'YXZ')
-    if(m.lights){
-      m.lights.visible=m===v&&mode==='driving'||!!(m.pilot&&m.braking)
-      m.lights.material.color.setHex(m.braking?0xff3830:0xc91712)
-      m.lights.scale.y=m.braking?1.32:1
-      m.lights.position.y=m.braking?-.205:0
-    }
     bounds(m,m.x,m.z,m.angle,m.wall)
     if(m.sections){
       const c=cos(m.angle),s=sin(m.angle),len=m.length/m.sections.length
@@ -359,12 +444,12 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     doorway?.close()
     doorway=boarding=null
   }
-  let deflect=null,sideBias=0,accumulator=0
+  let accumulator=0
   function reset(){
-    shut();roadUsers.reset()
+    shut();roadUsers.reset();port.reset()
     outside.malmo?.items?.recall?.()
     outside.malmo?.items?.reset()
-    deflect=null;accumulator=0
+    shell.reset();accumulator=impactView=0
     foot=braced=support=0;portal=null
     glass.reset()
     for(const stop of stops)if(stop.down){
@@ -377,11 +462,12 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     elapsed=blend=look=pitch=hold=feedback=0
     player.g.visible=true
     for(const m of fleet){
-      m.runaway=false;Object.assign(m,m.home)
+      cargo.release(m)
+      m.runaway=false;m.fixed=m.time=0;Object.assign(m,m.home)
       if(m.tesla){m.locked=true;m.stunt=null;m.lockout=m.landings=0}
       startMotion(m)
-      m.hitTime=0;m.flight=null;m.flat=false;m.noLanding=0;m.docked=m.bike;m.sync=false;m.slide=false
-      if(m.dent)m.dent.visible=false
+      m.hitTime=0;m.flight=null;m.flat=false;m.noLanding=0;m.docked=m.bike&&!m.kind;m.sync=false;m.slide=false
+      m.tumble=null;m.inverted=false
       place(m)
     }
     for(const b of boxes)if((b.parts||b.impacted)&&b.broken){
@@ -389,7 +475,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       b.broken=b.impacted=false;refreshShadow()
     }
     bikesHit.length=0
-    for(const p of bumped)p.bump=0
+    for(const p of bumped){p.bump=0;p.vehicleHit=null}
     falling.length=bumped.length=0
     for(const k in stats)stats[k]=0
     marks.reset()
@@ -434,7 +520,9 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     return null
   }
   function canBoard(m){
-    if(m.wrecked||m.hitTime>0||loose(m)||m.airTime)return false
+    if(m.wrecked||m.inverted||m.tumble||m.hitTime>0||loose(m)||m.airTime)return false
+    if(m.boat)return port.canBoard(m)
+    if(player.swimming)return false
     if(m.bus)return !!busDoor(m,player,clearAt,route)
     if(!m.bike&&boxes.some(b=>b.parts&&!b.broken&&overlaps(m,m.wall,b,cos(m.angle),sin(m.angle))))return false
     if(m.docked){
@@ -471,6 +559,10 @@ export function ride(outside, player, notify, crash=()=>false, camera){
           const score=hypot(player.x-q.x,player.z-q.z)
           if(score<distance){best=m;distance=score}
         }
+        continue
+      }
+      if(m.boat){
+        if(d<5&&d<distance&&canBoard(m)){best=m;distance=d}
         continue
       }
       if(d>=(m.tesla?5.85:3.4)||m.rider||m.stock&&abs(player.level-roadY(m.x-S,m.z-S))>.69)continue
@@ -519,7 +611,8 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     v=selected;selected=null;v.runaway=v.flat=false
     foot=braced=support=0;fallSide=1
     portal=v.bus?busDoor(v,player,clearAt,route).portal:null
-    target={x:player.x,z:player.z,angle:player.angle}
+    target={x:player.x,z:player.z,angle:player.angle,level:player.level||0}
+    if(v.boat){player.swimming=false;player.dive=0}
     const dock=v.docked?(v.dock||stationDock):null
     arrival={x:v.x+(dock?.x||0),z:v.z+(dock?.z||0),angle:dock?.angle??v.angle}
     mode='entering';elapsed=0;look=pitch=hold=0
@@ -528,13 +621,40 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       mode='approach'
       arrival=demoDoor(v)
       arrival.duration=max(.16,hypot(arrival.x-player.x,arrival.z-player.z)/3.45)
-    }else if(!v.bike)doorway=doorwayRig(v,target,portal)
+    }else if(!v.bike&&!v.boat&&!v.forklift)doorway=doorwayRig(v,target,portal)
     if(v.lane)v.lane.velocity=0
     startMotion(v);v.sync=false
     return true
   }
   function exit(){
-    if(mode!=='driving'||v.airTime||v.stunt)return false
+    if(mode!=='driving'||v.airTime||v.stunt||v.tumble)return false
+    if(v.boat){
+      target=port.egress(v)
+      if(!target)return false
+      mode='exiting';elapsed=0;startMotion(v);place(v)
+      return true
+    }
+    if(v.loadItem){
+      if(!cargo.allowed(v,v.x,v.z,v.angle)){notify('Move to clear ground before lowering',1200);return false}
+      cargo.release(v)
+    }
+    if(v.inverted||v.totaled){
+      if(hypot(v.vx,v.vz)>.16||v.rest>0)return false
+      // Try both sides, then the end windows. Test the complete route and
+      // the final standing proxy against other vehicles and mapped walls.
+      const c=cos(v.angle),s=sin(v.angle)
+      for(const radius of [1.73,2.14,2.75,3.28,3.86])for(let i=0;i<24;i++){
+        const a=PI*.5+PI*(i%2)+Math.floor(i/2)*PI/12
+        const u=radius*cos(a),w=radius*sin(a)
+        const x=v.x+c*u+s*w,z=v.z-s*u+c*w
+        if(!clearAt(v,x,z)||(v.sections||[v.wall]).some(b=>intersects(probe,b))||!route(v,x,z))continue
+        target={x,z,angle:Math.atan2(x-v.x,z-v.z)}
+        mode='exiting';elapsed=0;marks.stop()
+        startMotion(v);place(v)
+        return true
+      }
+      return false
+    }
     if(v.bus){
       const door=busDoor(v,player,clearAt,route,true)
       if(!door){notify('All exits blocked · Move the bus');return false}
@@ -544,7 +664,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       return true
     }
     function dismount(){
-      if(v.bike||abs(v.speed)<3)return false
+      if(v.bike||v.forklift||abs(v.speed)<3)return false
       arrival={x:v.x,z:v.z}
       v.runaway=true;v.yawRate=v.turn*.2;mode='diving';elapsed=0
       marks.stop();player.g.visible=true
@@ -559,7 +679,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       if(dismount())return true
       mode='exiting';elapsed=0
       startMotion(v);place(v);marks.stop()
-      if(!v.bike)doorway=doorwayRig(v,target,null)
+      if(!v.bike&&!v.forklift)doorway=doorwayRig(v,target,null)
       return true
     }
     // The walking proxy is axis aligned. Also offer an end of the car when
@@ -569,7 +689,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       if(!clearAt(v,x,z)||!route(v,x,z))continue
       target={x,z,angle:Math.atan2(x-v.x,z-v.z)}
       if(dismount())return true
-      mode='exiting';elapsed=0;startMotion(v);place(v);if(!v.bike)doorway=doorwayRig(v,target,portal);marks.stop()
+      mode='exiting';elapsed=0;startMotion(v);place(v);if(!v.bike&&!v.forklift)doorway=doorwayRig(v,target,portal);marks.stop()
       return true
     }
     notify('Exit blocked · Move a little farther')
@@ -578,13 +698,23 @@ export function ride(outside, player, notify, crash=()=>false, camera){
   function collision(m,x,z,a,active,forecast=false){
     const c=cos(a),s=sin(a)
     bounds(m,x,z,a,next)
-    if(m.place)return vehicleMargin(m,x,z,c,s)<.02||m.place.carBlocked(x,z,c,s)
-    if((m.stock||outside.malmo)&&vehicleMargin(m,x,z,c,s)<.02)return true
-    if(m.stock?outside.stockholm.blockedCar(m,x,z,c,s):outside.malmo?.nav.car(m,x,z,c,s,(active&&abs(m.speed)>.001||forecast)?districtImpact(m,active):null))return true
+    if(m.loadItem){
+      loadContact=null
+      if(!cargo.allowed(m,x,z,a))return loadContact?.obstacle||true
+    }
+    if((m.place||m.stock||outside.malmo)&&vehicleMargin(m,x,z,c,s)<.02)return true
+    if(m.place){
+      if(packageBlocked(m,x,z,c,s))return true
+    }else if(m.stock?outside.stockholm.blockedCar(m,x,z,c,s):outside.malmo?.nav.car(m,x,z,c,s,(active&&abs(m.speed)>.001||forecast)?districtImpact(m,active):null))return true
     if(overlaps(m,next,stairs,c,s))return stairs
     if(!active&&inWater(x,z))return true
     for(const b of boxes){
       if(b.vehicle?.flight||b===channel||b.channel||b===m.wall||b.vehicle===m||b.broken||!overlaps(m,next,b,c,s))continue
+      if(b.fragment){
+        if(active&&!m.bike)shell.kick(b,m)
+        if(active||forecast)continue
+      }
+      if(b.vehicle&&!b.vehicle.bus&&!boxContact(m,x,z,a,b))continue
       if(active&&!m.bike&&b.pane&&breakPane(b,m))continue
       if(forecast&&(light(b)||b.vehicle?.bike))continue
       if(active&&(clearProp(m,b)||clearBike(m,b.vehicle)))continue
@@ -645,7 +775,212 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     m.spring=.42
     if(feedback<=0){notify('Impact · '+(b.kind||'post'),620);feedback=.65}
   }
-  // Keep the rest of the fleet on the original contact and crash paths.
+  // A positive geometry test and a region/grade guard are different.
+  // Estimate the normal of a mapped wall with a compact fan only at contact.
+  // Account for bridges and street level before treating a hit as damaging.
+  function mappedContact(m,x,z,a){
+    const c=cos(a),s=sin(a)
+    const solid=(u,w,r)=>{
+      if(m.place)return m.bus?!m.place.roomClear(u,w,null,r):packageBlocked(m,u,w,c,s)
+      const floor=ground(m,u,w)
+      return m.stock?outside.stockholm.nav.solid(u-S,w-S,floor+1.79,floor+.12,r):
+        outside.malmo?.nav.solid(u,w,floor+1.76,floor+.12,r)
+    }
+    const r=m.bus?1.59:m.kind?max(.31,m.width*.5):m.bike?(m.stock?.31:.34):(m.stock?1:.91)
+    for(const i of [2,-2,1,-1,0]){
+      const d=m.place||m.bus?0:(m.length/2-r)*i*.5,u=x+c*d,w=z-s*d
+      if(!solid(u,w,r))continue
+      let nx=0,nz=0
+      for(let j=0;j<16;j++){
+        const f=j*PI/8,p=cos(f),q=sin(f)
+        if(solid(u+.39*p,w+.39*q,r)){nx+=p;nz+=q}
+      }
+      const len=hypot(nx,nz)
+      if(len>.1){
+        const q=contact(m,nx/len,nz/len)
+        // Keep the 6B response point on the car. A mapped façade meets
+        // the rounded collision probe, often short of the body corner.
+        if(!m.place){q.probeX=u;q.probeZ=w;q.radius=r}
+        return q
+      }
+    }
+    return null
+  }
+  // Only the occupied car's confirmed hard contacts reach the scene.
+  // The receiving surface query still has to find a matching façade.
+  function buildingImpact(m,hit,q,closing,tangent){
+    if(!outside.buildingImpact||m!==v||mode!=='driving'||m.totaled||m.inverted)return
+    const {nx:dx,nz:dz}=q,asset=m.place
+    let {x,z}=q
+    if(hit!==true){
+      // Older streets use untagged building boxes and narrow wall rows.
+      if(hit.kind||hit.parts||hit.pane||hit.shelter||hit.rail||hit.pier||hit.rack||hit.post||hit.tree||
+         !(hit.h>=2.4&&max(hit.w,hit.d)>=1.2))return
+      x=max(hit.x-hit.w/2,min(hit.x+hit.w/2,x))
+      z=max(hit.z-hit.d/2,min(hit.z+hit.d/2,z))
+    }else if(asset){
+      // carBlocked also returns true for local props and outline limits.
+      const [u,w]=asset.here(x,z)
+      if(!asset.blocks.some(b=>b.houseIndex!=null&&touches(b,u,w,.45)))return
+    }else{
+      const {probeX:u,probeZ:w,radius:r}=q
+      x=u+dx*r;z=w+dz*r
+      if(m.stock){
+        // Stockholm's grid returns a boolean. Require a solid upper
+        // span as well, excluding kerbs, water, shelters and thin poles.
+        const y=ground(m,u,w)+2.9
+        const tall=d=>outside.stockholm.nav.solid(x-S+dz*d,z-S-dx*d,y+.1,y,.16)
+        if(!tall(0)||!tall(.64)&&!tall(-.64))return
+      }else{
+        const b=outside.malmo.nav.test(...es(u,w),1.76,.12,r)
+        if(!b?.house&&!b?.entryHouse&&b?.type!=='station')return
+      }
+    }
+    // Both components come from the pre-response velocity of the car
+    // relative to this fixed solid. Recoil has already changed m.vx/vz.
+    outside.buildingImpact({x,y:ground(m,x,z)+1.15,z,dx,dz,speed:hypot(closing,tangent),closing,car:m,asset})
+  }
+  function markProp(m,x,z){
+    const d=hypot(x-m.x,z-m.z)||1
+    shell.mark(m,{x,z,nx:(x-m.x)/d,nz:(z-m.z)/d},min(6,abs(m.speed)*.26))
+  }
+  function react(part,q,total,closing){
+    const {m,loss,torque}=part
+    const controlled=m===v&&mode==='driving'
+    const fresh=!m.tumble&&!m.totaled&&(!m.contactTime||total||loss>m.lastLoss*1.6)
+    m.speed=m.vx*cos(m.angle)-m.vz*sin(m.angle)
+    if(loss>.18){
+      m.skate=.19;m.braking=true;m.brakeTime=.16
+      if(controlled&&!m.tumble)m.hitYaw=clamp((m.hitYaw+torque)/2.32)*2.32
+      else m.yawRate=clamp((m.yawRate+torque)/4.3)*4.3
+    }
+    if(!fresh||loss<1.6)return
+    m.fixed=0;m.lastLoss=loss;m.contactTime=.52
+    if(m.loadItem&&loss>2.7&&cargo.allowed(m,m.x,m.z,m.angle))cargo.release(m)
+    if(openFrame(m))shock(m,part,controlled)
+    m.spring=min(.72,loss*.084)
+    if(controlled){
+      crash(m,loss,total)
+      if(loss>6)impactView=max(impactView,min(1,loss/23))
+    }
+    shell.mark(m,q,loss,total)
+    if(destabilise(m,part,total,closing)){
+      stats.airborne++
+      if(abs(m.tumble.omega)*2*m.up/13>PI)stats.rolls++
+    }
+  }
+  function exchange(m,other,q,rigid,hit=null){
+    const force=resolveImpact(m,other,q,rigid)
+    if(!force)return
+    const {closing,tangent,total,first,second}=force
+    const fresh=!m.contactTime&&!m.tumble
+    const hard=total||closing>=3.2
+    if(fresh&&hard&&!other&&hit&&!m.bike)buildingImpact(m,hit,q,closing,tangent)
+    if(fresh&&closing>.72){
+      if(hard)stats.impacts++
+      if(abs(tangent)>max(closing,1.8)||hit?.rail)stats.scrapes++
+      sound.play(hard?'crash':'scrape',m,min(1.25,.12+closing*.042),max(.71,1.19-closing*.014))
+      if(closing>7)sound.play('metal',m,min(.96,closing*.036),.82,.044)
+    }
+    react(first,q,total,closing)
+    if(second){
+      if(other.bike&&second.loss>1.3&&(m.bike||rigid))other.docked=false
+      react(second,{...q,nx:-q.nx,nz:-q.nz},total&&!other.bus,closing)
+    }
+    return force
+  }
+  function boatStrike(m,x,z,a){
+    const hit=port.strike(m,x,z,a)
+    return hit&&exchange(m,hit.other,hit.q,true)
+  }
+  function busStrike(m,b,p,nx,nz){
+    const q=b?{x:p.x+nx*p.w*.5,z:p.z+nz*p.d*.5,nx,nz}:mappedContact(m,p.x,p.z,m.angle)
+    if(!q||m.contactTime)return
+    return exchange(m,null,q,false)
+  }
+  function smash(m,hit,x,z,a,h){
+    const other=hit.vehicle||null
+    const c=cos(m.angle),s=sin(m.angle)
+    // The projected load can meet a solid before the forklift chassis.
+    const cargoHit=m.loadItem&&loadContact?.obstacle===hit?loadContact:null
+    const q=hit===true?mappedContact(m,x,z,a):boxContact(m,x,z,a,hit)||
+      (cargoHit?contact(m,c,-s,cargoHit.x-x,cargoHit.z-z,.45):null)||
+      (hit.parts&&hit.fx!=null&&hit.fz!=null?contact(m,hit.fx,hit.fz,hit.x-x,hit.z-z,max(hit.w,hit.d)*.5):null)
+    if(!q){
+      // A street-level lip or a region edge is not a crash. A rotating
+      // corner can also be the only part in contact. Try straight travel.
+      if(a!==m.angle&&!collision(m,x,z,m.angle,false)){m.x=x;m.z=z;return}
+      if(hit===true){
+        if(!collision(m,x,m.z,m.angle,false)){m.x=x;m.vz=0}
+        else if(!collision(m,m.x,z,m.angle,false)){m.z=z;m.vx=0}
+        else m.vx=m.vz=0
+        m.speed=c*m.vx-s*m.vz;m.turn=m.yawRate=0
+      }else{m.vx=m.vz=m.speed=0}
+      return
+    }
+    const small=!other&&!hit.rail&&!hit.pier&&hit.w<1.1&&hit.d<1.1
+    const force=exchange(m,other,q,!small&&!hit.parts&&!hit.pane,hit)
+    if(force){
+      const {closing}=force
+      if(small&&m===v&&!m.tumble){
+        // Slide around the near edge of a solid pole instead of sticking
+        // on its centreline. A head-on hit still dissipates normal speed.
+        const side=Math.sign((m.x-hit.x)*s+(m.z-hit.z)*c)||Math.sign(m.steering)||1
+        const nudge=side*min(3,closing*.26)
+        m.vx+=s*nudge;m.vz+=c*nudge
+      }
+    }
+    // Preserve the free tangent even when the swept rotation itself is the
+    // blocked degree of freedom. Never commit an untested pose.
+    const u=m.x+m.vx*h,w=m.z+m.vz*h
+    if(!collision(m,u,w,a,false)){m.x=u;m.z=w;m.angle=a}
+    else if(!collision(m,u,w,m.angle,false)){m.x=u;m.z=w}
+    else{
+      // The leading corner may just graze a side plane while the
+      // velocity is parallel to it. Resolve only that shallow overlap.
+      const k=(q.depth||.025)+.004,rx=u-k*q.nx,rz=w-k*q.nz
+      if(k<.16&&!collision(m,rx,rz,a,false)){
+        m.x=rx;m.z=rz;m.angle=a
+      }else{
+        if(a!==m.angle&&!collision(m,m.x,m.z,a,false))m.angle=a
+        else m.yawRate*=-.2
+        if(!force||q.nx*m.vx+q.nz*m.vz>-.5)m.vx=m.vz=0
+      }
+    }
+    m.speed=m.vx*cos(m.angle)-m.vz*sin(m.angle)
+    m.skid=0;m.slide=false
+    return force
+  }
+  // With the wheels off the ground the player can't steer, brake or exit.
+  // Simulate the same loose-body contacts while occupied and after a bail.
+  function coastCar(m,h){
+    const pilot=m===v&&mode==='driving'
+    m.contactTime=max(0,m.contactTime-h)
+    const x=m.x+m.vx*h,z=m.z+m.vz*h,a=m.angle+h*m.yawRate
+    const hit=collision(m,x,z,a,true)
+    if(!hit){m.x=x;m.z=z;m.angle=a}
+    else smash(m,hit,x,z,a,h)
+    const flying=m.tumble&&m.alt>0
+    const drag=Math.exp(-h*(flying?.28:m.runaway&&!m.totaled?.52:m.inverted||m.totaled?3.9:2.48))
+    m.vx*=drag;m.vz*=drag;m.yawRate*=drag
+    if(hypot(m.vx,m.vz)<.14&&abs(m.yawRate)<.15&&!flying){
+      m.vx=m.vz=m.yawRate=0;m.runaway=false
+    }
+    m.speed=cos(m.angle)*m.vx-sin(m.angle)*m.vz
+    m.spring+=h*(-156*m.lift-18*m.spring);m.lift+=m.spring*h
+    if(settle(m,h)){
+      m.runaway=false
+      if(m.inverted)stats.roofs++
+      if(pilot&&!m.inverted&&!m.totaled)m.skate=.22
+    }
+    place(m)
+    if(!pilot)return
+    player.x=m.x;player.z=m.z;player.angle=m.angle+PI/2
+    if(m.totaled&&!m.tumble&&!m.vx&&!m.vz&&!m.yawRate&&!m.rest&&feedback<=0){
+      feedback=.25;exit()
+    }
+  }
+  // A stunt must have a clear swept path and headroom.
   function landingClear(x,z){
     return supported(x,z)&&!collision(v,x,z,v.angle,false)
   }
@@ -659,6 +994,26 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     return true
   }
   function step(h,steer,throttle){
+    if(v.unsteady>0){
+      v.unsteady=max(0,v.unsteady-h)
+      const control=1-min(1,v.unsteady*4)
+      steer*=control;throttle*=control
+    }
+    if(v.boat){
+      v.contactTime=max(0,v.contactTime-h)
+      if(!steerBoat(v,steer,throttle,h,port.clear,boatStrike)&&feedback<=0){
+        notify('Shallow edge · Reverse or turn',850);feedback=1.6
+      }
+      place(v);player.x=v.x;player.z=v.z;player.angle=v.angle+PI/2
+      return
+    }
+    if(v.loadItem){
+      if(v.loadItem.dropping||v.loadItem.t<1)throttle=0
+      else throttle*=.69
+      cargo.move(v,h)
+    }
+    if(v.tumble||v.inverted||v.totaled){coastCar(v,h);return}
+    v.contactTime=max(0,v.contactTime-h)
     if(v.tesla){
       if(v.stunt){
         flyRoadster(v,h,landingClear)
@@ -710,17 +1065,17 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       return
     }
     const old=v.angle,was=v.slide
-    const road=v.place||v.stock||asphalt(v,v.x,v.z)
+    const road=v.place||v.stock||outside.malmo||asphalt(v,v.x,v.z)
     ;[steer,throttle]=damagedControl(v,steer,throttle)
     integrate(v,steer,throttle,h,road?1:.68)
     const x=v.x+v.vx*h,z=v.z+v.vz*h
     // A geographic cutoff is never a stunt ramp, fatal crash, or broken
     // object. Brake here before running any destructive contact test.
-    if((v.place||v.stock||outside.malmo)&&vehicleMargin(v,x,z)<.02||v.place?.carBlocked(x,z,cos(v.angle),sin(v.angle))){
+    if((v.place||v.stock||outside.malmo)&&vehicleMargin(v,x,z)<.02){
       v.angle=old;startMotion(v);v.braking=true;marks.stop()
       return
     }
-    const armed=v.tesla&&abs(v.speed)>=3.15&&!(v.lockout>0)
+    const armed=v.tesla&&abs(v.speed)>=3.15&&abs(v.speed)<27&&!(v.lockout>0)
     if(armed){
       // Predict solids without calling the destructive sweep. People retain
       // the normal game rules. A wall, curb barrier or traffic body can launch.
@@ -737,36 +1092,29 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       }
     }
     const hit=(!armed&&sweep(v,x,z,v.angle,old))||collision(v,x,z,v.angle,true)
-    if(!hit||hit!==deflect)deflect=null
     if(hit){
-      const speed=abs(v.speed)
+      const speed=abs(v.speed),direction=Math.sign(v.speed),attempt=v.angle
       v.angle=old;v.sync=false
-      const other=hit.vehicle
-      if(!v.tesla&&!v.bike&&!v.bus&&speed>15.9&&!light(hit)&&!hit.parts&&!hit.pane&&!hit.rail&&!other?.bike&&
-         hypot(v.vx-(other?.vx||0),v.vz-(other?.vz||0))>15.9&&crash(v,true)){
-        startMotion(v);marks.stop();mode='foot';blend=0;v=null;return
-      }
-      let closing=0
-      if(other){
-        const dx=hit.x-x,dz=hit.z-z
-        const across=(next.w+hit.w)*.5-abs(dx)<(next.d+hit.d)*.5-abs(dz)
-        const normal=Math.sign(across?dx:dz)||1
-        closing=push(v,other,across,normal,next)
-        if(!v.bike&&!other.bike)toss(v,closing,Math.sign(dx*sin(old)+dz*cos(old))||1)
-      }
+      const person=v.bike&&!hit.w&&hit!==true
+      const force=person?null:smash(v,hit,x,z,attempt,h)
+      marks.stop()
       if(v.bike){
-        const direction=Math.sign(v.speed)
+        const loss=force?.first.loss??(person?speed:0)
+        const yaw=v.hitYaw
         // A safe landing must exist independently of the bicycle. If a
         // narrow gap is blocked, use a balance step and retain control.
-        if(speed>=4.35&&exit()){
+        if(loss>=4.35&&exit()){
+          if(person&&v.kind==='motorcycle')crash(v,speed,false)
           support=0;mode='tumble';stats.tumbles++
           fallSide=Math.sign((target.x-v.x)*sin(old)+(target.z-v.z)*cos(old))||1
-          v.vx=-cos(old)*direction*1.38
-          v.vz=sin(old)*direction*1.38
+          const rebound=min(5,.9+loss*.21)*direction
+          v.vx=-cos(old)*rebound
+          v.vz=sin(old)*rebound
+          v.yawRate=yaw||-fallSide*min(4.2,loss*.36)
           notify('Tumble · Getting up',1100)
           return
         }
-        if(speed>.1){
+        if(speed>.1&&loss>.6*speed){
           foot=.56;braced=direction;stats.steadies++
           fallSide=steer>0?1:-1
           startMotion(v)
@@ -774,57 +1122,6 @@ export function ride(outside, player, notify, crash=()=>false, camera){
           return
         }
       }
-      if(hit.rail&&!v.bike&&speed>.05){
-        v.damage(v,v.x,hit.z)
-        if(feedback<=0){stats.scrapes++;notify('Scrape · Bridge railing',700);feedback=.7}
-      }
-      if(speed>.1&&speed<=1.6){
-        if(feedback<=0)v.spring=max(v.spring,.13)
-        if(feedback<=0){notify(hit.tree?'Tree':hit.rack?'Bike rack':other?'Contact':'Obstacle · Steer around',650);feedback=.65}
-      }
-      if(speed>1.6){
-        if(feedback<=0||hit.rail&&stats.scrapes>stats.impacts)stats.impacts++
-        if(other&&!other.bus&&!other.bike&&!v.bike){
-          v.damage(v,other.x,other.z)
-        }
-        // Excite the suspension once. Holding contact must not pump the body upward.
-        if(feedback<=0)v.spring=min(.6,speed*.09)
-        if(feedback<=0){notify('Bump · Steer away or reverse',750);feedback=.75}
-      }
-      if(speed>1.6&&!v.bike&&!hit.rail&&hit.w)v.damage(v,
-        max(hit.x-hit.w/2,min(hit.x+hit.w/2,v.x)),max(hit.z-hit.d/2,min(hit.z+hit.d/2,v.z)))
-      const trunk=hit.tree
-      const small=trunk||hit.parts&&!hit.rail||(!hit.pier&&hit.w<.45&&hit.d<.45)
-      if(small&&deflect!==hit){
-        deflect=hit
-        if(trunk)stats.trees++
-        sideBias=Math.sign((v.x-hit.x)*sin(old)+(v.z-hit.z)*cos(old))||Math.sign(steer)||1
-        v.speed*=trunk?.53:.44
-      }
-      // Project travel onto the free tangent. Probe the rotated chassis
-      // before committing any displacement or heading change.
-      const dx=v.vx*h,dz=v.vz*h
-      const slide=(u,w,a)=>{
-        if(!u&&!w||collision(v,v.x+u,v.z+w,a,false))return false
-        v.x+=u;v.z+=w;v.angle=a;return true
-      }
-      let slid=false
-      if(small){
-        const d=sideBias*max(.045,min(.18,speed*h))
-        slid=slide(sin(old)*d,cos(old)*d,old)
-      }
-      if(!slid)slid=slide(dx,0,old)||slide(0,dz,old)
-      if(closing){
-        v.speed=v.vx*cos(old)-v.vz*sin(old)
-      }else if(slid){
-        if(!small)v.speed*=hit.rail?.986:.94
-      }else{
-        v.speed=speed>2?-v.speed*.14:0
-        v.turn=0
-      }
-      v.braking=true;v.brakeTime=.16
-      v.vx=cos(old)*v.speed;v.vz=-sin(old)*v.speed
-      v.slide=false
     }else{v.x=x;v.z=z}
     if(inWater(v.x,v.z))enterCanal()
     if(v.bike)player.stride+=v.speed*h*1.35
@@ -833,11 +1130,12 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     v.lift+=v.spring*h
     place(v)
     if(!was&&v.slide)stats.slides++
-    marks.add(v,road&&!v.airTime)
+    marks.add(v)
     stats.marks=marks.count;stats.wheels=v.wheels||0
     player.x=v.x;player.z=v.z;player.angle=v.angle+PI/2
   }
   function secondary(h){
+    if(shell.count)shell.update(h,player)
     let moving=0
     for(const m of fleet)if((m.airTime||m.rest)&&land(m,h)){
       const f=m.flight
@@ -862,6 +1160,9 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     for(const m of fleet)if(loose(m)){
       if(m.flight)continue // already counted in bikesHit
       moving++
+      if(!openFrame(m)||m.forklift){coastCar(m,h);continue}
+      m.contactTime=max(0,m.contactTime-h)
+      if(m.boat){driftBoat(m,h,port.clear,boatStrike);place(m);continue}
       const speed=hypot(m.vx,m.vz)
       if(speed<.004&&abs(m.yawRate)<.009){
         m.vx=m.vz=m.yawRate=m.spring=0
@@ -880,9 +1181,6 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       }else if(!hit)m.angle=a
       if(!hit){m.x=x;m.z=z}
       else{
-        if(m.runaway&&speed>9&&!hit.parts&&!hit.pane&&!people.includes(hit)&&hit!==true&&crash(m,false)){
-          startMotion(m);m.runaway=false;continue
-        }
         if(hit===true){m.vx=m.vz=m.yawRate=0;continue}
         const dx=hit.x-x,dz=hit.z-z
         const across=(next.w+(hit.w||.56))*.5-abs(dx)<(next.d+(hit.d||.56))*.5-abs(dz)
@@ -890,14 +1188,6 @@ export function ride(outside, player, notify, crash=()=>false, camera){
         const approach=(across?m.vx:m.vz)*normal
         if(hit.vehicle&&push(m,hit.vehicle,across,normal,next)){
           if(approach>2)m.damage?.(m,hit.x,hit.z)
-        }else if(hit.parts&&!hit.rail&&!hit.taken&&!hit.shelter&&!m.bike&&approach>3.1){
-          // Reuse the same bounded breakaway pool for secondary impacts.
-          m.speed=speed
-          sweep(m,x,z,m.angle,m.angle)
-          m.vx*=m.speed/speed;m.vz*=m.speed/speed;m.speed=0
-        }else if(people.includes(hit)&&speed>.12&&!m.bike){
-          passPerson(m,hit)
-          m.vx*=.8;m.vz*=.8
         }else{
           if(across)m.vx*=-.22
           else m.vz*=-.22
@@ -921,21 +1211,27 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     }
     for(let i=bumped.length-1;i>=0;i--){
       const p=bumped[i];p.bump=max(0,p.bump-h)
-      const k=1-(p.bump/.62)**3
-      p.x=p.bx+(p.tx-p.bx)*k;p.z=p.bz+(p.tz-p.bz)*k
-      if(!p.bump)bumped.splice(i,1)
+      // Never add an eased displacement on top of a solved impact.
+      if(!p.ragdoll?.driven){
+        const k=1-(p.bump/.62)**3
+        p.x=p.bx+(p.tx-p.bx)*k;p.z=p.bz+(p.tz-p.bz)*k
+      }
+      if(!p.bump){p.vehicleHit=null;bumped.splice(i,1)}
     }
     stats.peak=max(stats.peak,moving+bikesHit.length+falling.length+bumped.length+(mode==='driving'?1:0))
   }
   function update(dt,steer,throttle){
     roadUsers.update(dt,v,selected)
-    // Bound a hitch to 80 ms. At most eight 1/90 s sweeps per update,
-    // travelling <22 cm each even at the loose-body velocity cap.
+    // The usual 90 Hz clock. Subdivide only fast motion, including the
+    // other body when the driver has bailed or either car is in flight.
     const h=1/90
     accumulator+=min(.08,dt)
     const n=min(8,Math.floor(accumulator/h+1e-8))
     accumulator-=n*h
     feedback-=dt;hold-=dt
+    impactView=max(0,impactView-dt*.72)
+    marks.advance(dt,player)
+    stats.smoke=marks.cloud.count;stats.marks=marks.count
     if(hold<=0){look*=Math.exp(-dt*4);pitch*=Math.exp(-dt*4)}
     if(glass.active)glass.update(dt)
     for(const stop of stops)if(stop.down&&stop.time<.47){
@@ -944,8 +1240,13 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       if(stop.time>=.47)refreshShadow()
     }
     for(let i=0;i<n;i++){
-      if(mode==='driving')step(h,clamp(steer),clamp(throttle))
-      secondary(h)
+      let fastest=0
+      for(const m of fleet)if(m.vx||m.vz)fastest=max(fastest,abs(m.vx),abs(m.vz))
+      const pieces=min(5,1+Math.floor(fastest/24))
+      for(let j=0;j<pieces;j++){
+        if(mode==='driving')step(h/pieces,clamp(steer),clamp(throttle))
+        secondary(h/pieces)
+      }
     }
     if(mode==='diving'){
       elapsed+=dt
@@ -1014,6 +1315,12 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     }
     const tumble=mode==='tumble'
     const span=tumble?1.32:v.bike?duration:v.pilot?2.96:v.bus?1.83:1.55
+    // A passing person or moving vehicle can occupy the dock after
+    // disembarkation starts. Reverse the same animation without snapping.
+    if(mode==='exiting'&&v.boat&&target.dock&&!port.valid(target.dock)){
+      mode='entering';elapsed=span-elapsed
+      notify('Landing occupied · Try again',1100)
+    }
     elapsed=min(span,elapsed+dt)
     const t=elapsed/span,e=t*t*(3-2*t)
     if(doorway){
@@ -1032,12 +1339,13 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     }
     if(tumble){
       const dx=v.vx*dt,dz=v.vz*dt
-      if(!collision(v,v.x+dx,v.z+dz,v.angle,false)&&
-         !intersects({x:target.x,z:target.z,w:.66,d:.66},next)){v.x+=dx;v.z+=dz}
-      v.vx*=Math.exp(-dt*6);v.vz*=Math.exp(-dt*6)
-      v.roll=-fallSide*1.13*sin(PI*t)
-      v.lift=-.22*sin(PI*t)
-      if(t===1)startMotion(v)
+      const a=v.angle+v.yawRate*dt
+      if(!collision(v,v.x+dx,v.z+dz,a,false)&&!intersects({x:target.x,z:target.z,w:.66,d:.66},next)){
+        v.x+=dx;v.z+=dz;v.angle=a
+      }
+      v.vx*=Math.exp(-dt*4);v.vz*=Math.exp(-dt*4);v.yawRate*=Math.exp(-dt*3)
+      if(t===1){startMotion(v);v.flat=true}
+      v.roll=-fallSide*(1.32*min(1,e*3.5)+.07*sin(PI*t*4))
       place(v)
     }
     blend=mode==='entering'?e:1-e
@@ -1064,19 +1372,100 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     const da=v.angle+PI/2-target.angle
     player.angle=target.angle+Math.atan2(sin(da),cos(da))*blend
     player.stride+=dt*8;player.pace=.75
-    player.g.visible=v.bike||blend<(v.bus?.625:.86)
+    player.g.visible=v.bike||v.boat||v.forklift||blend<(v.bus?.625:.86)
     if(t===1){
       mode=mode==='entering'?'driving':'foot'
       player.pace=0
-      if(mode==='foot')v=null
-      else place(v)
+      if(mode==='foot'){
+        if(v.boat){
+          player.level=target.level;player.dive=0;player.bridgeSide=0
+          if(target.swimming)Object.assign(player,{swimming:true,basin:v.basin,entrySpeed:1.3})
+        }
+        v=null
+      }else place(v)
     }
   }
+  // The same lifetime for a local suggestion, creator placement or a
+  // temporary activity car. The caller owns its clear player landing.
+  function install(kind,point,lists=[]){
+    const spec=vehicleFits(kind)
+    if(!spec||!Number.isFinite(point.x+point.z+point.angle))return null
+    if(point.id&&fleet.some(o=>o.id===point.id))return null
+    const {x,z,angle,basin}=point
+    const candidate={...point,...spec,kind,wall:{}}
+    if(spec.boat){
+      if(!basin||!point.landing||!port.clear(candidate,x,z,angle))return null
+    }else if(collision(candidate,x,z,angle,false))return null
+    const m=instantiate(kind,point,spec,fleet)
+    if(!m)return null
+    const parts=[]
+    attachFleet({vehicles:[m]},parts)
+    scene.add(m.mesh)
+    m.partLists=new Set([boxes,...lists])
+    for(const a of m.partLists)a.push(...parts)
+    return m
+  }
+  function remove(m){
+    if(!m?.partLists)return false
+    if(m===v){
+      shut();marks.stop();mode='foot';v=null;player.g.visible=true
+      foot=support=braced=elapsed=blend=0
+    }
+    if(selected===m)selected=null
+    if(m.boat)port.remove(m)
+    cargo.release(m)
+    outside.restoreTyres?.(m)
+    shell.restore(m)
+    for(const list of [...m.partLists,fleet,bikesHit]){
+      for(let i=list.length-1;i>=0;i--)
+        if(list[i]===m||list[i].vehicle===m)list.splice(i,1)
+    }
+    m.partLists=null
+    if(m.lights){
+      m.lights.geometry.dispose();m.lights.material.dispose();m.lights.dispose()
+    }
+    for(const rim of m.rims||[])rim.node.geometry.dispose()
+    m.mesh.removeFromParent()
+    return true
+  }
+  function seat(m){
+    if(mode!=='foot'||!m?.partLists||m.rider||m.inverted||m.wrecked||m.boat||m.bike||m.bus||m.forklift)return false
+    v=m;selected=null;mode='driving';blend=1
+    elapsed=hold=look=pitch=foot=braced=support=0
+    startMotion(m);place(m)
+    Object.assign(player,{x:m.x,z:m.z,level:ground(m,m.x,m.z),angle:m.angle+PI/2,pace:0,swimming:false})
+    player.g.visible=false
+    return true
+  }
+  function position(m,x,z,angle){
+    if(!m?.partLists||m===v||m.boat||m.airTime||m.wrecked||m.tumble||m.inverted||loose(m)||
+      !Number.isFinite(x+z+angle))return false
+    const n=max(1,Math.ceil(hypot(x-m.x,z-m.z)/.33))
+    if(n>24)return false
+    for(let i=1;i<=n;i++)if(collision(m,m.x+(x-m.x)*i/n,m.z+(z-m.z)*i/n,angle,false))return false
+    Object.assign(m,{x,z,angle});place(m)
+    return true
+  }
   return {
+    ...restoreVehicle(outside,shell,place,()=>v),
+    cartStrike(b,other,vx,vz){
+      if(other.rider||other.retired||other.docked||other.flight||other.boat||other===v)return
+      const speed=hypot(vx,vz)
+      if(speed<.35)return
+      const cart={vx,vz,spec:{mass:.108}}
+      transfer(cart,other,vx/speed,vz/speed,b.x,b.z)
+    },
+    install,remove,seat,position,marina:port,
+    get aboard(){return !!v?.boat},
+    get surface(){return v?.boat?(target.level||0)*(1-blend)+v.basin.y*blend:0},
+    get forkTarget(){return mode==='driving'&&v.forklift&&!v.wrecked&&!v.tumble?
+      (v.loadItem?.obj||cargo.candidate(v)):null},
+    hoist(){if(mode==='driving'&&v.forklift&&!v.wrecked&&!v.tumble)cargo.toggle(v)},
     kerb(m){return busDoor(m,player,clearAt,route)?.portal},
     canBorrow(m){return m.bike&&m.docked&&m!==v&&m!==selected&&!m.retired&&!m.hitTime&&!m.rider},
     rollBike(m){m.docked=false;place(m)},
     reset,enter,borrow,exit,update,choose,stats,attachFleet,addTraffic(barriers,route){return roadUsers.add(attachFleet,barriers,!route,route)},
+    cutVehicle:shell.cut,prepareBody:shell.prepare,
     punchPane(b){
       const vx=Math.sign(b.x-player.x)||1,vz=Math.sign(b.z-player.z)||1
       return breakPane(b,{vx:7*vx,vz:7*vz})
@@ -1106,13 +1495,26 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       if(p.armed)p.armed.spark.visible=false
       displace({x:player.x,z:player.z,vx:roll.x*10,vz:roll.z*10},p,side)
     },
-    idle(dt){if(mode!=='foot')return;if(glass.active||bikesHit.length||falling.length||bumped.length||stops.some(s=>s.down&&s.time<.47)||fleet.some(m=>m.airTime||m.rest||m.vx||m.vz||m.yawRate))update(dt,0,0);else roadUsers.update(dt,v,selected)},
-    visibility(show){for(const m of fleet)m.mesh.visible=(show||m===v&&mode!=='foot')&&!(m.bike&&m.retired)&&
-        (!m.stock||(player.x-m.x)**2+(player.z-m.z)**2<275**2);marks.mesh.visible=show&&marks.count>0},
+    idle(dt){if(mode!=='foot')return;if(shell.count||marks.count||marks.cloud.count||impactView||glass.active||bikesHit.length||falling.length||bumped.length||stops.some(s=>s.down&&s.time<.47)||fleet.some(m=>m.tumble||m.airTime||m.rest||m.vx||m.vz||m.yawRate))update(dt,0,0);else roadUsers.update(dt,v,selected)},
+    visibility(show,pressure=0,aim=false){
+      const range=pressure>=2?39:58
+      for(const m of fleet){
+        const distance=(player.x-m.x)**2+(player.z-m.z)**2
+        m.mesh.visible=(show||m===v&&mode!=='foot')&&!(m.bike&&m.retired)&&(!(m.stock||m.kind)||distance<233**2)
+        if(m.mesh.visible&&(m.plates||m.mesh.userData?.fleetKey)){
+          const threshold=range+(m.distantBody?.visible?-5:0)
+          fleetDetail(m,!aim&&m!==v&&distance>threshold*threshold)
+        }
+      }
+      marks.mesh.visible=show&&marks.count>0;marks.cloud.visible=show&&marks.cloud.count>0
+    },
     get occupied(){return mode==="foot"?null:v},
     get bus(){return !!v?.bus},get foot(){return foot},get planted(){return support},
     get active(){return mode!=='foot'},get driving(){return mode==='driving'},
-    get speed(){return v?Math.abs(v.speed):0},get level(){return mode==='water'?v.lift:v?.stunt?v.alt:0},get phase(){return mode},get bike(){return v?.bike},get blend(){return blend},
+    get speed(){return v?hypot(v.vx,v.vz):0},
+    get impact(){return impactView},
+    get coasting(){return !!(v?.tumble||v?.totaled||v?.inverted||v?.stunt)},
+    get level(){return mode==='water'?v.lift:v?.alt||0},get phase(){return mode},get riderFall(){return mode==='tumble'?elapsed/1.32:null},get bike(){return v?.bike},get blend(){return blend},
     get yaw(){
       if(v?.tesla&&v.locked){
         // The longer landscape boom lined the charging post up with Jensen
@@ -1120,7 +1522,10 @@ export function ride(outside, player, notify, crash=()=>false, camera){
         const clearPost=!v.stock&&arrival.side>0&&camera?.aspect>1
         return v.angle+(arrival.side<0?PI:0)+(v.stock?1.19:clearPost?1.22:1.04)
       }
-      return v.angle-PI/2+look
+      if(v.tumble)return v.tumble.impactYaw-PI/2+look
+      const lateral=v.vx*sin(v.angle)+v.vz*cos(v.angle)
+      const lag=v.speed>3?Math.atan2(lateral,v.speed)*.67:0
+      return v.angle-lag-PI/2+look
     },get pitch(){return pitch},
     look(dx,dy){look-=dx*.018;pitch=clamp((pitch-dy*.005)/.34)*.34;hold=1.2},
     pose(){
@@ -1132,6 +1537,8 @@ export function ride(outside, player, notify, crash=()=>false, camera){
         for(const l of player.limbs){l.arm.rotation.x=-2.3*k;l.hip.rotation.x=-1.52*k;l.knee.rotation.x=1.82*k}
         return
       }
+      if((v.boat||v.forklift||v.bike&&v.kind&&v.kind!=='bicycle')&&mode!=='tumble')
+        return riderPose(player,v,blend)
       if(v.bike){
         player.g.rotation.y=player.angle
         if(mode==='tumble'){

@@ -1,3 +1,4 @@
+import {portable} from './portable.mjs'
 // Only temporary local state. Exercise the deployed public GET routes with
 // no session or owner headers, then the export code used by Map.
 import {readFileSync as file,writeFileSync,mkdirSync} from 'node:fs'
@@ -45,9 +46,10 @@ try{
   const core=await (await fetch('/api/creator/core')).json()
   const snapshot=await viewerSnapshot(core)
   assert(snapshot?.['viewer/game.js.gz'],'Missing verified release cache')
-  assert.equal(core.source,file('src/creator/contract.js','utf8'))
+  assert.equal(core.source,portable)
+  assert(core.reference['docs/characters.md'],'Missing shared character guide')
   for(const [p,txt] of Object.entries(core.reference)){
-    assert(p.startsWith('src/')&&p.endsWith('.js'))
+    assert(p==='docs/characters.md'||p.startsWith('src/')&&p.endsWith('.js'))
     assert.equal(txt,file(p,'utf8'))
   }
   // Use a reference update to preserve exact measured seeds and materials.

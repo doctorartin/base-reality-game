@@ -1,41 +1,12 @@
 import {mill,course} from './kvarnplan.js'
 import {descent} from './stair-profile.js'
-import {bounds,quad,loops} from '../stockholm/geometry.js'
-import {inside,along} from '../stockholm/streets.js'
+import {bounds,quad} from '../stockholm/geometry.js'
+import {inside,along,collider} from '../stockholm/streets.js'
 import {edge,es,xz} from './places.js'
 
 const {min,max,floor,abs,hypot}=Math
 const cell=v=>floor(v/23)
 const key=(x,z)=>x+z*1024
-
-// Large connected rings (particularly the moat and canals) mustn't turn
-// every step into a walk of the entire shoreline. Cache edges per scan band.
-function collider(ring){
-  if(ring.length<42)return (x,z,r)=>{
-    if(inside(ring,x,z))return true
-    if(r>0)for(let i=0,j=ring.length-1;i<ring.length;j=i++){
-      const a=ring[j],b=ring[i]
-      if((a[1]-z)*(b[1]-z)>r*r||(a[0]-x)*(b[0]-x)>r*r)continue
-      if(along(x,z,a,b)<r*r)return true
-    }
-    return false
-  }
-  const spans=new Map()
-  loops(ring,(a,b)=>{
-    for(let i=cell(min(a[1],b[1])-4);i<=cell(max(a[1],b[1])+4);i++){
-      if(!spans.has(i))spans.set(i,[])
-      spans.get(i).push([a,b])
-    }
-  })
-  return (x,z,r)=>{
-    let hit=false
-    for(const [a,b] of spans.get(cell(z))||[]){
-      if((a[1]>z)!==(b[1]>z)&&x<a[0]+(z-a[1])*(b[0]-a[0])/(b[1]-a[1]))hit=!hit
-      if(r>0&&(a[0]-x)*(b[0]-x)<r*r&&along(x,z,a,b)<r*r)return true
-    }
-    return hit
-  }
-}
 
 export function navigation(data){
   const cells=new Map(),objects=[]
@@ -67,7 +38,7 @@ export function navigation(data){
     for(const item of set){
       const {l,t,r,b,low,high,house,poly,hit}=item
       if(e<l-radius||s<t-radius||e>r+radius||s>b+radius||top<low||base>high||!original&&(house?.covered||item.prop?.covered||item.prop?.broken))continue
-      if(ignore&&item.prop===ignore)continue
+      if(ignore&&(item.prop===ignore||!original&&(house===ignore||item.entryHouse===ignore)))continue
       if(!hit(e,s,radius))continue
       let open=false
       for(let j=1;j<poly.length;j++){
@@ -89,12 +60,13 @@ export function navigation(data){
   }
   const block=(x,z,w,d,a=0,h=1.35)=>insert([quad(x,z,w,d,a)],0,h,'fixture')
   function car(m,x,z,c,s,ignore){
-    const radius=m.bike?.34:m.bus?1.18:.91
+    const radius=m.kind?max(.31,m.width*.5):m.bike?.34:m.bus?1.18:.91
     const limit=max(0,(m.length||(m.bike?1.79:4.5))*.5-radius)
     const n=max(1,Math.ceil(limit/radius))
     for(let j=-n;j<=n;j++){
       const i=limit*j/n
       if(descent(x+i*c,z-i*s)!=null||!safe(x+i*c,z-i*s,0,radius,ignore))return true
+      if(m.height>1.8&&solid(x+i*c,z-i*s,m.height,1.74,radius,ignore))return true
     }
     return false
   }

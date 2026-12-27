@@ -18,7 +18,7 @@ import zipfile
 src=Path(__file__).resolve().parent
 kit=Path(sys.argv[1]).resolve()/'kit.zip'
 viewer=(src/'inspect-draft.py').read_text()
-check=(src.parent.parent/'src/creator/contract.js').read_bytes()
+check=subprocess.check_output(['node',str(src/'portable.mjs')])
 
 def probe(*args,code=0,env=None):
     cmd=[sys.executable,*args]

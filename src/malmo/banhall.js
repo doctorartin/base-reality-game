@@ -62,12 +62,12 @@ function ribs(b,q,near){
       }
     }
     const rear=section(b,axis+W,73.452,axis-W,73.452)
-    rear.panel(0,.07,span,7.912,0xbec4b8,.026,A.curtain,[0,0,2.1,.572])
+    for(const i of [0,1])rear.panel(i*(W+2.55),.024,W-2.55,3.338,0xbec4b8,.026,A.curtain,[0,0,.8,.24])
+    rear.panel(0,3.362,span,4.62,0xbec4b8,.026,A.curtain,[0,0,2.1,.332])
     for(let j=0;j<6;j++){
       const u=(j+.5)*span/6
       rear.lip(u,3.349,span/6,.102,.382,iron)
-      if(j===2||j===3)awningDoor(rear,u,2.743,.04,3.127,null,near,iron)
-      if(near)rear.box(u-span/12,3.963,.145,7.897,.184,black,.351)
+      if(near&&j!==3)rear.box(u-span/12,3.963,.145,7.897,.184,black,.351)
     }
     rear.lip(W,3.843,span,.738,.44,blue,.057,true)
     rear.sign(W,3.528,5.485,.592,'MALMÖ C','#142c42','#fffbea',.512,'bold',32)
@@ -108,6 +108,42 @@ function trackSigns(b,m,x,id,near,third){
 }
 const lead=0x626363
 const platforms=[[-42.888,'5'],[-24.55,'6    7'],[-7.43,'8    9'],[10.376,'10']]
+// A single continuous ground floor under the existing glazed roof. The
+// brass guide follows each open bay out past the platform buffer stops.
+function concourse(b,q,near){
+  girth(b,-18.65,.018,64.3,77.8,.101,18.48,0xb4b3a5,A.dressed,3.25)
+  girth(b,-18.68,4,55.25,77.35,8,.35,0xdbb899,A.bond,3.45)
+  girth(b,19.65,4,64.22,.42,8,18.42,0xdbb899,A.bond)
+  for(const [x,id] of platforms){
+    const toward=section(b,x-3.8,73.24,x+3.8,73.24)
+    toward.sign(3.8,3.62,5.36,.98,'↑   Spår '+id,'#102b44','#fffbee',.227,'bold',32)
+    const board=section(b,x-.1,68,x-.1,61)
+    board.box(3.5,4.44,6.7,.98,.18,blue)
+    board.sign(3.5,4.032,6.35,.785,'←   Spår '+id,'#102b44','#fffbee',.122,'bold',34)
+    if(!near)continue
+    for(const side of [-1,1]){
+      const xx=x+side*2.85
+      support(b,x,4.913,64.5+side*2.7,6.374,.037,black,4)
+      girth(b,xx,4.85,64.5,.141,.217,14.4,0xb9c9bf)
+      girth(b,xx,4.718,64.5,.086,.084,14.38,white)
+      for(const m of [57.29,71.73])support(b,xx,4.9,m,6.096,.037,iron,4)
+      girth(b,x+side*2.62,1.744,73.44,.151,3.488,.277,iron)
+    }
+    const ad=section(b,x+7.86,55.51,x-7.86,55.51)
+    for(let j=0;j<4;j++){
+      const u=1.94+j*3.925
+      ad.box(u,2.38,3.78,4.76,.14,iron)
+      ad.panel(u-1.773,.36,3.546,4.27,0x829997,.112,A.reflection)
+      ad.box(u,3.61,3.611,.079,.17,iron,.09)
+      if(j===1||j===2)ad.sign(u,4.85,3.33,.46,j===1?'Biljetter':'Information','#102b44','#fffbee',.11,'bold',24)
+    }
+    for(const d of [-.079,0,.079])girth(b,x+d,.081,73.4,.041,.018,17.8,0xe6ca8d)
+  }
+  for(const d of [-.079,0,.079])girth(b,-43.05,.081,64.5+d,111.895,.018,.041,0xe6ca8d)
+  const out=section(b,-58.01,60.52,-58.01,67.48)
+  out.sign(3.48,4.34,5.43,.86,'↑   Utgång   •   Exit','#102b44','#fffbee',.33,'bold',32)
+}
+
 function furniture(b,q,near){
   for(const [x,id] of platforms){
     for(const m of [91.483,159.326,221.681]){
@@ -159,167 +195,6 @@ function hangers(b,m,near){
   }
 }
 
-const cars={
-  skane:{body:0x6d4797,waist:0x422f78,face:0x312c62,door:0xd9d3df,roof:0x817e8d,id:'Pågatågen'},
-  silver:{body:0xd6d5ca,waist:0x61717a,face:0x484449,door:0xc83536,roof:0x78797e,id:'Öresundståg'}
-}
-function cab(b,X,m,d,model,near){
-  // Rounded cross sections through the shoulder, glazing and low nose.
-  const continental=model===cars.silver
-  const p=(x,y,z)=>pos(X+x*d,y,m-z*d)
-  function lamp(x,y,z,c){
-    for(let i=0;i<8;i++){
-      const dot=t=>p(x+.082*cos(t),y+.082*sin(t),z)
-      b.face(p(x,y,z),dot(i*PI/4),dot((i+1)*PI/4),null,c)
-    }
-  }
-  const sections=continental?[
-    [-.03,1.486,.779,4.118],[.435,1.476,.798,4.031],[.714,1.408,.812,3.966],
-    [.986,1.352,.859,3.852],[1.146,1.28,.914,3.728]
-  ]:[
-    [-.036,1.494,.773,4.128],[.66,1.485,.767,4.098],[1.137,1.449,.789,4.059],
-    [1.672,1.411,.834,3.924],[2.015,1.33,.872,3.606],[2.312,1.282,.898,3.127],
-    [2.632,1.213,.918,2.638],[2.776,1.158,.929,2.421],[2.884,1.077,.947,2.119],
-    [2.959,.887,.989,1.676],[2.992,.739,1.024,1.334]
-  ]
-  const poly=([z,w,y,h])=>{
-    const H=h-y
-    const a=continental?.935:.839
-    return [[-.735,0],[-.915,.044],[-.987,.129],[-1,.414],[-.994,.755],[-.97,.863],
-      [-a,.968],[-.463,.997],[.463,.997],[a,.968],[.97,.863],[.994,.755],
-      [1,.414],[.987,.129],[.915,.044],[.735,0]].map(([u,v])=>p(u*w,y+v*H,z))
-  }
-  let prev=poly(sections[0])
-  for(let i=1;i<sections.length;i++){
-    const ring=poly(sections[i])
-    for(let j=0;j<16;j++){
-      const l=(j+1)%16
-      const center=abs(j-7)
-      const col=continental&&i>1?black:j===15?iron:
-        center<=1&&i>=4&&i<8?0x192934:center>4?model.waist:
-        (center===3||center===4)&&i<=2?model.face:model.body
-      b.face(prev[j],prev[l],ring[l],ring[j],col)
-    }
-    prev=ring
-  }
-  for(let j=1;j<15;j++)b.face(prev[0],prev[j],prev[j+1],null,continental?black:model.waist)
-  if(continental){
-    // Wide dark end diaphragm, narrow cab door and twin driving panes.
-    girth(b,X,2.347,m-1.128*d,2.381,2.639,.149,black)
-    girth(b,X,2.371,m-1.216*d,1.056,2.441,.122,0x697074)
-    girth(b,X,2.936,m-1.287*d,.881,1.117,.044,0x192b34)
-    for(const s of [-1,1]){
-      const x=X+s*.852
-      girth(b,x,2.924,m-1.213*d,.533,.938,.083,0x39464a)
-      girth(b,x,2.92,m-1.262*d,.442,.828,.036,0x273b4a)
-      girth(b,x,1.611,m-1.228*d,.534,.369,.115,0x404141)
-      for(const t of [-1,1]){
-        lamp(s*.852+t*.115,1.621,1.308,d>0?white:red)
-      }
-    }
-  }else{
-    const wind=[
-      [1.702,3.954,.863],[2.092,3.612,1.024],[2.398,3.129,1.038],
-      [2.719,2.654,.971],[2.839,2.443,.888]
-    ]
-    for(let i=1;i<wind.length;i++){
-      const [m1,h1,w1]=wind[i-1],[m2,h2,w2]=wind[i]
-      b.face(p(-w1,h1,m1),p(w1,h1,m1),p(w2,h2,m2),p(-w2,h2,m2),0x182634)
-      if(i>1)b.face(p(.94*w1,h1,m1+.015),p(-.94*w1,h1,m1+.015),
-        p(-.94*w2,h2,m2+.015),p(.94*w2,h2,m2+.015),0x75889d,'glass')
-    }
-    if(near){
-      const f=section(b,X-d,m-2.117*d,X+d,m-2.117*d)
-      f.sign(1,3.59,1.364,.277,d===1?'Malmö C':'Lund C','#101619','#feda88',.166,'bold',19)
-      b.link(p(-.569,2.518,2.861),p(.644,2.709,2.741),.031,black,4)
-      b.link(p(.329,2.432,2.872),p(.595,2.729,2.711),.037,black,4)
-    }
-    for(const s of [-1,1]){
-      const left=.494*s,right=1.044*s
-      b.face(p(left,1.932,2.964),p(right,2.071,2.902),
-        p(right,2.402,2.79),p(left,2.13,2.929),0x252327)
-      for(let j=0;j<2;j++){
-        const x=s*(.646+j*.209)
-        lamp(x,2.054+j*.079,2.967-j*.026,d>0?white:red)
-      }
-    }
-  }
-  girth(b,X,.905,m-(continental?1.27:2.899)*d,.734,.336,.479,black)
-  girth(b,X,.948,m-(continental?1.523:3.164)*d,.418,.206,.091,iron)
-}
-
-function train(b,X,m,model,near){
-  // Stationary units only. No change to schedules, driving or cash.
-  const continental=model===cars.silver
-  const n=continental?3:4,L=continental?23.622:17.456
-  for(let j=0;j<n;j++){
-    const s=m+j*L,t=m+(j+1)*L
-    const a=3.012-(continental?1.748:0)
-    const head=j===0?s+a:s+.147
-    const tail=j===n-1?t-a:t-.147
-    const d=tail-head
-    const center=(head+tail)*.5
-    girth(b,X,2.426,center,2.981,3.319,d,model.body)
-    girth(b,X,.602,center,2.532,.361,d,iron)
-    girth(b,X,4.104,center,2.44,.222,d,model.roof)
-    girth(b,X,4.303,center,2.221,.342,d*.498,0x64636a,A.cast)
-    if(j===0)cab(b,X,head,1,model,near)
-    if(j===n-1)cab(b,X,tail,-1,model,near)
-    if(j>0)girth(b,X,2.232,s,2.841,3.331,.304,black)
-    for(const dir of [-1,1]){
-      const x=X+dir*1.491
-      const f=section(b,x,dir>0?head:tail,x,dir>0?tail:head)
-      const w=f.w
-      f.panel(0,.788,w,.283,model.waist,.01)
-      f.panel(0,2.107,w,1.506,model.face,.01)
-      f.panel(0,3.876,w,.215,model.waist,.011)
-      const bays=continental?10:8,W=w/bays
-      for(let k=0;k<bays;k++){
-        const door=k===1||k===bays-2
-        const u=(k+.5)*W
-        if(door){
-          f.panel(u-.753,.944,1.506,2.814,black,.023)
-          for(const y of [-.357,.357]){
-            f.panel(u+y-.336,1.032,.672,2.616,model.door,.036)
-            f.panel(u+y-.254,2.123,.508,1.219,0x243841,.058,A.reflection)
-          }
-          if(near){
-            f.lip(u,.923,1.709,.108,.103,gray)
-            f.panel(u+.817,1.718,.118,.181,amber,.028)
-            f.panel(u+.841,1.771,.077,.077,0x479345,.032)
-          }
-        }else{
-          f.panel(u-.47*W,2.149,W*.94,1.395,black,.027)
-          f.panel(u-.441*W,2.231,W*.882,1.229,0x788589,.042,A.reflection)
-          if(near){
-            f.panel(u-.42*W,3.135,W*.84,.03,0xb7c7c5,.054)
-            f.panel(u-.41*W,2.276,W*.82,1.183,0xafbcc3,.067,'glass')
-          }
-        }
-      }
-      if(near){
-        f.sign(w*.5,1.291,3.219,.432,model.id,'#00000000',continental?'#26303b':'#f9f8ee',.016,'bold',27)
-        if(continental)f.panel(w*.5+2.335,3.642,.467,.116,0x689244,.016)
-        if(j>0&&j<n-1)f.sign(w*.428,3.015,2.194,.392,'Malmö C','#26282e','#ffd466',.094,'bold',20)
-      }
-    }
-    for(const v of [head+1.246,tail-1.246]){
-      girth(b,X,.458,v,2.667,.454,2.288,black)
-      if(near)for(const d of [-.677,.677]){
-        b.link(pos(X-1.386,.435,v+d),pos(X+1.386,.435,v+d),.404,0x35312e,10)
-      }
-    }
-    if(j===1&&near){
-      const offset=tail-4.1
-      for(const q of [-1,1]){
-        const x=X+.479*q
-        b.link(pos(x,4.278,offset),pos(x,4.942,offset+1.765),.056,lead)
-        b.link(pos(x,4.942,offset+1.765),pos(x,5.697,offset+.17),.041,black)
-      }
-      girth(b,X,5.684,offset+.172,1.602,.065,.258,black)
-    }
-  }
-}
 function busRoof(b,q,near){
   // Mapped double canopy east of Centralplan, way 328037285.
   for(const [x,w,end] of [[25.505,7.411,264.418],[39.641,5.433,265.292]]){
@@ -478,11 +353,12 @@ export function terminus(data,nav,claim){
   // are not pedestrian shortcuts through the station or the depot.
   for(const p of data.ground.rail)nav.insert(p,-.04,.316,'track')
   nav.insert([[[20.006,73],[31.224,73],[31.73,78.175],[32.207,168],[44,169],[44,180],[20.706,180]].map(p=>loc(...p))],0,8,'station')
-  // Leave the covered passage between the shed and the bus bays at its
-  // mapped position. Close off only the back wall of the original hall.
-  // Include the 44 cm projecting jambs in the orbit guard.
-  truncate(nav,-16.46,73.677,72.944,.647,7.983)
+  // Keep the side passage and open the four central platform gates.
+  // Close off the undrawn back of the shop range behind the concourse.
+  truncate(nav,-18.5,55.25,77.2,.35,8)
+  truncate(nav,19.65,64.22,.42,18.42,8)
   for(const axis of axes){
+    for(const s of [-1,1])truncate(nav,axis+s*5.75,73.677,6.4,.647,7.983)
     for(let j=0;j<=11;j++){
       const m=224.82-j*12.18
       for(const d of [-1,1]){
@@ -514,9 +390,7 @@ export function terminus(data,nav,claim){
   chunk(claim,'Spår 5–10',-16.5,154,64,145,furniture,161,13)
   chunk(claim,'Östra taken',32,223,23,85,busRoof,301,37)
   chunk(claim,'Stoppbockar',-18,148,60,125,stops,119,16)
-  for(const [x,m,c] of [[-19.665,104.64,cars.skane],[5.344,122.34,cars.silver],[15.021,217.2,cars.skane]]){
-    chunk(claim,c.id,x,m+35,3.2,71,(b,q,near)=>train(b,x,m,c,near),311,58)
-  }
+  chunk(claim,'Glashallen · spår',-19,64,78,19,concourse,217,46)
   const tracks=[]
   for(const line of data.rails){
     // Clip these low station wires to the open approach. Keep the actual

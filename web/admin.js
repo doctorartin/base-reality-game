@@ -144,6 +144,11 @@ async function refresh(){
    }]))
  gameplay(report)
  firstMinutes(report.loop)
+ metrics('challenges',stats,{challenge_complete:'Verified finishes',challenge_retry:'Chose Retry',challenge_friend_moved:'Friends who moved'})
+ const {eligible=0,returned=0}=report.play||{}
+ el('returnWindow').textContent=eligible?
+   returned+' of '+eligible+' browsers played again 24–48 hours after their first finish in these dates. Only complete windows count.':
+   'No first finishes in these dates have a complete 48-hour observation window.'
  el('dash').hidden=false;el('from').value=from;el('to').value=to
  el('message').textContent='Distinct browser IDs · '+from+' to '+to+' UTC';el('message').className=''
  metrics('stats',stats,{visit:'Visited',ready:'Game ready',upload:'Uploaded',submitted:'Published',profile:'Saved profile',invalid:'Invalid ZIPs'})

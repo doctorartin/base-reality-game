@@ -61,7 +61,7 @@ Record what they notice first, time to the first successful action, the three di
 
 ## Reproducing the playtest
 
-The sign-in-free playtest is at [Malmö](https://base-reality-first-three.claynoodle64.chatgpt.site/?area=core) and [Stockholm](https://base-reality-first-three.claynoodle64.chatgpt.site/?area=STO-SERGELS-TORG). The separate preview project uses static files. Access is by URL. The game requests no analytics, account endpoints, loading photographs, shared database or private city data. Keep the two Site IDs separate. Production must remain on Push 2 until approval.
+For current play use [Malmö](https://playbasereality.com/) or [Stockholm](https://playbasereality.com/?area=STO-SERGELS-TORG). The following checks describe the historical opening study.
 
 - Start with a clean tab. Walk away without acting. Look for an unexpected prompt or automatic camera transition. Reset and try the opening again.
 - Try the car. Check that the player reaches for the door, stays outside and gets a locked message. Hug Jensen. Confirm the keys are visible and the car is still locked until Pick up keys. Pick them up and enter. Exit and re-enter. Reset and repeat with Punch, using right click or two taps. Check that the keys can be collected even during pursuit.

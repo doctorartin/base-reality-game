@@ -1,9 +1,12 @@
-import {finishResidents} from './resident-skin.js'
+import {finishFit,fitShape,textiles,garmentUV} from './human/wardrobe.js'
+import {finishSurface,cutFor} from './human/surface.js'
+import {finishResidents,faceX,faceY,faceOrigin} from './resident-skin.js'
+export {skinTone} from './resident-skin.js'
 import {painted} from './paint-texture.js'
 import * as T from 'three'
 
 // Nineteen portraits share one 1920 × 896 sheet, bounded below WebGL2's
-// minimum texture limit. Each slot contains an open and closed expression.
+// minimum texture limit. Fictional portraits use the full 192 × 384 cell.
 // The bottom strip holds cloth and hair. Preserve the six original slots.
 // Painted fallback before the original resident sheet is decoded.
 const cast=[
@@ -30,7 +33,7 @@ const cast=[
 ]
 export const closeCut=id=>[0,1,3,4,5,7,9,10,13].includes(id)
 const width=1920,height=896
-let finish
+let finish,streetCloth
 function sheet(){
   const canvas=document.createElement('canvas')
   canvas.width=canvas.height=512
@@ -71,7 +74,7 @@ function sheet(){
     if(slot===6)fabricSeed=seed
     const short=typeof id==='string'||closeCut(id)
     const initialSeed=seed
-    for(const blink of [false,true]){
+    for(const blink of slot<16?[false]:[false,true]){
     seed=initialSeed
     c.save()
     const offset=short?0:256
@@ -285,7 +288,15 @@ function sheet(){
     }
     seed=saveSeed
     c.restore()
-    page.drawImage(canvas,offset,0,256,256,slot%10*192,Math.floor(slot/10)*384+(blink?192:0),192,192)
+    const x0=slot%10*192,y0=Math.floor(slot/10)*384
+    if(slot>=16)page.drawImage(canvas,offset,0,256,256,x0,y0+(blink?192:0),192,192)
+    else{
+      // Keep the procedural fallback and the decoded face registered.
+      page.fillStyle=tint
+      page.fillRect(x0,y0,192,384)
+      page.drawImage(canvas,offset+128-120/faceX,213-1.25*faceOrigin/faceY,
+        240/faceX,256-213+1.25*faceOrigin/faceY,x0,y0,192,faceOrigin+43*faceY/1.25)
+    }
     }
   }
   seed=fabricSeed
@@ -310,51 +321,120 @@ function sheet(){
   c.fillRect(0,256,22,22) // untextured swatch for skin and metal
 
   page.drawImage(canvas,0,256,512,256,0,768,512,128)
+  // Keep the original fibre swatch intact for the guest materials.
+  page.drawImage(canvas,256,256,256,256,512,768,256,128)
+  textiles(page)
   const map=painted(page,false)
   finishResidents(map)
   map.colorSpace=T.SRGBColorSpace
   map.flipY=false
-  return new T.MeshLambertMaterial({map,vertexColors:true,side:T.DoubleSide})
+  return finishSurface(new T.MeshLambertMaterial({map,vertexColors:true,side:T.DoubleSide}))
 }
 
-export function dress(trunk,limbs,head,short,portraitCount,locksStart,index,avatarLift){
+// Reduced close silhouette with the original painted face. Reuse the near
+// vertex buffers and a shorter index. No new texture, draw or shader.
+// Keep details that change identity (jaw, nose, ears, frames and hairline).
+function middlePortrait(near,portraitCount,locksStart,hairIndex){
+ const rows=portraitCount/64
+ const body=new T.BufferGeometry(),indices=[]
+ for(const [name,attribute] of Object.entries(near.attributes))body.setAttribute(name,attribute)
+ // The face is a lathe, denser at the front. Preserve both ends of a
+ // band and sample every fourth longitude across the portrait.
+ for(let i=2;i<rows+1;i+=2){
+   const lower=(i-2)*64,upper=Math.min(i,rows-1)*64
+   if(upper===lower)continue
+   for(let j=0;j<64;j+=4){
+     const n=(j+4)%64
+     indices.push(lower+j,lower+n,upper+j,lower+n,upper+n,upper+j)
+   }
+ }
+ const ix=near.index.array
+ for(let i=0;i<ix.length;i+=3){
+   const k=ix[i]
+   if(k<portraitCount)continue
+   if(!hairIndex||k<locksStart)indices.push(k,ix[i+1],ix[i+2])
+ }
+ if(hairIndex)for(const k of hairIndex)indices.push(k+locksStart)
+ body.setIndex(indices)
+ return body
+}
+
+export function dress(trunk,limbs,head,short,portraitCount,locksStart,index,identity){
   if(typeof document==='undefined')return
   finish??=sheet()
-  const slot=cast.findIndex(([id])=>id===index)
+  // Keep the 11-joint street batch and the existing weave map. The
+  // lightweight palette needs neither the portrait nor expression shader.
+  streetCloth??=new T.MeshLambertMaterial({map:finish.map,vertexColors:true,side:T.DoubleSide})
+  const guest=typeof index==='string'
+  const faceId=guest?index:identity?.face??index
+  const slot=cast.findIndex(([id])=>id===faceId)
   if(slot<0)throw Error('Missing resident portrait for '+index)
   const hide=index==='huang'?new T.MeshPhongMaterial({
     map:finish.map,vertexColors:true,side:T.DoubleSide,specular:0x48484c,shininess:27
   }):null
   function apply(node,isHead=false){
-    const material=hide&&(node===trunk||limbs.some(l=>l.arm===node||l.elbow===node))?hide:finish
+    const cut=node===trunk&&[2,3,6,9,13,15].includes(index)
+    const material=isHead?finishSurface(finish.clone()):cut?cutFor(finish,limbs,trunk):hide&&(node===trunk||limbs.some(l=>l.arm===node||l.elbow===node))?hide:finish
     const draw=node.children.find(o=>o.isMesh)
     const {position:p,color}=draw.geometry.attributes
+    let part='trunk',side=0
+    if(!isHead){
+      for(const l of limbs)for(const kind of ['arm','elbow','hip','knee','foot'])if(node===l[kind]){part=kind;side=l.s}
+      if(!guest){
+        node.detail(true)
+        fitShape(draw,part,side,index,true)
+        if(index!==0){
+          finishFit(draw,part,side,index)
+          const {position:p,color:c}=draw.geometry.attributes
+          const uv=new T.BufferAttribute(new Float32Array(p.count*2),2)
+          for(let i=0;i<p.count;i++){
+            const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+            // Use whole mesh spans, so a sleeve triangle never samples
+            // across the intervening atlas tiles on the way to the hand.
+            const bare=i<node.streetBareCount||i>=node.streetHand||
+              node.streetSkin&&i>=node.streetSkin[0]&&i<node.streetSkin[1]
+            if(bare||part==='foot')uv.setXY(i,10/width,773/height)
+            else{
+              garmentUV(uv,i,part,side,index,x,y,z)
+              c.setXYZ(i,1.31*c.getX(i),1.31*c.getY(i),1.31*c.getZ(i))
+            }
+          }
+          draw.geometry.setAttribute('uv',uv)
+        }
+        node.detail(false)
+        fitShape(draw,part,side,index,false)
+      }
+      finishFit(draw,part,side,index)
+    }
     const uv=new T.BufferAttribute(new Float32Array(p.count*2),2)
     for(let i=0;i<p.count;i++){
       const x=p.getX(i), y=p.getY(i), z=p.getZ(i)
-      if(isHead&&i<portraitCount){
+      if(isHead&&i<portraitCount&&!guest){
+        const edge=T.MathUtils.smoothstep(z,-.011,.052)
+        const u=x*edge+(1-edge)*(x<0?-.078:.078)
+        const v=z<-.051?.134:.043+.8*(y-.043)
+        uv.setXY(i,(slot%10*192+96+faceX*u*1000)/width,
+          ((slot/10|0)*384+Math.max(6,faceOrigin-faceY*v*1000))/height)
+        // Shadow the temples, the underside of the jaw and the transition
+        // into the nape, independent of the direction of the street sun.
+        const side=T.MathUtils.smoothstep(Math.abs(u),.043,.077)
+        const chin=1-T.MathUtils.smoothstep(y,-.029,.009)
+        const hairline=T.MathUtils.smoothstep(y,.099-.024*side,.152-.039*side)
+        const volume=(1-.31*hairline)*(1-.26*side)*(1-.46*chin)*(1-.18*(1-edge))
+        const beard=faceId===0?1-T.MathUtils.smoothstep(y,.007+.047*side,.018+.058*side):0
+        const value=volume*(1-.38*beard*side)
+        color.setXYZ(i,value,value*(1-.037*side),value*(1-.054*side))
+      }else if(isHead&&i<portraitCount){
         // No eye or lip projection on the back of the skull.
-        const lateral=z>.033?x*(index!==0?1.035:1):Math.sign(x)*(index===0?
-          Math.min(.098,Math.abs(x)+.83*(.033-z)):.077)
-        const restY=avatarLift?y-avatarLift(y-avatarLift(y)):y
-        const jawLift=index!==0?(index===5?.004:.01)*(1-T.MathUtils.smoothstep(y,-.025,.076)):0
-        const mappedY=index===5?y+.013-.032*T.MathUtils.smoothstep(y,-.033,.099)+.015*T.MathUtils.smoothstep(y,.117,.198)+jawLift:restY+jawLift
+        const plane=T.MathUtils.smoothstep(z,-.009,.052)
+        const lateral=x*1.035*plane+(1-plane)*Math.sign(x)*.088
+        const mappedY=y+.01*(1-T.MathUtils.smoothstep(y,-.025,.076))
         const v=z<-.058?30:Math.max(7,Math.min(250,213-mappedY*1250))
         uv.setXY(i,(slot%10*192+.75*(128+lateral*1250))/width,(Math.floor(slot/10)*384+.75*v)/height)
-        if(index===5){
-          const line=.078+.095*Math.min(1,Math.max(0,z/.061))-.026*Math.max(0,-z/.097)
-          const hair=T.MathUtils.smoothstep(y,line-.018,line+.016)
-          const tint=1-hair*(.91+.034*Math.sin(i*37))
-          color.setXYZ(i,tint,tint,tint*1.03)
-        }else{
-          const shade=.97-.21*(1-T.MathUtils.smoothstep(y,-.029,.003))-.18*(1-T.MathUtils.smoothstep(z,-.02,.067))
-          // Blend the close beard into the sideburns and under the jaw.
-          const side=T.MathUtils.smoothstep(Math.abs(x),.022,.076)
-          const line=-.001+.031*side+.032*side**6
-          const stubble=index===0&&z>-.024?1-T.MathUtils.smoothstep(y,line-.012,line+.009):0
-          const tint=shade*(1-stubble*.87)
-          color.setXYZ(i,tint,tint,tint)
-        }
+        const shade=.958-.42*(1-T.MathUtils.smoothstep(y,-.031,.003))-.23*(1-T.MathUtils.smoothstep(z,-.02,.067))
+        const temple=1-.22*T.MathUtils.smoothstep(y,.102,.164)
+        const tint=shade*temple
+        color.setXYZ(i,tint,tint,tint)
       }else if(isHead&&i>=locksStart){
         if(index==='huang'||index==='trump'){
           // Horizontal comb direction on the fringe, using the existing fibre swatch.
@@ -362,8 +442,14 @@ export function dress(trunk,limbs,head,short,portraitCount,locksStart,index,avat
           if(y>.1)color.setXYZ(i,color.getX(i)*1.13,color.getY(i)*1.13,color.getZ(i)*1.13)
           uv.setXY(i,(386+819*grain)/512,(381+810*x)/512)
         }
-        else if(index===3||index===7||index===12)uv.setXY(i,(122+357*x+133*z)/512,(349+234*y)/512)
-        else uv.setXY(i,(390+800*x+320*z-180*y)/512,(367+840*(y-.073))/512)
+        else if(faceId===3||faceId===7||faceId===12)uv.setXY(i,(122+357*x+133*z)/512,(349+234*y)/512)
+        else uv.setXY(i,(386+(guest?0:256)+731*x+206*z-121*y)/512,(366+440*(y-.073))/512)
+      }else if(!guest&&(isHead||i<node.bareCount||node.skinSpan&&i>=node.skinSpan[0]&&i<node.skinSpan[1])){
+        uv.setXY(i,10/512,266/512)
+      }else if(!guest&&part!=='foot'){
+        garmentUV(uv,i,part,side,index,x,y,z)
+        color.setXYZ(i,color.getX(i)*1.24,color.getY(i)*1.24,color.getZ(i)*1.24)
+        continue
       }else if(isHead||(index===1&&limbs.some(l=>l.elbow===node))||(node===trunk&&y>.45&&Math.hypot(x,z)<.075)
         ||(node!==trunk&&y<-.26&&y>-.4&&color.getX(i)>.32)){
         uv.setXY(i,10/512,266/512)
@@ -375,17 +461,23 @@ export function dress(trunk,limbs,head,short,portraitCount,locksStart,index,avat
     }
     draw.geometry.setAttribute('uv',uv)
     if(isHead){
-      const high=draw.geometry,closed=uv.clone()
-      for(let i=0;i<portraitCount;i++)closed.setY(i,uv.getY(i)+192/height)
-      let last=false
+      const state=node.expression=material.brFinish
+      const high=draw.geometry
+      let middle
+      node.streetPortrait=()=>{
+        // Only a live, articulated rig requests this level. The single-draw
+        // silhouette and any legacy actor still use the original low mesh.
+        middle??=middlePortrait(high,portraitCount,locksStart,node.hairIndex)
+        draw.geometry=middle
+      }
+      state.age.value=identity?.skinAge||0
       node.blink=(t,down)=>{
         const cycle=3.1+(slot%6)*.41
-        const elapsed=(t+slot*.59+.37)%cycle
-        const shut=down||elapsed<.122
-        if(last!==shut){high.setAttribute('uv',shut?closed:uv);last=shut}
+        const u=(t+slot*.59+.37)%cycle
+        state.lid.value=down?1:u<.065?T.MathUtils.smoothstep(u,0,.065):1-T.MathUtils.smoothstep(u,.084,.173)
       }
     }
-    const basic=draw.material,detail=node.detail
+    const basic=guest||isHead||index===0?draw.material:streetCloth,detail=node.detail
     node.detail=far=>{
       detail(far)
       draw.material=far?basic:material

@@ -1,5 +1,5 @@
 import { play } from "./play-options.js"
-import { streetCarLook } from './street-car-look.js'
+import { streetCarLook, undercarriage } from './street-car-look.js'
 // Scenery, all dimensions in the same local metres as the V4 block. Road
 // centrelines follow malmo.gz. Parking bays and sign mounts are illustrative.
 import * as T from 'three'
@@ -564,7 +564,8 @@ export function furnishings(g, wall, { mesh, group, box, age }, road) {
       const proxy = wall(x, z, 4.5, 1.93, 1.52)
       if (road) {
         a.userData.vehicle = {bike:false,proxy,road}
-        box(a, 0x34363a, 0, .038, 0, 3.71, .008, 1.52)
+        a.userData.driveModel = model === 'hatch' ? 'petrol' : model === 'ev' ? 'ev' : 'sport'
+        undercarriage(a,box,model==='hatch')
       } else age.contact(x, z, 3.18, 1.42, 0.96)
     }
     if (model) {
@@ -657,5 +658,5 @@ export function furnishings(g, wall, { mesh, group, box, age }, road) {
   }
   park(-8.1, 18.53, 0x416579, true, pi, 'ev')
   park(9.83, 18.53, 0xd7d2bc, false, pi, 'hatch')
-  park(-3.3, 28.98, 0x733731, false)
+  park(-3.3, 28.98, 0x9b3029, false, 0, 'sport')
 }

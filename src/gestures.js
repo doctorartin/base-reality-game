@@ -7,16 +7,17 @@ const mix=T.MathUtils.lerp, ease=T.MathUtils.smoothstep
 
 // Approach the contact point, face it, then fire one effect on the contact
 // frame. Keep the rig free to resume its normal gait or be interrupted.
+const down=new T.Vector3(0,-1,0),bend=new T.Vector3()
+const qa=new T.Quaternion(),qb=new T.Quaternion(),forearm=new T.Quaternion()
 export function grip({arm,elbow},world,w){
  const dir=arm.parent.worldToLocal(world).sub(arm.position)
  const a=-elbow.position.y,b=.33,d=T.MathUtils.clamp(dir.length(),.085,a+b-.001)
  dir.normalize()
  const along=(a*a+d*d-b*b)/(2*d)
- const down=new T.Vector3(0,-1,0)
- const bend=down.clone().addScaledVector(dir,dir.y).normalize().multiplyScalar(Math.sqrt(max(0,a*a-along*along))).addScaledVector(dir,along)
+ bend.copy(down).addScaledVector(dir,dir.y).normalize().multiplyScalar(Math.sqrt(max(0,a*a-along*along))).addScaledVector(dir,along)
  const end=dir.multiplyScalar(d).sub(bend).normalize()
- const qa=new T.Quaternion().setFromUnitVectors(down,bend.normalize())
- const qb=qa.clone().invert().multiply(new T.Quaternion().setFromUnitVectors(down,end))
+ qa.setFromUnitVectors(down,bend.normalize())
+ qb.copy(qa).invert().multiply(forearm.setFromUnitVectors(down,end))
  arm.quaternion.slerp(qa,w);elbow.quaternion.slerp(qb,w)
 }
 export function gestures(p){
@@ -45,13 +46,14 @@ export function gestures(p){
   let travel=max(0,d-(opts.distance??.62))
   if(opts.stationary)travel=0
   for(let k=.05;k<=travel+.049;k+=.05){
-   if(boxes.some(b=>!b.broken&&intersects({x:p.x+dx/d*k,z:p.z+dz/d*k,w:.55,d:.55},b))){
+   const u=p.x+dx/d*k,v=p.z+dz/d*k
+   if(opts.step&&!opts.step(u,v)||boxes.some(b=>!b.broken&&intersects({x:u,z:v,w:.55,d:.55},b))){
     travel=max(0,k-.06);break
    }
   }
   if(!opts.stationary&&d-travel>(opts.reach??1.08))return false
   const duration=({railSlide:2.35,apple:2.86,branch:2.55,slam:2.55,spin:2.02,wipe:1.75,pet:1.78,kick:.94,smash:.83,sit:.14,tag:2.94,draw:1.55,inspect:1.15,brush:1.46})[kind]||.94
-  job={kind,contact,ink:opts.ink,heading,duration,t:0,walk:max(.18,travel/2.95),from:p.angle,x:p.x,z:p.z,
+  job={kind,contact,ink:opts.ink,pose:opts.pose,heading,duration:opts.duration??duration,t:0,walk:max(.18,travel/2.95),from:p.angle,x:p.x,z:p.z,
     dx:dx/d*travel,dz:dz/d*travel,orbit:opts.orbit,npc:opts.npc,end:opts.end,dog:opts.dog,height:point.y??1.22}
   if(opts.npc){
    if(opts.viewTarget)job.frame={prop:opts.viewTarget,end:opts.end,offset:opts.offset}
@@ -100,6 +102,7 @@ export function gestures(p){
   if(!job)return
   const {kind,t:clock,walk,duration,height}=job,t=(clock-walk)/duration
   if(t<=0)return
+  if(job.pose)return job.pose(t)
   const weight=ease(t,0,.24)*(1-ease(t,.79,1))
   const wave=sin(PI*t*6),swing=cos(PI*t*6)
   const hit=ease(t,.21,.48)*(1-ease(t,.49,.79))

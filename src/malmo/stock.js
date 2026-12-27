@@ -12,9 +12,10 @@ export function sales(balance,item,wear){
     if(owned.has(id))return 'owned'
     const {price}=shelf[id]
     if(balance.cash<price)return 'funds'
-    if(id==='gold'&&balance.equipped)return 'full'
+    const spot=id==='gold'&&balance.small?balance.dropPoint():null
+    if(id==='gold'&&!balance.canEquip('pop',spot))return 'full'
     const prop=id==='gold'?item():null
-    if(!balance.spend(price,prop))return 'busy'
+    if(!balance.spend(price,prop,spot,id))return 'busy'
     owned.add(id)
     if(!prop){worn.add(id);wear(id,true)}
     return 'bought'

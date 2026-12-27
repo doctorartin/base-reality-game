@@ -241,21 +241,37 @@ function forearm(skin,s,far,male,hand){
 export function dressOfficer(p,male=false){
   p.g.name='Polis'
   const material=p.distant.material
-  function tailor(joint,make){
+  const jacket=p.trunk.children.find(o=>o.isMesh).material
+  const fabric=jacket.undercoat||jacket
+  function tailor(joint,make,hand=null){
     const draw=joint.children.find(o=>o.isMesh)
     function fit(far){
       joint.detail(far)
       return make(far,draw.geometry)
     }
     const high=fit(false),low=fit(true)
-    draw.material=material
-    joint.detail=far=>{draw.geometry=far?low:high}
+    if(fabric.brFinish){
+      const {position,color}=high.attributes
+      const uv=new T.BufferAttribute(new Float32Array(position.count*2),2)
+      for(let j=0;j<position.count;j++){
+        const x=position.getX(j),y=position.getY(j),z=position.getZ(j)
+        if(color.getX(j)>.25||color.getX(j)>color.getZ(j)*1.24){
+          uv.setXY(j,10/1920,773/896)
+        }else uv.setXY(j,(128+285*(x+.56*z))/1920,(831+87*y+25*z)/896)
+      }
+      high.setAttribute('uv',uv)
+    }
+    hand?.rebindHand?.(high)
+    joint.detail=far=>{
+      draw.material=far?material:fabric
+      draw.geometry=far?low:high
+    }
     joint.detail(false)
   }
   tailor(p.trunk,far=>uniform(p.skin,far,male))
   for(const {s,arm,elbow,hip,knee,foot} of p.limbs){
     tailor(arm,far=>sleeve(p.skin,s,far,male))
-    tailor(elbow,(far,g)=>forearm(p.skin,s,far,male,g))
+    tailor(elbow,(far,g)=>forearm(p.skin,s,far,male,g),p.limbs.find(l=>l.elbow===elbow))
     for(const joint of [hip,knee,foot])tailor(joint,(far,g)=>{
       const {color,position}=g.attributes
       const tint=new T.Color()

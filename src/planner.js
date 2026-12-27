@@ -1,4 +1,4 @@
-import {openStudio,prepareBrowse,drawBrowse} from './creator/studio.js'
+import {openStudio,prepareBrowse,drawBrowse,studioLandings,landmarkPoint} from './creator/studio.js'
 import {classic} from './creator/store.js'
 import {southMap} from './malmo/cartography.js'
 import {stops as southStops} from './malmo/places.js'
@@ -75,10 +75,25 @@ export function planner(scene,spawnHere) {
   const home=districts?geographic([-60,-57]):station
   let badges=[],selected=''
   const proposed={point:null,size:pinPlan.side}
+  const landings=[
+    ...southStops.map(s=>({...s,cityKey:'malmo'})),
+    ...stops.map(s=>({...s,cityKey:'stockholm'})),
+    {...zones[0],ll:geographic(zones[0].spawn),cityKey:'malmo',aliases:['Malmö Central','Centralstation']},
+    // The bundled museum is installed after planner() registers callbacks.
+    ...(exterior?.bundled||exterior?.loaded?[{id:'ebba',label:'Ebbas hus',ll:geographic(exterior.center),spawn:exterior.center,cityKey:'malmo'}]:[])
+  ]
+  studioLandings(landings,async (stop,near)=>{
+    if(stop){
+      if(!landings.includes(stop)||!await spawnHere(...stop.spawn))return false
+      event('spawn',stop.id)
+    }else if(!near?.spots.length||!await spawnHere(...near.spots[0],near))return false
+    if(!picker.hidden)el('resume').click()
+    return true
+  })
   function mark(ll,frame=false){
     const point=ll.map(precision)
-    if(frame){touring=null;go(point,.23)}
-    proposed.point=point;proposed.size=pinPlan.side
+    if(frame){touring=null;cancel();edit();view.go(point,Math.max(.23,proposed.size*1.65/280))}
+    proposed.point=point
     refresh()
   }
   function visiblePin(){
@@ -94,6 +109,13 @@ export function planner(scene,spawnHere) {
       if(touring&&hypot(center[0]-touring.center[0],center[1]-touring.center[1])>.09)touring=null
       refresh()
     }})
+  }
+  el('expandHere').onclick=()=>{
+    const here=unit.area
+    if(!here?.spawn||picker.hidden)return
+    const target=landings.find(s=>s.id===here.id)
+    mark(target?landmarkPoint(target):here.ll||geographic(here.spawn),true)
+    expand()
   }
   const generateButton=el('generateAreas')
   const expandButton=el('expandMap'),plots=el('plots')
@@ -494,6 +516,7 @@ export function planner(scene,spawnHere) {
     if(districts&&addition&&!zone&&area.cityReach)zone=zones.find(z=>z.id===area.id)||zones[1]
     selected=area.stock||area.malmo?area.id:zone?.id||''
     unit.select(area)
+    el('expandHere').hidden=classic||!area.spawn
     const destination=area.stock||area.malmo?area.id:zone?.id==='post'?postal:zone?.id||(area.wholeBlock?'ebba':area.cityReach?area.id||postal:'core')
     const invite=el('invite')
     invite.hidden=!area.spawn||!area.stock&&!area.malmo&&!shared(destination)&&!['core','ebba'].includes(destination)

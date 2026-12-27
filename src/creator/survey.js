@@ -3,8 +3,9 @@
 // implies that another building, lane or activity is permitted there.
 import {local,project} from './site.js'
 import {roundMetric} from './reference.js'
-import {clipContours,rectLoop,featureKey,signed} from './contours.js'
-import {houseBox,laneBox,conflict,installed,streetBox,threshold,touches} from './contract.js'
+import {edges,relation,joinedWalls,intersect} from './block-geometry.js'
+import {clipContours,rectLoop,featureKey,signed,bounds2,apart} from './contours.js'
+import {edgeDistance,houseBox,laneBox,conflict,installed,streetBox,threshold,touches} from './contract.js'
 const {abs,hypot,max,min}=Math
 
 function clean(ring){
@@ -24,13 +25,35 @@ export function identify(site,row,points){
   const where=row.lonLat||points.map(p=>site.geo?project(site.geo,p):p)
   return featureKey(row.geometry==='building outline'?'b':row.geometry==='street centreline'?'s':'f',where)
 }
+// Move only the clip boundary, never the source geometry. For a concave
+// turn both inward normals still meet on its interior side. Self-crossing
+// slivers are dropped by the same checker used for uploaded packages.
+const margins=new WeakMap()
+function margin(ring){
+  if(margins.has(ring))return margins.get(ring)
+  const normals=ring.map(([x,z],i)=>{
+    const [u,v]=ring[(i+1)%ring.length],d=hypot(u-x,v-z)
+    return [(z-v)/d,(u-x)/d]
+  })
+  const inner=ring.map(([x,z],i)=>{
+    const [a,b]=normals.at(i-1),[u,v]=normals[i],f=.23/max(.09,1+a*u+b*v)
+    return [x+f*(a+u),z+f*(b+v)]
+  })
+  margins.set(ring,inner)
+  return inner
+}
 export function contours(site,row,path){
   const holes=row.holes||row.innerLonLat?.map(h=>h.map(p=>local(site.geo,p)))||[]
   const tracks=[path,...holes]
   // Cap the intersection work separately from content limits. Keeping the
   // raw evidence is more useful than silently dropping a large structure.
   if(tracks.reduce((d,r)=>d+r.length,0)>512)return null
-  return clipContours(tracks,rectLoop(site.bounds.map(n=>n-Math.sign(n)*.23)))
+  if(site.outline&&row.geometry==='building outline'){
+    const within=relation(site.outline,{ring:path,edges:edges(path),box:bounds2(path)})
+    if(within===2)return [tracks]
+    if(within===0)return []
+  }
+  return clipContours(tracks,site.outline?margin(site.outline):rectLoop(site.bounds.map(n=>n-Math.sign(n)*.23)))
 }
 export function occupation(part,paths,info){
   let solid=part
@@ -59,6 +82,40 @@ export function occupation(part,paths,info){
     return
   }
   return {ring,...(holes.length?{holes}:{}),over}
+}
+// Generalised adjoining outlines from one survey sometimes occupy the
+// same ground. Retain their true combined silhouette and source identities
+// rather than discarding every second house as an overlap.
+function coalesce(rows){
+  const parts=q=>[q.shell.ring,...q.shell.holes||[]]
+  rows.sort((a,b)=>b.rank-a.rank)
+  for(let i=0;i<rows.length;i++){
+    const a=rows[i],s=a.shell
+    let box=bounds2(s.ring)
+    for(let j=i+1;j<rows.length;j++){
+      const b=rows[j],t=b.shell
+      if(apart(box,bounds2(t.ring))||!intersect(s.ring,t.ring).some(r=>signed(r)>.002))continue
+      const union=joinedWalls([parts(a),parts(b)])
+      if(!union)continue
+      const [ring,...holes]=union.map(clean)
+      if(ring.length>96||ring.length<3||holes.some(r=>r.length<3)||holes.length>8)continue
+      s.ring=ring
+      if(holes.length)s.holes=holes
+      else delete s.holes
+      delete s.front
+      a.rank+=b.rank
+      a.over.push(...b.over)
+      ;(a.linked??=[]).push(b.info)
+      a.info.combinedWith=a.linked.map(q=>q.id)
+      b.info.inferred='Overlapping source part. Combined in '+s.id+'. Confirm the party wall and heights.'
+      s.roof='flat'
+      s.levels=max(s.levels,t.levels)
+      s.height=max(s.height||s.levels*3.25,t.height||t.levels*3.25)
+      s.skin||='brick'
+      rows.splice(j,1)
+      box=bounds2(ring);j=i
+    }
+  }
 }
 export function plannedHouses(site,map,paths,coverage){
   const records=[],rows=[],skipped=[],ids=new Set()
@@ -115,6 +172,7 @@ export function plannedHouses(site,map,paths,coverage){
       const limit=site.bounds[2]-.24
       const front=ring.map((_,k)=>k).filter(k=>{
         const [x,z]=ring[k],[u,v]=ring[(k+1)%ring.length]
+        if(site.outline)return edgeDistance(site.outline,(x+u)/2,(z+v)/2)>.245
         return !(abs(x-u)<.002&&abs(x)>limit||abs(z-v)<.002&&abs(z)>limit)
       })
       if(front.length&&front.length<ring.length)shell.front=front
@@ -122,6 +180,7 @@ export function plannedHouses(site,map,paths,coverage){
     }
   }
   coverage.inventory=records
+  if(site.outline)coalesce(rows)
   return {rows:rows.sort((a,b)=>b.rank-a.rank),skipped,outlines}
 }
 

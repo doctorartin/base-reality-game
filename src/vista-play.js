@@ -4,34 +4,64 @@ import {vistaReach} from './motion.js'
 // Pick the first rendered costume triangle beneath the centre of the arcade lens.
 // Nothing in this layer selects a nearby actor or steers the camera.
 export function vistaPlay(outside){
-  const ray=new T.Raycaster(),centre=new T.Vector2(),events=[],hidden=new Set()
+  const ray=new T.Raycaster(),centre=new T.Vector2(),torso=new T.Vector3(),events=[],hidden=new Set()
   const fleck=new T.IcosahedronGeometry(.034,0),red=new T.MeshBasicMaterial({color:0xc83648})
-  function pick(camera,range=vistaReach,actorsOnly=false){
-    ray.setFromCamera(centre,camera);ray.far=range
+  function surface(p){
+    p.g.updateWorldMatrix(true,true)
+    const meshes=[]
+    p.body.traverseVisible(o=>{if(o.isMesh&&o.name!=='Focus contour')meshes.push(o)})
+    const hit=ray.intersectObjects(meshes,false)[0]
+    return hit&&{...hit,p}
+  }
+  // Focus has already passed normal reach and obstruction checks. Use the
+  // actual tapped triangle when possible, otherwise the ordinary centre hit.
+  function focused(p,origin,target,camera,screen){
+    ray.far=Infinity
+    if(screen){
+      ray.setFromCamera(screen,camera)
+      const tapped=surface(p)
+      if(tapped)return describe(tapped)
+    }
+    ray.set(origin,torso.subVectors(target,origin).normalize())
+    const hit=surface(p)
+    return hit?describe(hit):{p,at:target.clone(),direction:ray.ray.direction.clone()}
+  }
+  function pick(camera,range=vistaReach,actorsOnly=false,direction=null){
+    if(direction)ray.set(camera.position,direction)
+    else ray.setFromCamera(centre,camera)
+    ray.far=range
     let best=null
     for(const p of outside.people){
       if(!p.g.visible||p.action==='fall'||p.action==='down')continue
-      const meshes=[]
-      p.body.traverseVisible(o=>{if(o.isMesh&&o.name!=='Focus contour')meshes.push(o)})
-      const hit=ray.intersectObjects(meshes,false)[0]
-      if(hit&&(!best||hit.distance<best.distance))best={...hit,p}
+      // Automatic fire can revisit this ray several times a second. Only
+      // update and intersect the rigs close enough to touch its centre.
+      torso.copy(p.g.position);torso.y+=.92
+      if(ray.ray.distanceSqToPoint(torso)>1.55**2)continue
+      const hit=surface(p)
+      if(hit&&(!best||hit.distance<best.distance))best=hit
     }
     if(!best)return null
-    if(outside.malmo?.group.visible&&camera.position.y>3.5){
-      const p=best.point
-      if(!outside.malmo.nav.sight(camera.position,p,p.y))return null
-    }
+    // Actor-only picks feed arcade.spark, which tests the actual rendered
+    // walls, slabs, props and vehicles up to the nearest costume triangle.
+    // A broad navigation footprint can mask a clear ray past a roof edge.
     if(!actorsOnly){
-    ray.far=best.distance-.025
-    const front=[]
-    outside.block.traverseVisible(o=>{if(o.isMesh&&o.material.visible)front.push(o)})
-    for(const vehicle of outside.fleet||[])if(vehicle.mesh.visible)vehicle.mesh.traverseVisible(o=>{if(o.isMesh)front.push(o)})
-    if(ray.intersectObjects(front,false).length)return null
+      if(outside.malmo?.group.visible&&camera.position.y>3.5&&
+        !outside.malmo.nav.sight(camera.position,best.point,best.point.y))return null
+      ray.far=best.distance-.025
+      const front=[]
+      outside.block.traverseVisible(o=>{if(o.isMesh&&o.material.visible)front.push(o)})
+      for(const vehicle of outside.fleet||[])if(vehicle.mesh.visible)vehicle.mesh.traverseVisible(o=>{if(o.isMesh)front.push(o)})
+      if(ray.intersectObjects(front,false).length)return null
     }
+    return describe(best)
+  }
+  function describe(best){
     const p=best.p,parts=[p.head,...p.limbs.flatMap(l=>[l.hip,l.arm])].filter(Boolean)
     let piece=null
     for(let n=best.object;n&&n!==p.body;n=n.parent)if(parts.includes(n)){piece=n;break}
-    return {p,piece,at:best.point}
+    const normal=best.face.normal.clone().applyNormalMatrix(new T.Matrix3().getNormalMatrix(best.object.matrixWorld))
+    if(normal.dot(ray.ray.direction)>0)normal.negate()
+    return {p,piece,at:best.point,host:best.object,normal,direction:ray.ray.direction.clone()}
   }
   function hit({p,piece,at},angle=.5,scatter=false){
     const group=new T.Group()
@@ -86,5 +116,5 @@ export function vistaPlay(outside){
       hit({p,piece,at},p.angle+i*Math.PI*2/parts.length,true)
     }
   }
-  return {pick,hit,scatter,update,reset(){for(const piece of hidden)piece.visible=true;hidden.clear();for(const e of events)clear(e);events.length=0}}
+  return {pick,focused,hit,scatter,update,reset(){for(const piece of hidden)piece.visible=true;hidden.clear();for(const e of events)clear(e);events.length=0}}
 }

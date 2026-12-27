@@ -11,6 +11,7 @@ const {min,max,round}=Math
 const black=0x343432,cream=0xe7d9bb,slate=0x67696a,wood=0x82705b
 export function railing(b,f,u,y,w,near,paint=black,d=.857){
   f.box(u,y-.069,w,.15,d+.087,0xc3b7a3,d*.5,A.concrete,2,true)
+  b.balcony?.(f,u,y-.069+.15/2,w,d,y+.893+.071)
   const l=u-w/2
   f.panel(l,y+.893,w,.071,paint,d)
   f.panel(l,y+.161,w,.056,paint,d)

@@ -1,5 +1,6 @@
 // The upload supplies dimensions and placements only. This module binds
 // them to the same drawing routines and actor factory used by Malmö.
+import {captureBalconies} from '../rooms/balconies.js'
 import * as T from 'three'
 import {entry} from '../entrances.js'
 import {actor} from '../people.js'
@@ -9,26 +10,14 @@ import {elevation} from '../malmo/detail.js'
 import {streetDoor} from '../malmo/addresses.js'
 import {landing} from '../malmo/roofs.js'
 import {stream} from '../malmo/streetcraft.js'
-import {Batch,bounds,oval} from '../stockholm/geometry.js'
-import {styles,threshold,glazedWidth} from './contract.js'
+import {Batch,oval} from '../stockholm/geometry.js'
+import {threshold,glazedWidth,localDoorSlot} from './contract.js'
 import {local} from './site.js'
+import {districtHouse} from './house.js'
+export {districtHouse}
 import {routes,paintEnvelope} from './decks.js'
 
 const {sin,cos,PI}=Math
-const idOf=wall=>({brick:1,lime:2,ochre:0,timber:11})[wall]
-export function districtHouse(home,i){
-  const raw=home.ring,n=raw.length
-  const reverse=raw.reduce((s,[x,z],k)=>{const [a,b]=raw[(k+1)%n];return s+x*b-z*a},0)<0
-  const ring=reverse?raw.slice().reverse():raw
-  const [l,t,r,d]=bounds(ring),x=(l+r)/2,z=(t+d)/2
-  const floors=home.levels||1,open=ring.map((_,k)=>k)
-  const front=home.front?.map(j=>reverse?(2*n-j-2)%n:j)||open
-  const rise=home.rise??(n===4&&home.roof!=='flat'?Math.min(2.45,.27*Math.min(d-t,r-l)):0)
-  const hip=rise?[[ring.map(([a,b])=>[x+(a-x)*.46,z+(b-z)*.46])]]:[]
-  return {id:home.seed||143+37*i,style:home.style?styles.indexOf(home.style):idOf(home.wall),
-    name:home.name||'',h:home.height||3.65+(floors-1)*3.15,floors,rise,hip,
-    x,z,l,t,r,d,ring,poly:[ring,...home.holes||[]],base:0,open,front,upper:{},plates:{},shops:[],bound:true}
-}
 // The same language as the paired glass doors at Sergels torg. A
 // stainless sill, luminous transom, dark reveals and safety markings
 // distinguish the usable bay even when the approach has no sign.
@@ -59,6 +48,7 @@ export function frontages(b,site,pkg,group,world){
   const access=pkg.street.version===3?routes(b,site,pkg.street,world,group.rotation.y):null
   for(const [i,q] of houses.entries()){
     const home=homes[i]
+    captureBalconies(b,home,group,group,world)
     if(home.tint)q.appearance.wall=parseInt(home.tint.slice(1),16)
     if(home.roof==='clay')Object.assign(q.appearance,{roofTile:A.pantile,cover:0xf0d6b9})
     else if(home.roof==='zinc')Object.assign(q.appearance,{roofTile:A.cast,cover:0xa7acad})
@@ -74,10 +64,11 @@ export function frontages(b,site,pkg,group,world){
         parseInt(f.back.slice(1),16),angle)
       b.sign(x+.242*nx,f.bottom,z+.242*nz,f.width,f.size,angle,f.text,f.back,f.ink,'bold',39)
     }
-    for(const [k,{x,z,angle,nx,nz,size,glazed}] of q.openings.entries()){
+    for(const [k,{x,z,angle,nx,nz,size,glazed,edge}] of q.openings.entries()){
       // Draw an off-bay entrance at its measured position. Every opening,
       // including doors painted by the native façade, gets a checked target.
-      const pad=size?.04:.16,[width,h]=size||[glazed||1.28,Math.min(glazed?2.68:2.58,q.h-.24)]
+      const lintel=q.windows?.[edge]?q.h/q.floors:q.h
+      const pad=size?.04:.16,[width,h]=size||[glazed||1.28,Math.min(glazed?2.68:2.58,lintel-.24)]
       if(!size){
         const f=elevation(b,[x-nz+nx*pad,z+nx+nz*pad],[x+nz+nx*pad,z-nx+nz*pad])
         if(glazed)glassDoor(f,width,h)
@@ -86,9 +77,9 @@ export function frontages(b,site,pkg,group,world){
       const [X,Z]=world(x+nx*pad,z+nz*pad)
       const a=angle+group.rotation.y
       const d=entry(q.name||pkg.name,X,Z,sin(a),cos(a),width,h,.19,.03)
-      d.slot='place.'+i+'.'+k+'.'+site.mark.join('.')
+      d.slot=localDoorSlot(site,i,k)
       d.district=q
-      d.placeRoof=home.terrace?()=>access(i,q.openings[k]):()=>landing(d,scene)
+      d.placeRoof=home.occupancy?.roof===false?()=>null:home.terrace?()=>access(i,q.openings[k]):()=>landing(d,scene)
       doors.push(d)
     }
   }
@@ -108,7 +99,7 @@ export function installWalkers(asset,outside){
     const [x,z]=asset.world(o.x,o.z)
     const p=actor(outside.scene,o.outfit??[9,2,7,10][people.length],x,z,asset.angle+o.turn*PI/180)
     p.additional=true;p.placeActor=asset
-    p.streetClear=(u,v)=>asset.clear(u,v)===true
+    p.streetClear=(u,v)=>asset.roomStep?.(u,v,p.x,p.z)??(asset.clear(u,v)===true)
     if(o.to){
       const [u,v]=asset.world(...o.to)
       p.track=[{x,z},{x:u,z:v}];p.dest=1;p.walkSpeed=1.12

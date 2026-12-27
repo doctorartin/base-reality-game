@@ -1,3 +1,5 @@
+import {fieldPose} from '../central/field-motion.js'
+import {observe,expressionPose,react} from '../human/state.js'
 import {actor,pose} from '../people.js'
 import {action,choice} from '../interaction.js'
 import {from} from '../stockholm/geometry.js'
@@ -44,7 +46,7 @@ function display(el,list,balance,update,release){
       case 'bought':
         return refresh((id==='gold'?'Equipped ':'Wearing ')+name+' · '+money(price)+' spent.')
       case 'funds':return refresh('Need '+money(price-balance.cash)+' more for the '+name+'.',true)
-      case 'full':return refresh('Drop your held item before buying the handgun.',true)
+      case 'full':return refresh('Make room nearby to drop your small item.',true)
       case 'owned':return refresh('Already purchased.')
       default:return refresh('Finish your current action first.',true)
     }
@@ -77,6 +79,7 @@ export function market(scene,player,balance,props,el,release,update){
     dealer=actor(scene,13,behind.x,behind.z,angle)
     const hat=cap()
     hat.position.set(0,.122,-.006)
+    dealer.staff=true
     dealer.head.add(hat)
     sling(dealer)
     dealer.g.name='Stortorget · vendor'
@@ -108,17 +111,25 @@ export function market(scene,player,balance,props,el,release,update){
     const faced=d<6.12&&abs(turn)<1.76
     dealer.t=t
     dealer.angle=angle+(faced?turn*.138:.046*sin(t*.71))
+    dealer.detail(d>9,d<13)
+    if(faced&&!dealer.mind.near&&dealer.mind.clock-dealer.mind.lastVisit>5&&d<3.6)
+      react(dealer,'greet',1.45,player.x,player.z)
+    observe(dealer,player,d,dt,()=>faced)
     pose(dealer)
-    dealer.head.rotation.y+=faced?.436*turn:.19*sin(t*.713)
-    dealer.head.rotation.x+=faced?.018:.074*cos(t*.841)
+    fieldPose(dealer,dt,d<9)
+    expressionPose(dealer,dt)
+    const stock=faced?.06:Math.max(0,sin(.873*t))**2
+    dealer.trunk.rotation.x+=.22*stock
+    dealer.trunk.rotation.y+=.16*stock*sin(t*2.1)
+    dealer.head.rotation.x+=stock*.24
     const arm=dealer.limbs[1]
-    arm.arm.rotation.x-=.254
-    arm.elbow.rotation.x-=.521+.211*sin(t*2.7)
-    arm.elbow.rotation.z+=.073
+    arm.arm.rotation.x-=.453+.39*stock
+    arm.elbow.rotation.x-=.414+.216*sin(t*2.7)+.21*stock
+    arm.elbow.rotation.z+=.073+.25*stock*sin(2*t)
   }
   return {
     select,menu,tick,get mesh(){return table},get open(){return panel.open},
     show(){if(nearby()&&!panel.open)panel.show()},
-    reset(){panel.reset()}
+    reset(){panel.reset();if(dealer){dealer.mind.lastVisit=-20;dealer.mind.near=false}}
   }
 }

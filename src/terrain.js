@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {railIndex} from './parapets.js'
 const {abs,hypot,min,max,floor}=Math
 
 // Index the actual world triangles, irrespective of how a package batched
@@ -6,9 +7,10 @@ const {abs,hypot,min,max,floor}=Math
 export function terrain(block,boxes=[]){
  const bins=new Map(),a=new T.Vector3(),b=a.clone(),c=a.clone(),p=a.clone()
  const cell=x=>floor(x/4),key=(i,j)=>i*100000+j
+ const rails=railIndex()
  let dirty=true
  function build(){
-  bins.clear();dirty=false
+  bins.clear();rails.clear();dirty=false
   // Movable props have their own collision proxies. Indexing the baked
   // triangles as well would leave a ghost barrier when a prop is removed.
   const movable=new Map()
@@ -35,6 +37,8 @@ export function terrain(block,boxes=[]){
     const l=min(a.x,b.x,c.x),r=max(a.x,b.x,c.x),t=min(a.z,b.z,c.z),d=max(a.z,b.z,c.z)
     const flat=hi-lo<.018
     const fine=o.userData.packageSurface
+    if(flat&&hi>1.91&&max(r-l,d-t)>.39&&(b.x-a.x)*(c.z-a.z)-(c.x-a.x)*(b.z-a.z)<0)
+      rails.cap(a,b,c,hi)
     if(!fine&&(flat?(min(r-l,d-t)<.23||abs((b.x-a.x)*(c.z-a.z)-(c.x-a.x)*(b.z-a.z))<.105):
       (hi-lo<.2||max(r-l,d-t)<.43)))continue
     const tri=new T.Triangle(a.clone(),b.clone(),c.clone())
@@ -199,5 +203,9 @@ export function terrain(block,boxes=[]){
   }
   if(limit<length)ray.at(limit,camera)
  }
- return {unstick,protect,height,solid,ledge,roofAt,tread,room,climb,invalidate(){dirty=true}}
+ function rail(p,ux,uz,reach){
+  if(dirty)build()
+  return rails.hit(p,ux,uz,reach)
+ }
+ return {unstick,protect,height,solid,ledge,roofAt,tread,room,climb,rail,invalidate(){dirty=true}}
 }

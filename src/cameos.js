@@ -175,8 +175,7 @@ export function prizes(outside,player,wallet,notify,update){
        item.rotation.y=d.t*1.6
        if(canCollect&&d.t>1.3&&Math.abs((player.level||0)-d.level)<1.4&&Math.hypot(player.x-item.position.x,player.z-item.position.z)<1.65){
          d.claimed=true;item.removeFromParent()
-         wallet.reward(d.amount);update()
-         notify('+$1,000,000',2600)
+         wallet.reward(d.amount,'legacy-case');update()
        }
      }
    }

@@ -1,14 +1,44 @@
 # Base Reality
 
-The first playable area is Malmö Junction. The hosted loading artwork is separate from the MIT-licensed code and excluded from this source distribution. Local builds show the game title and live loading status in its place.
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V49 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
-[**Play Base Reality**](https://malmo-junction.claynoodle64.chatgpt.site/) · [**Add a block**](CONTRIBUTING.md) · [Download the source](https://malmo-junction.claynoodle64.chatgpt.site/source.zip)
+Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-Explore Stockholm from Sergels torg, walk Malmö's streets, climb onto a roof or take a bus through the city. Players build new sections of the same map. For ages 18+ due to fictional violence.
+## Production V49 · Buildings and rooftops
+
+Break through a wall to see the rooms and floors behind it. In a lift, tap once for the roof or double-tap to choose a floor. A full run lets you climb a reachable rail. Release and move again to cross it. See the [building guide](docs/interiors.md) for more on hatches, grapples and rooftops.
+
+This is the public source repository. The [release record](PUBLIC-RELEASE.json) identifies the deployed commit and exact ZIP. The [original Malmö Junction address](https://malmo-junction.claynoodle64.chatgpt.site/) also serves the game. Local builds use a title and progress display in place of the separately hosted loading artwork.
+
+## Quick start
+
+Use Node.js 24, Python 3, and a POSIX shell with both `python` and `python3` available.
+
+```sh
+npm ci
+npm run build
+npm run dev
+```
+
+Open [localhost](http://localhost:4173/). The development server uses temporary storage. It includes no live credentials or player records. Stop it with Ctrl+C. See [local checks](CONTRIBUTING.md#local-checks) for the test commands.
+
+On desktop, move with **W A S D** and drag to look. On touchscreens, drag on the left to move and on the right to look. **?** opens Help. The minimap opens Map.
+
+## Add a street or an interior
+
+Open [Map in the game](https://playbasereality.com/). Select a place, check the boundary or entrance and download the Builder Kit. Give the ZIP alone to Astra in Persistent Mode. Upload the returned `.br.json` unchanged to play a private draft. Sign in only to publish. [Follow the contribution guide](CONTRIBUTING.md#add-a-place).
+
+The installed game resolves named materials, native building plans, residents, vehicles and actions. New street kits support formed panels, mapped building contours, linked terraces and native interactive furnishings. A kit includes reviewed read-only source and verified offline client bytes from the same release. The building assistant can use `python3 preflight.py`, `node finish.mjs` and `python3 view-draft.py --navigation` in the extracted ZIP with Playwright, Chromium and WebGL 2. Compare the rendered result to permitted sources and check movement and actions. Report missing evidence separately. The creator does not need these tools on their phone.
+
+## Street play · Push 8B
+
+Look for shop signs and activity flags on the minimap, or tap the map to find one further away. Try swimming from a ladder, loading a crate with a forklift and starting a course with borrowed equipment. Tap the avatar or press Q to cycle equipment. Guest play is free. An optional profile saves cash, karma and the two equipment slots.
+
+See [playtest and commands](docs/push8b.md) and [activity checks](docs/activity-routes.md). The optional place/3 play layer uses the shared catalogue in `PLAY.json`. Earlier packages remain supported.
 
 ## V32 · Central Stockholm
 
-[Start at Sergels torg](https://malmo-junction.claynoodle64.chatgpt.site/?area=STO-SERGELS-TORG) or open the map, tap **Stockholm** and choose **Spawn here**. **Browse world** lists 30 Stockholm landings when viewing the city. Try the steps down to Plattan, the view from Soltrappan and the bike beside Slussbron. At Katarinahissen the button above the actions menu takes you between the two levels.
+[Start at Sergels torg](https://playbasereality.com/?area=STO-SERGELS-TORG) or open the map, tap **Stockholm** and choose **Spawn here**. **Browse world** lists 30 Stockholm landings when viewing the city. Try the steps down to Plattan, the view from Soltrappan and the bike beside Slussbron. At Katarinahissen the button above the actions menu takes you between the two levels.
 
 [Stockholm field guide, credits and build notes](STOCKHOLM.md) covers the street network, playable levels, limits and map data. The original seven Stockholm Builder Kit IDs and 255 later projects remain available.
 
@@ -18,37 +48,11 @@ The station frontage uses baked lighting and a daylight sky with a lower horizon
 
 ## V30 · The player and the street
 
-The default player and the profile preview share the creator-inspired curly-haired avatar and the chosen backpack. The three guests use the same detailed facial rig as the residents. The derived character artwork is separate from the MIT code license. Original reference photos are excluded. Street and room exporters include the V30 character profile. Older compatible packages inherit the current runtime rig.
+The default player and the profile preview share the creator-inspired curly-haired avatar and the chosen backpack. The three guests use the same detailed facial rig as the residents. The derived character artwork is separate from the MIT code license. Original reference photos are excluded. Street and room exporters include the V30 character profile. Older compatible packages inherit the current runtime rig. See [people and the shared rig](docs/characters.md) for street placement, character roles, simulation limits and licensing.
 
 ## Close inspection
 
 Pinch out on the right with empty hands to shade your eyes and look into the distance. Aim at the door itself to see the entrance frame. Move within reach. Left click or tap to enter. Right click or double-tap to edit the room. Nearby pedestrians keep their detailed faces while the crowd switches to lighter meshes under sustained frame pressure.
-
-## How to add your city
-
-In the [Push 5 guest preview](https://base-reality-first-three.claynoodle64.chatgpt.site/) open **Map → Expand the map**. Adjust the pin, confirm the footprint and choose a build type. Give Astra Persistent the ZIP alone. Upload its single unchanged `place.br.json` to play privately. Get a fresh ZIP for the current tools. Existing supported returns still open. Publishing needs a profile. [The guide](CONTRIBUTING.md) separates this preview from the older production flow.
-
-The installed game resolves named materials, native building plans, residents, vehicles and actions. New street kits support formed panels, mapped building contours, linked terraces and native interactive furnishings. A kit includes reviewed read-only source and verified offline client bytes from the same release. The building assistant can use `python3 preflight.py`, `node finish.mjs` and `python3 view-draft.py --navigation` in the extracted ZIP with Playwright, Chromium and WebGL 2. Compare the rendered result to permitted sources and check movement and actions. Report missing evidence separately. The creator does not need these tools on their phone.
-
-On desktop, move with **W A S D** and drag the mouse to look. On touchscreens, drag on the left to move and on the right to look. **?** opens Help. [Map and controls checkpoint](DISCOVERY.md) covers the Stockholm baseline, design choices, checks and open questions for this preview.
-
-## Release queue
-
-Build and test each candidate, push its clean commit and save the matching Sites version before promotion. Check the current deployment and recent Worker logs again before publishing. Leave the version queued only while a block or artwork upload is in progress. Completed request logs give a best-effort check and cannot exclude an upload racing with deployment. Promote only the reviewed version. Keep old package readers and API routes working. An open game stays on the loaded bundle until the player reloads or returns. The guide shows the most recent pending version.
-
-Visible v26 and later tabs check /session-active every 75 seconds with cookies and referrers omitted. It returns the build version without a database write. Players already in a game can keep playing during publication. Older clients, offline tabs and suspended phones can be silent.
-
-## Quick start
-
-Use Node.js 24 and Python 3 in a POSIX shell with `python` and `python3` on your path.
-
-```sh
-npm ci
-npm run build
-npm run dev
-```
-
-Open http://localhost:4173. The local server uses in-memory storage and guest mode. No live credentials or player data are included. Stop it with Ctrl+C. Run `npm test` for regression checks and `npm run test:launch` for a repeatable 24-visitor simulation. These exercise the bundled game and Worker locally. Check graphics on a real WebGL device separately.
 
 ## License and credits
 
@@ -56,7 +60,7 @@ Original program code and documentation are available under the [MIT license](LI
 
 The signed-in owner can publish a replacement landscape and portrait image together from the dashboard. The browser converts both to WebP and sends a single update. The public game downloads only the matching orientation.
 
-## Release notes
+## Earlier release notes
 
 v28.0.0 adds slow camera selection, empty-handed shoulder inspection and left-side tap-to-fire during a right-side drag. Lamp heads, traffic lenses, shelter glass and vehicle windows react separately. Window cracks are local impact decals. The new resident sheet uses original synthetic faces of fictional adults. The Build Kit writes the updated street detail profile and still imports older streets.
 
@@ -72,7 +76,7 @@ v25.0.0 introduces Base Reality, a visual touch guide, live loading feedback and
 
 V24 connects additional entrances and intercoms, separates traffic and patrols, and animates boarding. The launch update adds conditional downloads and enforces the five-build limit during simultaneous submissions. The production dashboard stays owner-only. Original district coordinates are preserved when neighboring areas load together.
 
-## Contributing original art
+## Earlier parcel kits and original art (historical)
 
 Use the latest full street or interior kit, attach permitted reference photos or stills, and explicitly confirm the last batch before authoring. The Python exporter checks the local photo review record. It cannot independently verify an external conversation. No reference images or review logs enter the package.
 
@@ -82,7 +86,7 @@ The kit's ART.md describes the authoring format. Every new full export requires 
 
 Malmö C and Ebbas hus are built in. Neptunigatan joins the station at the original road and pavement. Ground heights, route access, collision bounds, vehicles and population remain under game control. The original station glass hall is part of the base scene. Mapped district packages join neighboring areas in the same city coordinate system. Rundelen connects directly to the live museum when built. Unpublished uploads and room layouts last until reload.
 
-Interior artwork fits an 8 m by 6 m lobby. Leave the entrance aisle and landing clear. Face interactive artwork to see its available actions. Lifts and stairs are offered when a flat roof surface has sufficient clear space. Walk freely on the deck or step off the edge. At the hatch, follow the return hint to reach the lobby. Falls up to 3.55 m cap health at 10. Higher falls take health to zero. Vista uses the center of the arcade view and does not highlight actors. Spread two fingers on the right to open the scope and pinch to close it.
+Buildings with generated layouts use their own floor plans, lift stops and roof routes. Authored interiors preserve their own paths. See [entrances and game interiors](docs/creator-occupancy.md) for floor support, doors and interaction behavior.
 
 ## Malmö map data
 
@@ -93,13 +97,9 @@ Interior artwork fits an 8 m by 6 m lobby. Leave the entrance aisle and landing 
 
 The additional 1,245 projects include 1,032 simplified mapped footprints and 213 survey areas where a contributor must verify a whole building on land. The survey importer and exporter both check the street boundary. The street-based map avoids the reserved station and quay, the canal routes, and the museum. It does not cover every parcel. At regional scale a single city marker replaces the local layer.
 
-## Community and owner access
+## Hosted and local play
 
-Deploy the Worker under Sites with DB and BUCKET bindings. The build uses the site owner's email digest for the administrator check. Only trust authentication headers from the Sites gateway. The /admin page reads private data through owner-only endpoints. The default Neptunigatan package stays active unless removed from the dashboard. Signed-in players can publish validated district uploads after preview. Shared areas are playable immediately, and the dashboard controls verification and removal. Share links target public places only. Interior designs and surface tests remain private to the tab.
-
-Player handles and packages are public. Profiles and XP use a hash of the Sites account ID. Daily analytics use a random browser identifier stored locally and hashed on the server. Daily counts and conversion steps use UTC. The funnel counts browsers with all preceding events during the period regardless of order. Native sharing reports a handoff, clipboard copies are separate, and referred sessions count visits via a friend link. No contacts or message contents are collected.
-
-Visible gameplay sends a presence signal every 30 seconds. Live counts deduplicate browsers seen in the last 75 seconds. Active time counts 15-second intervals with input in the last 15 seconds. Multiple tabs can contribute active time. Feature reports fire once per page load. Health reports contain only build, orientation, game mode, issue category and an optional script line and column. They are throttled per category for a minute. A stalled or terminated browser may be unable to report. Use the dashboard to identify patterns, not as a definitive crash count.
+The local game runs in guest mode with temporary storage. Published places and accounts live on the hosted service. Use rights-cleared fixtures for testing and keep player records out of forks. Hosting the game requires separate configuration. See [the release notes](PUBLIC-RELEASE.md) for the boundary between source and deployed data.
 
 ## V17 map coverage and local testing
 

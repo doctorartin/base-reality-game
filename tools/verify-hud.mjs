@@ -1,0 +1,208 @@
+// Run with node tools/verify-hud.mjs. Feed the actual pointer handlers,
+// teaching clock and flight logic. No GPU, account or wall-clock sleeps.
+import assert from 'node:assert/strict'
+import {PerspectiveCamera} from 'three'
+import {lessonKey,lessons} from '../src/teaching.js'
+import {controls} from '../src/controls.js'
+import {wallet} from '../src/wallet.js'
+import {statFeedback} from '../src/stat-feedback.js'
+
+let stored=null
+const storage={getItem:k=>k===lessonKey?stored:null,setItem(k,v){assert.equal(k,lessonKey);stored=v}}
+const guide=lessons(storage)
+const context={touch:true,ready:true,zoom:true,drive:false,aim:false,held:false}
+const see=(dt=0,props={})=>guide.tick(dt,{...context,...props})
+assert.equal(see(),1)
+assert.equal(see(9,{held:true}),1)
+assert.equal(see(0),0)
+assert.equal(see(12),1)
+assert.equal(stored,null)
+const touched=lessons(storage)
+assert.equal(touched.tick(0,context),1)
+touched.activate()
+assert.equal(touched.tick(.1,context),3)
+assert.equal(touched.progress.walk,0)
+assert.equal(stored,null)
+
+let clock=0,car=false,lens=0,overview=0,focus=null,actions=[]
+const view={setPointerCapture(){}}
+const api=controls(view,{cue:guide,paused:()=>false,driving:()=>car,aim(){},look(){},
+  offer:()=>focus,act:op=>actions.push(op.id),exit:()=>actions.push('exit'),
+  magnify:d=>{const before=lens;lens=Math.min(1,Math.max(0,lens+d));return ['aim',lens-before]},
+  zoom:d=>{const before=overview;overview=Math.min(1,Math.max(0,overview+d));return ['zoom',overview-before]}})
+Object.assign(globalThis,{innerWidth:390,innerHeight:844})
+const finger=(type,id,x,y)=>view['onpointer'+type]({timeStamp:clock+=25,pointerId:id,clientX:x,clientY:y,pointerType:'touch'})
+const left=()=>finger('down',1,65,620),go=()=>finger('move',1,65,577)
+const right=()=>finger('down',2,283,620),steer=()=>finger('move',2,325,620)
+const upL=()=>finger('up',1,65,577),upR=()=>finger('up',2,325,620)
+function step(d=.22,angle=.06) {
+  const values=api.motion(.05,car)
+  api.applied(d,angle)
+  return values
+}
+function pair(){
+  left();go();step()
+  right();steer()
+  const [x,y]=step()
+  if(car)assert(x>.7&&y>.7)
+  assert.equal(api.gesture.wheel,car)
+  upR();upL()
+}
+
+left();finger('move',1,68,617);step();finger('up',1,68,617)
+left();go();step(0);upL()
+left();go();step();finger('cancel',1,65,577)
+assert.equal(guide.progress.walk,0)
+left();go()
+for(let i=0;i<80;i++)step()
+assert.equal(guide.progress.walk,0)
+assert.equal(see(.05,api.gesture),3)
+upL()
+assert.equal(guide.progress.walk,1)
+assert.equal(see(),3)
+for(let i=0;i<2;i++){left();go();step();upL()}
+assert.equal(see(),2)
+assert.equal(see(2),0)
+assert.equal(see(.1,{held:true,first:true,left:true}),0)
+assert.equal(see(25),2)
+assert.equal(lessons(storage).tick(0,context),0)
+for(let i=0;i<3;i++)pair()
+assert.equal(guide.progress.walkPair,3)
+assert.equal(see(),0)
+car=context.drive=true
+context.zoom=false
+assert.equal(see(),1)
+left();go();step();upL();assert.equal(see(),3)
+for(let i=0;i<3;i++)pair()
+assert.equal(guide.progress.drivePair,3)
+assert.equal(see(35),0)
+const returning=lessons(storage)
+assert.equal(returning.tick(0,context),0)
+assert.equal(returning.tick(0,{...context,drive:false}),0)
+assert.equal(returning.progress.steer,3)
+car=context.drive=false
+console.log('PASS deliberate solo, pair, cancelled, blocked and continuous contacts, periodic cues and reload in both modes')
+
+const onFoot={...context,zoom:true}
+returning.tick(59.99,onFoot)
+assert.equal(returning.tick(0,{...onFoot,aim:true}),0)
+assert.equal(returning.tick(.01,{...onFoot,aim:true}),8)
+assert.equal(returning.tick(.1,onFoot),0)
+assert.equal(returning.tick(14,onFoot),4)
+assert.equal(returning.tick(6,{...onFoot,held:true}),4)
+assert.equal(returning.tick(0,onFoot),0)
+returning.restore()
+assert.equal(lessons(storage).tick(0,context),1)
+assert.equal(lessons({getItem(){throw Error()},setItem(){throw Error()}}).tick(0,context),1)
+console.log('PASS 60 foreground seconds, Aim only where supported, release fade, reset and blocked storage')
+
+focus={target:{},primary:{id:'hug'},alternate:{id:'punch'}}
+function pinch(far,from,to,cancel=false) {
+  const x=far?230:34
+  finger('down',3,x,370)
+  finger('down',4,x+from,370)
+  for(let i=1;i<=5;i++)finger('move',4,x+from+(to-from)*i/5,370)
+  finger(cancel?'cancel':'up',4,x+to,370)
+  finger('up',3,x,370)
+}
+pinch(false,98,94);pinch(true,100,123,true)
+assert.equal(guide.progress.zoom+guide.progress.aim,0)
+for(let i=0;i<3;i++){
+  const [a,b]=i%2?[40,125]:[125,40]
+  pinch(false,a,b)
+  pinch(true,b,a)
+  assert.equal(guide.progress.zoom,i+1)
+  assert.equal(guide.progress.aim,i+1)
+}
+assert.deepEqual(actions,[])
+assert(!api.pinching)
+console.log('PASS pinch jitter and cancellation, zoom and aim in both directions without actions')
+
+assert.equal(guide.tick(0,{...onFoot,aim:true}),0)
+assert.equal(guide.tick(200,{...onFoot,aim:true}),0)
+assert.equal(lessons(storage).progress.aim,3)
+assert.equal(lessons(storage).progress.zoom,3)
+const oldLens=lens,oldOverview=overview
+pinch(true,125,40);pinch(false,40,125)
+assert.equal(guide.progress.zoom,3)
+assert.equal(guide.progress.aim,3)
+assert(lens<oldLens)
+assert(overview<oldOverview)
+
+const icons=new Set(),deltas={},meters={statUpdates:{}}
+const reduced={matches:false}
+const fakeNode=()=>({dataset:{},style:{},setAttribute(){},offsetWidth:38,
+  remove(){icons.delete(this);this.parent?.delete(this)}})
+Object.assign(globalThis,{
+  window:{addEventListener(){}},
+  matchMedia:()=>reduced,
+  getComputedStyle:g=>({fontSize:g.size+'px'}),
+  document:{createElement:fakeNode,body:{append:icon=>icons.add(icon)}}
+})
+for(const [id,glyph,x,size] of [['hp','♥',20,17],['cash','$',70,17],['karma','☯︎',124,19]]){
+  const flashes=deltas[id]=new Set()
+  meters[id]={previousElementSibling:{textContent:glyph,size,getBoundingClientRect:()=>({left:x,top:60,width:16,height:16})},
+    parentElement:{getBoundingClientRect:()=>({left:x}),append:node=>{node.parent=flashes;flashes.add(node)}}}
+}
+const camera=new PerspectiveCamera(65,.5,.05,100)
+camera.position.set(0,1.23,5);camera.updateMatrixWorld()
+const feedback=statFeedback(id=>meters[id],{x:0,z:0},camera)
+const balance={cash:0,karma:0}
+const flash=id=>[...deltas[id]].map(n=>n.textContent)
+const totals=()=>['hp','cash','karma'].map(id=>meters[id].textContent)
+feedback.reset(100,balance)
+const game=wallet(true)
+assert(game.start('claim',{id:'wallet',owner:{},state:'ground'}))
+assert(game.tick(.64))
+Object.assign(balance,{cash:game.cash,karma:game.karma})
+feedback.sync(95,balance);feedback.sync(95,balance)
+assert.equal(icons.size,3)
+const [heart,dollar,yin]=icons,start=heart.style.transform
+for(const icon of icons){
+  const original=meters[icon.dataset.stat].previousElementSibling
+  assert.equal(icon.textContent,original.textContent)
+  assert.equal(icon.style.fontSize,original.size+'px')
+}
+assert.equal(heart.className,'stat-flight')
+assert.equal(dollar.className,'stat-flight gain')
+assert.equal(yin.className,'stat-flight')
+feedback.tick(.18)
+assert.notEqual(heart.style.transform,start)
+assert.deepEqual(totals(),['100','0','0'])
+assert.deepEqual(flash('hp'),[])
+feedback.sync(85,balance)
+feedback.tick(.1799)
+assert.deepEqual(totals(),['100','0','0'])
+feedback.tick(.0002)
+assert.deepEqual(totals(),['95','5','-1'])
+assert.match(heart.style.transform,/translate3d\(28px,68px/)
+assert.deepEqual(flash('hp'),['−5'])
+assert.deepEqual(flash('cash'),['+$5'])
+assert.deepEqual(flash('karma'),['−1'])
+balance.cash+=1000000;balance.karma++
+feedback.sync(93,balance)
+assert([...icons].some(i=>i.dataset.stat==='hp'&&i.className.includes('gain')))
+feedback.tick(.18)
+assert.deepEqual(totals(),['85','5','-1'])
+feedback.tick(.18)
+assert.deepEqual(totals(),['93','1M+','0'])
+assert.deepEqual(flash('hp'),['−5','−10','+8'])
+assert.deepEqual(flash('cash'),['+$5','+$1,000,000'])
+assert.match(meters.statUpdates.textContent,/Karma \+1, total 0/)
+feedback.tick(1)
+assert.equal(icons.size+deltas.hp.size+deltas.cash.size+deltas.karma.size,0)
+feedback.sync(88,balance);feedback.tick(.1)
+feedback.reset(100,{cash:0,karma:0});feedback.tick(1)
+assert.equal(icons.size,0)
+assert.deepEqual(totals(),['100','0','0'])
+assert.deepEqual(flash('hp'),[])
+feedback.sync(90,{cash:125,karma:1})
+reduced.matches=true
+feedback.sync(80,{cash:25,karma:2})
+feedback.tick(.5)
+assert.equal(icons.size,0)
+assert.deepEqual(totals(),['80','25','+2'])
+assert.deepEqual(flash('cash'),['+$125','−$100'])
+assert.deepEqual(flash('hp'),['−10','−10'])
+assert.deepEqual(flash('karma'),['+1','+1'])
+console.log('PASS original glyphs, 360 ms, simultaneous stats, ordered hits, exact cash, healing, reset and reduced motion')

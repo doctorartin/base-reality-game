@@ -1,3 +1,4 @@
+import {lend} from '../human/identity.js'
 // Pedestrian routes are defined in the same east/south frame as the street
 // mesh. Only test the few blocks being visited, and test the registered
 // fixtures too. Reuse the game's people, encounters and distance policy.
@@ -29,7 +30,7 @@ const promenades=[
   [-1455,-445,-1415,-451],[-1412,-444,-1384,-471],
   [-1437,-451,-1460,-469],[-1402,-463,-1385,-482],
 ]
-const types=[9,2,7,10,3,11,6,8,1,4,5]
+const types=[9,2,7,10,3,11,6,8,1,4,12,13,14,15]
 const bin=(x,z)=>floor(x/68)+floor(z/68)*256
 function lines(roads){
   const grid=new Map(),rand=random(10857)
@@ -94,7 +95,25 @@ export function pedestrians(city,outside){
     return {p,track,angle:Math.atan2(track[1].x-p.x,track[1].z-p.z)}
   }
   const available=(p,x,z)=>!p.angry&&!p.action&&!p.bump&&!p.guided&&!p.flee&&
-    !p.outing&&!p.resting&&!p.chat&&!p.cycle&&(p.x-x)**2+(p.z-z)**2>155**2
+    !p.ragdoll&&!p.outing&&!p.resting&&!p.chat&&!p.cycle&&(p.x-x)**2+(p.z-z)**2>155**2
+  const maximum=17,wardrobe=[]
+  // Building a rig and baking four walking poses can each take a frame
+  // on a cold street. Prepare the existing fixed pool behind the loading
+  // screen. Detached models cannot render, collide or accept interactions.
+  let warming
+  function warm(){
+    return warming??=(async()=>{
+      for(let i=0;i<maximum;i++){
+        const a=actor(scene,types[i%types.length],0,0,0,null,i)
+        a.g.removeFromParent()
+        a.distant.removeFromParent()
+        dress(a,i)
+        wardrobe.push(a)
+        if(i%3===2&&globalThis.scheduler?.yield)await globalThis.scheduler.yield()
+      }
+    })()
+  }
+  let lastSlot=-1
   function bind(r,x,z){
     if(r.actor||r.path===null)return
     const path=r.path??=fit(r)
@@ -103,19 +122,27 @@ export function pedestrians(city,outside){
     if(hypot(p.x-x,p.z-z)<6.5||
        pool.some(other=>abs(other.x-p.x)<3&&abs(other.z-p.z)<3)||
        outside.boxes.some(b=>!b.broken&&abs(b.x-p.x)<b.w*.5+.52&&abs(b.z-p.z)<b.d*.5+.52))return
-    let a=pool.find(p=>available(p,x,z))
-    if(a)a.southRoute.actor=null
-    else{
-      if(pool.length>=22)return
-      const outfit=types[pool.length%types.length]
-      a=actor(scene,outfit,p.x,p.z,angle)
-      dress(a,outfit)
+    let a=r.slot==null?null:pool[r.slot]
+    if(r.slot==null)for(let i=1;i<=pool.length;i++){
+      const test=pool[(lastSlot+i)%pool.length]
+      if(!available(test,x,z))continue
+      a??=test
+      if(!test.g.visible){a=test;break}
+    }
+    if(a&&!available(a,x,z))return
+    if(!a){
+      if(pool.length>=maximum)return
+      if(!wardrobe.length)return
+      a=wardrobe.shift()
+      scene.add(a.g,a.distant)
       a.additional=true
-      a.streetClear=(u,v)=>nav.ground(u,v)==null&&nav.safe(u,v,0,.32)
+      a.streetClear=(u,v)=>city.roomStep?.(u,v,a.x,a.z)??(nav.ground(u,v)==null&&nav.safe(u,v,0,.32))
       people.push(a);pool.push(a)
     }
-    a.southRoute=r;r.actor=a
-    a.home=[p.x,p.z,angle];resetActor(a)
+    a.home=[p.x,p.z,angle]
+    lastSlot=pool.indexOf(a)
+    lend(a,r,a.southRoute,lastSlot,resetActor)
+    a.southRoute=r
     a.track=track;a.dest=1;a.walkSpeed=r.speed
     a.warm=false
     a.g.visible=false
@@ -145,7 +172,7 @@ export function pedestrians(city,outside){
     }
     // Never allocate an entire street of articulated rigs in a single frame.
     if(queue.length){
-      if(pool.length>=22&&!pool.some(p=>available(p,x,z)))queue.length=0
+      if(pool.length>=maximum&&!pool.some(p=>available(p,x,z)))queue.length=0
       for(let j=0;j<3&&queue.length;j++)if(bind(queue.pop(),x,z))break
     }
     for(const p of pool){
@@ -163,5 +190,5 @@ export function pedestrians(city,outside){
       stepDistant(p,d*step,dt)
     }
   }
-  return {update,pool,grid}
+  return {update,pool,grid,warm}
 }

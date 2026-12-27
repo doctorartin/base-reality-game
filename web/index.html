@@ -16,8 +16,26 @@
 <div id="loadingScreen" role="status" aria-live="polite">
   <div class="loadingArt"><strong>Base Reality</strong><picture><source media="(orientation: portrait)" srcset="/api/loading?shape=tall"><img src="/api/loading?shape=wide" alt="" fetchpriority="high"></picture></div>
   <div class="loadingTrack"><span id="loadPhase">Loading Malmö Junction…</span></div>
+  <a id="startupCredit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Map data © OpenStreetMap contributors</a>
 </div>
 <svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
+<!-- The same paths are used on the knobs, the action rail and in Help. -->
+<symbol id="steps" viewBox="0 0 32 32" stroke="none" fill="currentColor">
+  <g transform="rotate(-8,10,19)"><path d="M7.1 22c-.9-1.6-1.9-4-1.7-6.7.2-3.1 1.8-5.8 4.3-5.8 2.8 0 4.1 3.3 4.1 6.1 0 2-.7 3.9-1.5 6.1Z"/><path d="M7.4 23.8l5.2-.3c.4 1.5.4 4.7-2.2 4.9-2.5.1-3.1-2.4-3-4.6Z"/></g>
+  <g transform="rotate(9,22,12)"><path d="M19.2 15.6c-.7-1.9-1.5-3.9-1.5-6 0-3.1 1.5-6.3 4.1-6.3s4.3 2.7 4.5 5.9c.2 2.5-.8 5-1.8 6.7Z"/><path d="M19 17.4l5.3.3c.1 1.9-.5 4.6-3 4.5-2.6-.1-2.7-3.1-2.3-4.8Z"/></g>
+</symbol>
+<symbol id="wheel" viewBox="0 0 32 32">
+  <circle cx="16" cy="16" r="13" stroke-width="2.7"/><path stroke-width="1.3" fill="currentColor" fill-rule="evenodd" d="M3 13q13-4 26 0v2c-7.5 0-11.2 4.4-11.7 14h-2.6C14.3 19.4 10.5 15 3 15Zm10.5 3a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0Z"/>
+</symbol>
+<symbol id="pedal" viewBox="0 0 32 32" stroke-width="2.3">
+  <path d="M13.5 4h13L19 28H5.5Z" stroke-width="2.8"/><path d="M12 10h12m-14 6h12M8 22h12"/>
+</symbol>
+<symbol id="tapFinger" viewBox="0 0 32 32"><path d="M13 21 9 10.4c-1-2.6 2.6-4 3.8-1.4l3.4 7.3c.2-2 2.3-2.7 3.8-.9.3-1.5 2.4-1.9 3.4-.3 1-1.2 2.4-.6 3.2.9l1.5 3.2c1.9 4.5-1.3 8-4.6 9.5-3.7 1.6-6.7 1.5-9.4-.9l-5.7-5.3c-1.7-1.8.3-4.2 2.1-3.1Z"/></symbol>
+<symbol id="oneTap" viewBox="0 0 32 32" stroke-width="1.75"><path d="M9.3 14.5a5.9 5.9 0 1 1 6.6-2.6"/><use href="#tapFinger" width="32" height="32"/></symbol>
+<symbol id="twoTaps" viewBox="0 0 32 32" stroke-width="1.75"><use href="#oneTap" width="32" height="32"/><path d="M10.4 17.9a8.8 8.8 0 1 1 7.9-4.2"/></symbol>
+<symbol id="pinchHand" viewBox="0 0 44 32"><path d="M3 28v-6.5a8 8 0 0 1 2.4-5.8l8.4-8.5c1.2-1.1 2.3-1.6 4-1.9l7.5-1.1c2.8-.3 3.1 3.1.8 3.7l-6.8 1.5-3.6 5.1c1.5.8 1.8 2.4.3 3.8l-1.4 1.2c1.8-.3 3.2.9 2.6 2.6l6.5-1.5c2.9-.4 3.4 3 .6 3.8l-7.2 2.2c-2.7 1.1-3.6 3-7.2 3H8"/><path d="m11.6 17 4-2.5m-2.9 6.3 2.1-1.6"/></symbol>
+<symbol id="pinchZoom" viewBox="0 0 44 32" stroke-width="1.8"><use href="#pinchHand" width="44" height="32"/><circle cx="26" cy="14" r="5.2"/><path d="m30 17.7 8.4 7.5" stroke-width="2.6"/></symbol>
+<symbol id="pinchAim" viewBox="0 0 44 32" stroke-width="1.8"><use href="#pinchHand" width="44" height="32"/><circle cx="29" cy="14.1" r="5.5"/><path d="M29 5.6v5m0 7v5m-8.5-8.5h5m7 0h5"/><circle cx="29" cy="14.1" r=".55" fill="currentColor"/></symbol>
 <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0"/><circle cx="12" cy="10" r="3"/></symbol>
 <symbol id="mapIcon" viewBox="0 0 24 24"><path d="m2 6 6-3 8 3 6-3v15l-6 3-8-3-6 3Zm6-3v15m8-12v15"/></symbol>
 <symbol id="keyboardIcon" viewBox="0 0 24 24"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></symbol>
@@ -33,11 +51,39 @@
 <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12 12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
 </svg>
 <canvas id="view" aria-label="Third person view of Base Reality"></canvas>
-<div id="touch-anchor" hidden aria-hidden="true">
-  <div id="touch-heading" hidden>
-    <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 11V2M10 6l4-4 4 4"/></svg>
-  </div>
+<div id="actionHint" class="gestureRail" role="group" aria-label="Available actions" hidden>
+  <span class="gestureLabel" role="group" id="primaryHint" hidden>
+    <svg class="mouseGlyph" aria-hidden="true"><use href="#mouseLeft"/></svg>
+    <svg class="tapGlyph" aria-hidden="true"><use href="#oneTap"/></svg>
+    <span id="primaryName"></span>
+  </span>
+  <span class="gestureLabel" role="group" id="alternateHint" hidden>
+    <svg class="mouseGlyph" aria-hidden="true"><use href="#mouseRight"/></svg>
+    <svg class="tapGlyph" aria-hidden="true"><use href="#twoTaps"/></svg>
+    <span id="alternateName"></span>
+  </span>
 </div>
+<button id="trueInterior" class="gestureRail gestureLabel" type="button" hidden><svg aria-hidden="true"><use href="#hammer"/></svg>Build true interior</button>
+<button id="leaveCar" class="gestureRail gestureLabel" hidden>
+  <svg class="mouseGlyph" aria-hidden="true"><use href="#mouseLeft"/></svg>
+  <svg class="tapGlyph" aria-hidden="true"><use href="#oneTap"/></svg>
+  <span id="leaveName">Exit car</span>
+</button>
+<output class="glass" id="speed" aria-live="off" hidden></output>
+<div id="touchGuides" data-mode="walk" aria-hidden="true">
+  <div id="moveStick" class="stick">
+    <span><svg class="byFoot"><use href="#steps"/></svg>
+    <svg class="combined"><use href="#wheel"/></svg>
+    <svg class="motor"><use href="#pedal"/></svg></span>
+  </div>
+  <div id="lookStick" class="stick">
+    <span><svg class="byFoot"><use href="#eye"/></svg>
+    <svg class="motor"><use href="#wheel"/></svg></span>
+  </div>
+  <span id="zoomCue" class="gestureLabel"><svg><use href="#pinchZoom"/></svg>Zoom</span>
+  <span id="aimCue" class="gestureLabel"><svg><use href="#pinchAim"/></svg>Aim</span>
+</div>
+<div role="status" id="statUpdates" aria-live="polite" aria-atomic="true"></div>
 <div id="position" hidden aria-hidden="true"></div>
 <div id="returnArrow" hidden aria-label="Direction back to the playable area"></div>
 <header>
@@ -48,46 +94,27 @@
 <button class="round glass" id="fullscreen" aria-label="Enter fullscreen" title="Enter fullscreen" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></svg></button>
 <button class="round glass" id="globe" aria-label="Open map" title="Open map" aria-controls="picker" aria-expanded="false" aria-keyshortcuts="M">
   <canvas id="radar" aria-hidden="true"></canvas><b aria-hidden="true">N</b>
-  <span class="mapLabel"><svg aria-hidden="true"><use href="#mapIcon"/></svg>Map<kbd id="mapKey" hidden>M</kbd></span>
+  <span class="mapLabel" aria-hidden="true"><svg><use href="#mapIcon"/></svg></span>
 </button>
 <button class="round glass" id="reset" aria-label="Reset" title="Reset"><svg viewBox="0 0 24 24"><path d="M4 10a8.5 8.5 0 1 1 2 8M4 4v6h6"/></svg></button>
 <button class="round glass" id="help" aria-label="Help" aria-haspopup="dialog" title="Help and controls">?</button>
 <div id="walkHint" class="glass" hidden><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span> Move</div>
-<button id="moveTip" class="glass" hidden aria-label="Dismiss movement tip">Drag left to move · Drag right to look <span aria-hidden="true">×</span></button>
 </header>
 <div id="fireArc" aria-hidden="true"></div>
 <button class="glass" id="quayHud" hidden>Börshuset · A</button>
-<a id="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
-
 <div id="recovery" role="alert" hidden><span id="recoveryText"></span><button id="retryScene">Reload game</button></div>
 <div id="playLimit" class="glass" hidden><svg width="20" height="18" viewBox="0 0 20 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 2v14M16 2v14M4 5h12M4 11h12M4 10l5-5m1.5 6L16 5.5"/></svg><span></span></div>
 <div id="toast" class="glass" role="status">Loading Skeppsbron…</div>
 <div id="actions">
 <div id="hint" class="glass" hidden></div>
-<div id="actionHint" class="glass" role="group" aria-label="Available actions" hidden>
-  <small id="targetNote" hidden></small>
-  <div class="actionPair">
-    <span role="group" id="primaryHint" hidden>
-      <span class="mouseGlyph" aria-hidden="true"><svg><use href="#mouseLeft"/></svg>L</span>
-      <span class="tapGlyph" aria-hidden="true"><svg><use href="#handIcon"/></svg>1×</span>
-      <span id="primaryName"></span><span class="effect" id="primaryKarma" hidden></span>
-    </span>
-    <span role="group" id="alternateHint" hidden>
-      <span class="mouseGlyph" aria-hidden="true"><svg><use href="#mouseRight"/></svg>R</span>
-      <span class="tapGlyph" aria-hidden="true"><svg><use href="#handIcon"/></svg>2×</span>
-      <span id="alternateName"></span><span class="effect" id="alternateKarma" hidden></span>
-    </span>
-  </div>
-</div>
 <button id="here" hidden>Browse nearby areas</button>
 <div id="edgeOffer" class="glass" hidden><small>Börshuset Quay A</small><button id="edgeBuild">Build this part of the map</button></div>
-<button id="stockLift" hidden>To the lookout ↑</button>
-<button id="leaveCar" hidden>Exit car</button>
+<button id="stockLift" aria-description="Double tap to choose floor" hidden>To the lookout ↑</button>
 <button id="exit" hidden>Exit preview</button>
 </div>
 <div id="momentCue" class="glass" role="group" aria-label="Share this playable moment" hidden>
-  <button id="shareRoof"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 10 6-4m-6 8 6 4"/></svg><span>Share <b id="shareLabel"></b></span></button>
-  <button id="copyMoment">Copy Link</button>
+  <button id="shareRoof"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 10 6-4m-6 8 6 4"/></svg><b id="shareLabel"></b></button>
+  <button id="copyMoment" aria-label="Copy Link" title="Copy Link"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1"/></svg></button>
   <button id="dismissMoment" aria-label="Dismiss share suggestion">×</button>
 </div>
 <output id="shareStatus" role="status" class="glass" hidden></output>
@@ -108,6 +135,13 @@
 <button class="primary" id="submitPlace" hidden>Publish this area for everyone</button>
 <button id="shareBuild">Invite a friend</button>
 <p id="profileState" role="status"></p></dialog>
+<dialog id="floorPicker" aria-labelledby="floorHeading" aria-describedby="floorNow">
+  <button type="button" class="close" aria-label="Close floor picker" autofocus>×</button>
+  <h2 id="floorHeading">Choose floor</h2>
+  <p id="floorNow"></p>
+  <div class="liftStops"></div>
+  <div class="liftGrid"></div>
+</dialog>
 <dialog id="guide" aria-labelledby="guideTitle">
 <div class="guideHead"><h2 id="guideTitle">Controls</h2><button class="close" aria-label="Close guide">×</button></div>
 <div class="controlModes" role="group" aria-label="Control layout">
@@ -122,19 +156,26 @@
   <div><dt><svg aria-hidden="true"><use href="#zoomIcon"/></svg>Zoom</dt><dd class="keys"><kbd>+</kbd><kbd>−</kbd></dd></div>
 </dl>
 <dl class="guideRows touchOnly" id="touchGuide">
-  <div><dt><svg aria-hidden="true"><use href="#moveIcon"/></svg>Move</dt><dd>Drag on the left</dd></div>
+  <div><dt><svg aria-hidden="true"><use href="#steps"/></svg>Walk</dt><dd>Drag on the left</dd></div>
   <div><dt><svg aria-hidden="true"><use href="#runIcon"/></svg>Run</dt><dd>Drag farther</dd></div>
   <div><dt><svg aria-hidden="true"><use href="#eye"/></svg>Look</dt><dd>Drag on the right</dd></div>
   <div><dt><svg aria-hidden="true"><use href="#turnIcon"/></svg>Turn</dt><dd>Arc your left thumb</dd></div>
-  <div><dt><svg aria-hidden="true"><use href="#zoomIcon"/></svg>Zoom</dt><dd>Pinch on the right</dd></div>
+  <div><dt><svg aria-hidden="true"><use href="#pedal"/></svg>Drive</dt><dd>Slide up to go, down to brake</dd></div>
+  <div><dt><svg aria-hidden="true"><use href="#wheel"/></svg>Steer</dt><dd>Slide sideways on either side</dd></div>
+  <div><dt><svg aria-hidden="true"><use href="#pinchZoom"/></svg>Zoom</dt><dd>Pinch or spread on the left</dd></div>
+  <div><dt><svg aria-hidden="true"><use href="#pinchAim"/></svg>Aim</dt><dd>Pinch on the right with a gun</dd></div>
 </dl>
 <div class="actionGuide">
-  <div><span class="keyboardOnly"><svg aria-hidden="true"><use href="#mouseLeft"/></svg>Left click</span><span class="touchOnly"><svg aria-hidden="true"><use href="#handIcon"/></svg>One tap</span>
+  <div><span class="keyboardOnly"><svg aria-hidden="true"><use href="#mouseLeft"/></svg>Left click</span><span class="touchOnly"><svg aria-hidden="true"><use href="#oneTap"/></svg>One tap</span>
     <strong>Primary action</strong></div>
-  <div><span class="keyboardOnly"><svg aria-hidden="true"><use href="#mouseRight"/></svg>Right click</span><span class="touchOnly"><svg aria-hidden="true"><use href="#handIcon"/></svg>Two taps</span>
+  <div><span class="keyboardOnly"><svg aria-hidden="true"><use href="#mouseRight"/></svg>Right click</span><span class="touchOnly"><svg aria-hidden="true"><use href="#twoTaps"/></svg>Two taps</span>
     <strong>Alternate action</strong></div>
 </div>
-<p class="aimNote">Follow the outline. <span class="keyboardOnly">Point or turn to choose a target.</span><span class="touchOnly">Face a target or tap it directly.</span> ☯︎ shows karma.</p>
+<p class="aimNote">Follow the outline. <span class="keyboardOnly">Point or turn to choose a target.</span><span class="touchOnly">Tap the outlined object or the right side.</span></p>
+<p class="aimNote"><span class="touchOnly">Tap your character</span><span class="keyboardOnly">Press Q or click your character</span> to switch between your small item, large item and empty hands. A swap leaves the old item on the ground.</p>
+<p class="aimNote">Open the map to find shops and activities. Approach a display to see its price. A held prop uses the primary action and drops with the alternate action.</p>
+<p class="aimNote">Walls and windows break from strikes, gunfire, Pulse rockets and car impacts. A gap leads through only where there’s a playable room. Reset restores the street.</p>
+<button id="restoreGuides"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#turnIcon"/></svg>Restore teaching cues</button>
 <button id="guideMap"><svg aria-hidden="true"><use href="#mapIcon"/></svg><span>Open map<small>Find a place or expand the map</small></span><kbd class="keyboardOnly">M</kbd><svg class="touchOnly" aria-hidden="true"><use href="#arrowIcon"/></svg></button>
 <details class="touchOnly"><summary>Try the thumb controls</summary>
 <svg aria-hidden="true" style="position:absolute;width:0;height:0">
@@ -156,8 +197,9 @@
 </div>
 <details><summary>Rooftops, vehicles and water</summary>
 <p>Run at rails to vault or low ledges to climb. <span class="keyboardOnly">Click</span><span class="touchOnly">Tap</span> a pipe to climb it.</p>
-<p><span class="keyboardOnly">Left click</span><span class="touchOnly">Tap</span> a hook to grapple, a post to rappel or a door to enter.</p>
-<p id="carHelp" hidden><span class="keyboardOnly">Click a car, bus door or bike to ride. Steer with A and D. W accelerates, S brakes or reverses. Double-click to exit.</span><span class="touchOnly">Tap a car, bus door or bike to ride. Steer with your left thumb. Pull back to brake or reverse. Double-tap to exit.</span></p>
+<p>Face a door to enter. In a lift, tap once for the roof or double-tap to choose a floor. You can also take the stairs and open the hatch yourself. Look for a sniper rifle near the roof hatch.</p>
+<p>The grapple reaches 18 m. Face an open window large enough to climb through, a balcony or a roof. From a breach, turn toward the street to climb again. Look down at the edge to rappel.</p>
+<p id="carHelp" hidden><span class="keyboardOnly">Click a car, bus door or bike to ride. Steer with A and D. W accelerates, S brakes or reverses. Double-click to exit.</span><span class="touchOnly">Tap a car, bus door or bike to ride. Steer and adjust speed on the left, or steer with your right thumb while keeping speed on the left. Pull back to brake or reverse. Tap Exit or double-tap the view.</span></p>
 <p id="canalHelp" hidden>Run at a bridge rail to dive. Swim toward a gap between bollards to climb out.</p>
 </details>
 <details id="wallet" hidden><summary>Items, aiming and escape</summary>
@@ -171,6 +213,7 @@
 <button id="tryQuay" class="primary">Enter Börshuset Quay A</button>
 <button id="emptySlot">Clear Quay A for a Build Kit test</button>
 <p id="sampleStatus" role="status"></p></details>
+<p id="mapCredit">Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL</a>. Additional map references from <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a>, <a href="https://openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) and <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>.</p>
 <details><summary>About and privacy</summary>
 <p id="gameVersion"></p>
 <p>18+ · Fictional violence and brief blood effects. Celebrity cameos are caricatures. Cash is fictional.</p>
@@ -185,7 +228,7 @@
 <div id="roomChoices">
 <button id="roomResume" hidden>Enter saved interior</button>
 <button id="try">Enter temporary lobby · Roof access</button>
-<p>This panel supports older room files. For a new interior, open Map → Expand the map and choose an eligible building.</p>
+<p>This panel supports older room files. For a new interior, open Map, select a building and choose Build inside.</p>
 <div class="roomLaunchers">
 <button id="roomCodex"><img alt="" hidden>Open Codex</button>
 <button id="roomClaude"><img alt="" hidden>Open Claude Code</button>
@@ -283,7 +326,7 @@
 <section id="unit" hidden>
 <div class="toolRow"><div><small id="areaType"></small><strong id="areaLabel"></strong></div><button id="unitClose">Back</button></div>
 <p id="builderCredit" hidden></p>
-<button id="spawn" hidden>Spawn here</button><button id="invite" hidden>Share this place</button>
+<button id="spawn" hidden>Spawn here</button><button id="expandHere" hidden>Expand the map here</button><button id="invite" hidden>Share this place</button>
 <p id="surfaceScope" hidden><b>Street surface preview</b> · <span id="surfaceDetail">Paving only, no buildings.</span></p>
 <a id="areaLocation" target="_blank" rel="noopener noreferrer"></a>
 <div id="unitIntro" hidden>
@@ -295,8 +338,8 @@
 <p>Use your own AI to generate this block.</p>
 <ol>
 <li>This return link supports existing legacy work.</li>
-<li>For a new place, choose Expand the map and attach the ZIP with START.md.</li>
-<li>Upload place.br.json in Expand the map. Older ZIP returns can still be opened here.</li>
+<li>For a new place, tap an available area on the map and download the Builder Kit.</li>
+<li>Upload the finished .br.json with the map’s upload button. Older ZIP returns still open here.</li>
 </ol>
 
 </div>
@@ -332,57 +375,44 @@
 </form></dialog>
 </section>
 <button id="buildBadge" hidden class="glass" aria-haspopup="dialog"><span></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
-<dialog id="creatorMap" class="br" aria-labelledby="createTitle">
-  <aside class="br-sidebar">
-    <div class="br-heading">
-      <button id="creatorBack" class="br-icon" aria-label="Back to game map"><svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
-      <h2 id="createTitle">Expand the map</h2>
-      <button id="uploadBuild" class="br-subtle" aria-label="Upload package"><svg viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M4 16v5h16v-5"/></svg>Upload</button>
-      <button id="buildList" class="br-subtle"><svg viewBox="0 0 24 24"><path d="M3 19V5h6l2 3h10v11z"/></svg>Drafts</button>
-    </div>
-    <div class="br-selection">
-      <div id="buildSummary">
-        <div class="br-step"><div id="siteType" class="br-tag">Location</div><button id="previousStep" class="br-subtle" hidden>Adjust pin</button></div>
-        <h3 id="siteName" aria-live="polite">Drop a pin</h3>
-        <p id="siteInfo"></p>
-        <span id="pinCoords" hidden></span>
-        <div id="siteOptions"></div>
-        <div class="br-modes" role="group" aria-label="Build type" hidden>
-          <button data-create="interior"><svg viewBox="0 0 24 24"><path d="M3 21h18M6 21V4h12v17M6 4l8 3v14M11 13v1"/></svg>Building interior</button>
-          <button data-create="area"><svg viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>New exterior area</button>
-          <button data-create="extension"><svg viewBox="0 0 24 24"><path d="M4 20 8 4m8 0 4 16M12 19v-4m0-4V9m0-4V4"/></svg>Extend existing area</button>
-        </div>
-        <div id="siteNote" role="status" hidden></div>
-        <div id="siteActions"></div>
-      </div>
-    </div>
-    <div class="br-actions">
-      <div id="serviceState" role="status" hidden><span id="serviceMessage"></span><button id="retryServices" hidden>Retry</button></div>
-      <button id="pinButton" class="br-primary" hidden>Confirm pin</button>
-      <button id="kitButton" class="br-primary" disabled hidden>
-        <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg><span>Get Build Kit</span>
-      </button>
-    </div>
-  </aside>
-  <div id="atlasShell">
-    <div id="atlasMap"></div>
-    <div class="br-floating">
+<dialog id="creatorMap" class="br" aria-label="Map · Play or build">
+  <div id="atlasTools" tabindex="-1" autofocus>
+    <div class="map-line">
+      <button id="creatorBack" aria-label="Back to game" title="Back to game"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
       <form id="siteSearch" role="search">
-        <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-        <input id="findAddress" type="search" autocomplete="off" aria-label="City, doorway, shared place or coordinates" placeholder="City, building or lat, lon">
-        <button id="allBuilds" type="button" aria-label="Explore shared places" title="Shared places"><svg viewBox="0 0 24 24"><path d="M3 19h18M5 19V7h8v12m0-9h6v9M9 10v1m0 3v1m7-2v1M4 7l5-4 5 4"/></svg>Places</button>
-        <div id="findResults" hidden></div>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+        <input id="findAddress" type="search" autocomplete="off" aria-controls="findPanel" aria-label="Find a place or coordinates" placeholder="Find a place">
+        <div id="findPanel" hidden>
+          <div id="findResults"></div>
+          <div id="findFoot">
+            <button type="button" id="buildList"><svg viewBox="0 0 24 24"><path d="M3 19V5h6l2 3h10v11z"/></svg>My drafts</button>
+            <button type="button" id="allBuilds"><svg viewBox="0 0 24 24"><path d="M3 19h18M5 19V7h8v12m0-9h6v9M9 10v1m0 3v1m7-2v1M4 7l5-4 5 4"/></svg>Shared places</button>
+          </div>
+        </div>
       </form>
-      <nav id="atlasNav" aria-label="Jump to"><button id="atlasMalmo">Malmö</button><button id="atlasStockholm">Stockholm</button><button id="atlasWorld"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>World</button><button id="atlasCoordinates">Coordinates</button></nav>
+      <button id="uploadBuild" aria-label="Upload finished build" title="Upload finished build"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></svg></button>
     </div>
+    <nav id="atlasNav" aria-label="Map regions">
+      <button id="atlasMalmo">Malmö</button><button id="atlasStockholm">Stockholm</button><button id="atlasWorld"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>World</button>
+    </nav>
+  </div>
+  <div id="atlasShell">
+    <div id="atlasMap"><div id="placeMarks"></div></div>
     <div id="atlasControls">
       <button id="atlasPlus" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
       <button id="atlasMinus" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
     </div>
-    <div id="atlasFallback" hidden><span id="atlasStatus" role="status"></span><button id="tileRetry" aria-label="Retry street map">Retry</button></div>
-    <div class="br-position"><span id="atlasScale"></span><span id="atlasCoords"></span></div>
-    <div id="atlasCredits"><span id="atlasCoverage"></span> · <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div>
+    <div id="atlasTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16V6.2a1.6 1.6 0 1 1 3.2 0V12v-2a1.6 1.6 0 0 1 3.2 0v2-1a1.6 1.6 0 0 1 3.2 0v2-1a1.6 1.6 0 0 1 3.2 0v4c0 3-2.5 6-5.5 6h-3c-1.6 0-3-.8-4-2.2l-4.8-6a1.6 1.6 0 0 1 2.2-2.1L8 14M3 6H1M5 2 4 1m10 3 2-2"/></svg>Tap anywhere to play or build</div>
+    <div id="atlasFallback" hidden><span id="atlasStatus" role="status"></span><button id="tileRetry">Retry</button></div>
+    <div id="serviceState" role="status" hidden><span id="serviceMessage"></span><button id="retryServices">Retry</button></div>
+    <div id="atlasScale"></div>
+    <div id="atlasCredits"><span id="atlasCoverage"></span><a target="_blank" rel="noopener" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div>
   </div>
+  <section id="mapSheet" aria-label="Selected location" hidden>
+    <button id="closeSheet" aria-label="Dismiss selection" title="Dismiss selection"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+    <div id="sheetContent"></div>
+    <div id="siteNote" role="status" hidden></div>
+  </section>
 </dialog>
 <dialog class="br" id="buildPanel" aria-labelledby="buildTitle">
   <div class="br-heading">

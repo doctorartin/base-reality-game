@@ -1,71 +1,63 @@
 import * as T from 'three'
 import {hitJoineryPane} from './window-play.js'
+import {carveGeometry} from './rooms/solid-cut.js'
+import {spanGeometry,propRadius} from './prop-cuts.js'
 import {sound} from './soundscape.js'
 
 // All changes are local to this run. Keep the pier, mounting pole, wall or
 // chassis intact. The original batched ranges also drive reset and collisions.
 export function componentHits(scene,driver){
- const changes=[],marks=[],pools=[]
- const trim=new T.BoxGeometry(1,1,1),deadLens=new T.MeshLambertMaterial({color:0x1e2529})
- const lenses=new Map()
- const wagonGlass=new T.Color(0x334955)
- function brokenLight(car,local){
-   const front=local.x>0,side=Math.sign(local.z)
-   const id=car.mesh.uuid+'-'+front+'-'+side
-   if(lenses.has(id))return false
-   const rear=car.lights
-   const cap=new T.Mesh(trim,deadLens)
-   cap.name='Broken reflector'
-   cap.scale.set(.026,front?.12:.144,.397)
-   cap.position.set(local.x+(front?.006:-.006),local.y,side*.54)
-   cap.raycast=()=>{}
-   car.mesh.add(cap)
-   const index=side>0?1:0,saved=new T.Matrix4()
-   if(!front&&rear){
-     rear.getMatrixAt(index,saved)
-     rear.setMatrixAt(index,new T.Matrix4().makeScale(0,0,0))
-     rear.instanceMatrix.needsUpdate=true
-   }
-   lenses.set(id,()=>{
-     cap.removeFromParent()
-     if(!front&&rear){rear.setMatrixAt(index,saved);rear.instanceMatrix.needsUpdate=true}
-   })
-   return true
- }
+ const changes=[],pools=[],cuts=new Map(),panes=new Map()
+ const shadow=()=>{for(const light of scene.children)if(light.isDirectionalLight&&light.shadow)light.shadow.needsUpdate=true}
  const tri=new T.OctahedronGeometry(.044)
  const shards=new T.InstancedMesh(tri,new T.MeshBasicMaterial({color:0xb8e6eb,transparent:true,opacity:.83}),48)
  shards.name='Glass splinters';shards.frustumCulled=shards.visible=false
  scene.add(shards)
  const scratch=new T.Object3D()
- const plate=new T.PlaneGeometry(1,1)
- const fracture=new T.ShaderMaterial({
-   transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2,
-   vertexShader:`varying vec2 v;
-     void main(){v=2.*uv-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-   fragmentShader:`varying vec2 v;
-     void main(){
-       float a=atan(v.y,v.x),r=length(v);
-       float dist=r+.034*sin(17.*a)+.022*cos(29.*a);
-       float ray=abs(sin(a*6.+.15*sin(24.*r)+.52*cos(5.*a)));
-       float crack=1.-smoothstep(.007,.032,ray*r);
-       float ring=1.-smoothstep(.004,.012,abs(dist-.41-.08*sin(4.*a)));
-       float edge=1.-smoothstep(.205,.246,dist);
-       float alpha=max(edge,max(.72*ring,crack)*(1.-smoothstep(.4,.99,r)));
-       if(alpha<.02)discard;
-       gl_FragColor=vec4(mix(vec3(.86,.95,1.),vec3(.035,.076,.092),1.-smoothstep(.14,.20,dist)),alpha);
-     }`
- })
- function shatter(hit,size,parent){
-   const normal=hit.face.normal.clone().applyNormalMatrix(new T.Matrix3().getNormalMatrix(hit.object.matrixWorld))
-   if(hit.rayDirection&&normal.dot(hit.rayDirection)>0)normal.negate()
-   const mark=new T.Mesh(plate,fracture)
-   mark.name='Fractured pane';mark.position.copy(hit.point).addScaledVector(normal,.009)
-   mark.quaternion.setFromUnitVectors(new T.Vector3(0,0,1),normal)
-   mark.scale.setScalar(size);mark.raycast=()=>{}
-   scene.add(mark)
-   if(parent)parent.attach(mark)
-   marks.push(mark)
-   if(marks.length>24)marks.shift().removeFromParent()
+ // The parked street shares large material draws. Copy just the struck
+ // component, collapse its old span, and let the existing owner, tilt,
+ // collapse and bench split paths operate on the replacement vertices.
+ function trim(b,part,o,point,radius){
+   const rec=cuts.get(part)
+   if(part.disabled||!part.indices||part.src.length>3*8192||rec?.count>=6||(!rec&&cuts.size>=32))return false
+   const {attr,offset,src,indices}=part
+   const g=o.geometry
+   const input=rec?g:spanGeometry(g,offset,src.length/3,indices)
+   if(!input)return false
+   const next=carveGeometry(input,o.matrixWorld,[{center:point,radius}])
+   if(!next)return false
+   if(rec){
+     rec.count++
+     rec.mesh.geometry.dispose()
+     rec.mesh.geometry=next
+   }else{
+     const mesh=new T.Mesh(next,o.material)
+     mesh.name='Cut '+(b.kind||'fixture')
+     mesh.castShadow=o.castShadow;mesh.receiveShadow=o.receiveShadow
+     mesh.layers.mask=o.layers.mask;mesh.renderOrder=o.renderOrder
+     o.add(mesh);mesh.updateWorldMatrix(true,false)
+     cuts.set(part,{b,mesh,original:{attr,offset,src,indices},count:1})
+     attr.array.fill(0,offset*3,offset*3+src.length)
+     attr.addUpdateRange(offset*3,src.length);attr.needsUpdate=true
+     if(b.creatorId)b.releaseCuts=()=>{for(const p of b.parts)restore(p)}
+   }
+   const position=next.attributes.position
+   Object.assign(part,{attr:position,offset:0,src:position.array.slice(),indices:next.index.array,cut:next})
+   shadow()
+   return true
+ }
+ function restore(part){
+   const rec=cuts.get(part)
+   if(!rec)return
+   const {b,mesh,original}=rec
+   mesh.removeFromParent();mesh.geometry.dispose()
+   delete part.cut
+   Object.assign(part,original)
+   const {attr,offset,src}=part
+   attr.array.set(src,offset*3);attr.addUpdateRange(offset*3,src.length)
+   attr.needsUpdate=true
+   cuts.delete(part)
+   if(b.creatorId)delete b.releaseCuts
  }
  function remove(part){
    if(part.disabled)return
@@ -74,46 +66,49 @@ export function componentHits(scene,driver){
    attr.array.fill(0,offset*3,offset*3+src.length)
    attr.addUpdateRange(offset*3,src.length);attr.needsUpdate=true
  }
- function strike(hit,b,car){
+ function strike(hit,b,car,id){
+   if(!hit)return false
    const {point:p,object:o}=hit
-   const m=o.material||{}
+   const attr=o.geometry.attributes.position
+   const part=b?.parts?.find(q=>q.attr===attr&&hit.face.a>=q.offset&&hit.face.a<q.offset+q.src.length/3)
    if(car){
-     if(car.bike||car.bus)return false
-     const tint=o.geometry.attributes.color
-     if(m.userData?.vehicleGlass||tint&&new T.Color().fromBufferAttribute(tint,hit.face.a).getHex()===wagonGlass.getHex())
-       shatter(hit,.38,car.mesh)
-     else{
-       const local=car.mesh.worldToLocal(p.clone())
-       if(Math.abs(local.x)<2.06||Math.abs(local.z)<.29||Math.abs(local.z)>.81||
-         Math.abs(local.y-(local.x>0?.59:.70))>.14||!brokenLight(car,local))return false
-       const surface=hit.point.clone().addScaledVector(hit.rayDirection,-.026)
-       shatter({...hit,point:surface},.16,car.mesh)
-     }
-   }else if(b?.pane&&!b.broken)driver.punchPane(b)
-   else if(!b?.broken&&b?.kind==='lamp'&&b.parts){
-     if(b.stockProp){
-       const lens=b.parts.find(q=>q.attr===o.geometry.attributes.position&&q!==b.parts[0])
-       if(lens&&!lens.fixture)remove(lens)
-       else if(p.y>b.h-.89)for(const part of b.parts.slice(1)){if(!part.fixture)remove(part)}
-       else return false
-     }else{
-       if(p.y<3.79)return false
-       for(const part of b.parts)if(part.head)remove(part)
-     }
-   }else if(hitJoineryPane(hit))shatter(hit,.38)
-   else if(m.userData?.windowPane||m.map?.userData?.windowPane||o.userData.windowPane)shatter(hit,.8)
-   else if(o.userData.signal){
+     const result=driver.cutVehicle?.(car,hit,id)
+     if(result!=='glass')return result
+   }else if(b?.pane&&!b.broken){
+     if(!driver.punchPane(b))return false
+   }else if(part&&!b.broken&&b.kind==='lamp'&&b.stockProp&&p.y>b.h-.89){
+     if(part!==b.parts[0]&&!part.fixture)remove(part)
+     else for(const q of b.parts.slice(1))if(!q.fixture)remove(q)
+   }else if(part&&!b.broken&&b.kind==='lamp'&&p.y>=3.79&&b.parts.some(q=>q.head)){
+     for(const q of b.parts)if(q.head)remove(q)
+   }else if(part&&!b.broken&&!b.taken){
+     return trim(b,part,o,p,propRadius(id))?'prop':false
+   }else if(hitJoineryPane(hit)){
+     const offset=4*Math.floor(hit.face.a/4)
+     remove({attr,offset,src:attr.array.slice(offset*3,offset*3+12)})
+   }else if(o.material?.userData?.windowPane||o.material?.map?.userData?.windowPane||o.userData.windowPane){
+     // A small freestanding sheet outside the wall system can share its
+     // original geometry with another copy. Never edit a district shell.
+     const rec=panes.get(o)
+     if(o.userData.shellSpan||o.userData.roomProps||o.isInstancedMesh||attr.count>4096||
+       rec?.count>=4||!rec&&panes.size>=16)return false
+     const next=carveGeometry(o.geometry,o.matrixWorld,[{center:p,radius:.163,through:true}])
+     if(!next)return false
+     if(rec){rec.count++;rec.cut.dispose();rec.cut=next}
+     else panes.set(o,{source:o.geometry,cut:next,count:1})
+     o.geometry=next
+   }else if(o.userData.signal&&!o.geometry.index){
      // Uploaded lamp colours may share one unindexed draw across a junction.
-     const attr=o.geometry.attributes.position
      for(let i=0;i<attr.count;i+=3){
        const q=scratch.position.fromBufferAttribute(attr,i).applyMatrix4(o.matrixWorld)
        if(q.distanceToSquared(p)<.036)remove({attr,offset:i,src:attr.array.slice(3*i,3*i+9)})
      }
    }else return false
+   shadow()
    sound.play('glass',p)
    if(pools.length>=3)pools.shift()
    pools.push({p:p.clone(),age:0})
-   return true
+   return 'glass'
  }
  function update(dt,visible){
    let count=0
@@ -133,7 +128,6 @@ export function componentHits(scene,driver){
    while(pools.length&&pools[0].age>=1.15)pools.shift()
    shards.visible=visible&&count>0;shards.count=count
    if(count)shards.instanceMatrix.needsUpdate=true
-   for(const m of marks)m.visible=visible
  }
  function reset(){
    for(const part of changes){
@@ -141,10 +135,14 @@ export function componentHits(scene,driver){
      attr.array.set(src,offset*3);attr.addUpdateRange(offset*3,src.length)
      attr.needsUpdate=true;part.disabled=false
    }
-   for(const restore of lenses.values())restore()
-   lenses.clear()
-   for(const m of marks)m.removeFromParent()
-   marks.length=pools.length=changes.length=0;shards.visible=false
+   if(changes.length||cuts.size||panes.size)shadow()
+   for(const [o,{source,cut}] of panes){
+     if(o.geometry===cut)o.geometry=source
+     cut.dispose()
+   }
+   panes.clear()
+   for(const part of cuts.keys())restore(part)
+   pools.length=changes.length=0;shards.visible=false
  }
  return {strike,update,reset}
 }

@@ -3,17 +3,53 @@ import { topSpeed } from './control.js'
 
 // Pointer roles stay fixed. Two left contacts belong to Malmö's pinch,
 // and a drag can never be promoted back into a click or tap.
-export function controls(canvas, { driving, look, begin, steer, cue, zoom, magnify, aim, offer, immediate, runningTap, movingAim, flick, act, exit, paused }) {
+export function controls(canvas, { driving, driveTask, look, begin, steer, cue, zoom, magnify, aim, offer, immediate, runningTap, movingAim, flick, act, exit, paused }) {
   const driver = new DirectDriver()
   let active = false
   function stop() {
     active = false
     carefulUntil=0
     driver.stop()
-    cue?.clearAnchor()
+    sampleLeft=sampleRight=false
   }
   let left, right, pinch, lens, pending, carefulUntil=0
+  let sampleLeft=false, sampleRight=false
   const gap = () => Math.hypot(left.x - pinch.x, left.y - pinch.y)
+  // A contact can earn one use, after a visible effect in the game. A
+  // thumb held against a wall or a wheel turned at rest earns nothing.
+  function applied(distance,rotation) {
+    if(!cue||pinch)return
+    if(sampleLeft&&left&&!left.up&&!left.roll&&left.travel>=12){
+      left.effect+=distance
+      if(left.effect>=.16)left.skill=left.drive?'drive':'walk'
+    }
+    if(sampleRight&&right&&!right.mouse&&!lens&&right.travel>=14){
+      right.effect+=rotation
+      if(right.effect>=(right.drive?.012:.018))right.skill=right.drive?'steer':'look'
+    }
+    if(left?.skill&&right?.skill&&sampleLeft&&sampleRight&&distance>0&&
+        !left.pair&&!right.pair)left.pair=right.pair={name:left.drive?'drivePair':'walkPair'}
+    sampleLeft=sampleRight=false
+  }
+  function finishUse(p,interrupted) {
+    if(!cue||p.mouse||!p.skill)return
+    if(p.pair&&interrupted)p.pair.cancelled=true
+    if(interrupted||paused())return
+    cue.used(p.skill)
+    if(p.pair&&!p.pair.cancelled){
+      if(p.pair.released)cue.used(p.pair.name)
+      p.pair.released=true
+    }
+  }
+  function change(p,result) {
+    if(!result)return
+    const [skill,delta]=result
+    if(delta&&(!p.kind||p.kind===skill)){
+      p.kind=skill
+      p.effect+=delta
+      if(Math.abs(p.effect)>=.14)p.skill=skill
+    }
+  }
   function cancelTap() {
     if (pending) clearTimeout(pending.timer)
     pending = null
@@ -27,7 +63,7 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
   // Keep the existing driving double tap. On foot bind both ends of a
   // press and the entire double-tap window to this entity and action pair.
   const leaving = {target:exit,alternate:{id:'exit'}}
-  const current = point => driving?.() ? leaving : offer(point)
+  const current = point => driving?.() ? driveTask?.()||leaving : offer(point)
   const same = (a,b) => !!a && !!b && a.target === b.target &&
     a.primary?.id === b.primary?.id && a.alternate?.id === b.alternate?.id
   function tap(t, point) {
@@ -38,7 +74,7 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
       if (op) act(op,point)
       return
     }
-    const double = pending && same(pending.choice,choice) && t-pending.t<=255
+    const double = pending && same(pending.choice,choice) && point.t-pending.t<=255
     cancelTap()
     if (double) {
       if (choice===leaving) exit()
@@ -46,7 +82,7 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
       return
     }
     pending = {
-      choice, running:point.running, t,
+      choice, running:point.running, direct:point.direct, t, x:point.sx, y:point.sy,
       timer:setTimeout(() => {
         cancelTap()
         if (choice.primary && !paused() && same(current(point),choice)) act(choice.primary,point)
@@ -93,10 +129,17 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
     if (paused() || pinch || (lens && (!onLeft || left))) return
     const p = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: e.timeStamp }
     if(pending)clearTimeout(pending.timer)
+    p.drive=!!driving?.()
+    p.travel=p.effect=0
     p.mouse=mouse
     p.secondary=mouse && e.button===2 && !driving?.()
-    if (!driving?.() && !right && !lens && (!left || !onLeft && left.moved && movingAim?.())) aim(p,true)
-    p.choice=current(p)
+    const repeat=!mouse&&pending&&p.t-pending.t<=255&&Math.hypot(p.x-pending.x,p.y-pending.y)<24&&same(pending.choice,current(p))
+    const stick=p.stick=!mouse&&cue?.onStick?.(p)
+    if (!p.drive && !right && !lens && !repeat && !stick &&
+        (!left || !onLeft && left.moved && (movingAim?.()||!mouse))) aim(p,true)
+    p.choice=stick&&!immediate?.()?null:current(p)
+    if(p.drive&&mouse&&e.button===2&&p.choice!==leaving)p.secondary=true
+    if(repeat)p.direct=pending.direct
     p.subject=p.choice?.target
     if (p.secondary) {
       if (!p.choice?.alternate || right || left) return cancelTap()
@@ -107,6 +150,7 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
       if (left) {
         cancelTap()
         stop()
+        left.paired=true
         pinch = p
         pinch.last = gap()
         if (right) right.drag = true
@@ -129,7 +173,6 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
     }
     if (!pinch && e.pointerType !== 'mouse') {
       press(p)
-      if (p === left && e.pointerType === 'touch') cue?.showAnchor(driver.left)
     }
     if (left && right) {
       // A new right tap can opt in alongside an established walk. Never
@@ -141,7 +184,7 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
       left.paired = !trigger
       if(trigger){right.paired=true;cancelTap()}
       else if (p === right && e.pointerType === 'touch' && left.moved &&
-          p.t - left.t >= 80 && p.subject && (driving?.() || driver.speed > 0 && runningTap?.(p.subject))) {
+          p.t - left.t >= 80 && p.subject && (driving?.() || driver.speed > 0 && (p.direct || runningTap?.(p.subject)))) {
         right.running = true
       } else {
         right.paired = true
@@ -164,7 +207,7 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
       if(a){
         const u=e.clientX-a.x,v=a.y-e.clientY
         if(Math.hypot(u,v)>Math.max(46,(e.timeStamp-a.t)*.67)&&flick(u,v)){
-          samples.length=0;cancelTap();p.paired=true
+          samples.length=0;cancelTap();p.paired=true;p.roll=true
         }
       }
       samples.push({x:e.clientX,y:e.clientY,t:e.timeStamp})
@@ -178,7 +221,8 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
     p.x = e.clientX
     p.y = e.clientY
     // Remember maximum travel, including a drag that returns to its origin.
-    if(Math.hypot(p.x-p.sx,p.y-p.sy)>(p===left?5:7)){
+    p.travel=Math.max(p.travel,Math.hypot(p.x-p.sx,p.y-p.sy))
+    if(p.travel>(p===left?5:7)){
       if (!p.moved && !driving?.()) aim(null)
       p.moved=true
       if(pending && !(p===left && pending.running))cancelTap()
@@ -186,7 +230,7 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
     if(lens && p!==left){
       const now=Math.hypot(right.x-lens.x,right.y-lens.y)
       if(Math.abs(now-lens.last)>=(lens.magnifying?1:9)){
-        magnify((now-lens.last)/110)
+        change(lens,magnify((now-lens.last)/110))
         lens.last=now
         lens.magnifying=true
       }
@@ -194,8 +238,11 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
     }
     if (pinch) {
       const now = gap()
-      zoom((pinch.last - now) / Math.min(105, innerWidth * 0.22))
-      pinch.last = now
+      if(Math.abs(now-pinch.last)>=(pinch.zooming?1:9)){
+        change(pinch,zoom((pinch.last-now)/Math.min(105,innerWidth*.22)))
+        pinch.last=now
+        pinch.zooming=true
+      }
     } else if (p===right && !p.mouse && driving?.()) {
       // Only a deliberate lateral movement takes steering. Vertical look
       // stays available and the left stick never loses its speed anchor.
@@ -214,7 +261,6 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
     } else {
       driver.move(p.id, p.x, p.y, e.timeStamp)
       if (p === right && driver.right && !p.drag) {
-        cue?.dismissTip?.()
         p.drag = true
         cancelTap()
       }
@@ -226,12 +272,17 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
     if (lens && p !== left) {
       // Either finger can stay down for the next spread or a fresh drag.
       // Neither is a tap. A cancelled gesture never hands off a live drag.
+      finishUse(lens,interrupted)
       right = interrupted ? null : p === right ? lens : right
       lens = null
       cancelTap()
       if (right) {
         right.paired = true
         right.t = e.timeStamp
+        right.sx=right.x;right.sy=right.y
+        right.travel=right.effect=0
+        right.afterPinch=true
+        right.skill=right.pair=null
         press(right)
       }
       return
@@ -242,10 +293,15 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
       if (walking && right) right.paired = true
     }
     if (!p.mouse) driver.release(p.id, e.timeStamp)
-    if (p === left) cue?.clearAnchor()
+    if(pinch&&(walking||p===pinch)){
+      if(!pinch.up&&!left.up)finishUse(pinch,interrupted)
+    }else finishUse(p,interrupted)
+    const duration=e.timeStamp-p.t
+    if(walking&&p.stick&&!p.choice&&!p.paired&&!p.moved&&!pinch&&!interrupted&&!paused()&&
+        duration>=45&&duration<400&&Math.hypot(e.clientX-p.sx,e.clientY-p.sy)<=5)cue.activate?.()
     const eligible = !interrupted && !p.paired && !p.drag && !p.moved &&
       !pinch && !paused() && same(p.choice,current(p)) &&
-      (p.mouse && p.choice!==leaving || e.timeStamp - p.t < 220) &&
+      (p.mouse && p.choice!==leaving || duration < 220) &&
       Math.hypot(e.clientX-p.sx,e.clientY-p.sy)<=(p===left?5:7)
     if (p === right) right = null
     else if (pinch) {
@@ -264,14 +320,17 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
     if (!active || pinch) return [0, 0]
     if (driving) {
       const p = driver.left
-      if(p)cue?.drawArrow(p)
       const axis = v => Math.sign(v) * Math.min(1, Math.max(0, Math.abs(v)-5)/42)
       // The chassis blends steer at the physics tick, including handoff.
       const turn=right?.wheel?axis(right.x-right.sx):p?axis(p.x-p.originX):0
-      return [turn,p?axis(p.originY-p.y):0]
+      const power=p?axis(p.originY-p.y):0
+      sampleLeft=!!power||!!(turn&&!right?.wheel)
+      sampleRight=!!(right?.wheel&&turn)
+      return [turn,power]
     }
     driver.tick(Math.min(dt, 0.075))
-    if (driver.left) cue?.drawArrow(driver.left)
+    sampleLeft=!!(driver.left&&driver.speed)
+    sampleRight=!!driver.right
     steer?.(driver)
     if (!driver.left && !driver.right && !driver.pending &&
         Math.abs(Math.sin((driver.target - driver.yaw) / 2)) < 0.00001) active = false
@@ -282,7 +341,18 @@ export function controls(canvas, { driving, look, begin, steer, cue, zoom, magni
     return [Math.sin(angle) * strength, Math.cos(angle) * strength]
   }
   return {
-    motion,
+    motion, applied,
+    get gesture(){
+      return {
+        held:!!(left||right&&!right.mouse),
+        first:!!(left?.skill&&!pinch),
+        // Anchor on press even over a target. Tap resolution stays separate.
+        // The finger remaining after a pinch must start a fresh camera drag.
+        left:pinch?null:left,
+        right:right&&!right.mouse&&!lens&&!pinch&&(!right.afterPinch||right.travel>7)?right:null,
+        wheel:!!right?.wheel
+      }
+    },
     reset,
     get precise(){return performance.now()<carefulUntil},
     get looking(){return !!right?.drag&&!lens&&!pinch},

@@ -29,30 +29,32 @@ function panesOf(mesh){
     const lip=mid.clone().addScaledVector(n,.31)
     const geometry=new BufferGeometry().setFromPoints([point(0,0),point(1,0),point(1,1),point(0,1)])
     geometry.setIndex([0,1,2,0,2,3])
-    windows.push({mid,n,lip,point,searchMask:{geometry},broken:false,time:0})
+    windows.push({mid,n,lip,point,position,i,searchMask:{geometry},broken:false,time:0})
   }
   return windows
 }
 
-// Six panes match the original painted sash. Keep the star inside one
-// pane and leave the timber rails, collision and source mesh untouched.
-function motif(p,crack){
-  const points=[]
-  function quad(a,b,c,d){points.push(a,b,c,a,c,d)}
-  if(crack){
-    for(let i=0;i<8;i++){
-      const a=i*Math.PI/4+.14,r=i%2?.13:.17
-      const x=Math.cos(a),y=.6*Math.sin(a)
-      const left=p(.282-y*.046,.5+x*.009),right=p(.282+y*.046,.5-x*.009)
-      const kink=p(.282+x*.074+y*.06,.5+y*.074-x*.013)
-      const bend=p(.282+x*.074+y*.06+.012*y,.5+y*.074-x*.021)
-      const tip=p(.282+x*r,.5+y*r)
-      quad(left,right,bend,kink)
-      points.push(kink,bend,tip)
-    }
+// The sash and the reveals have disjoint vertices. Remove only the
+// selected glass quad and keep its mask available for the repair action.
+function paneState(p,broken){
+  if(p.broken===broken)return
+  const {position,i}=p
+  if(broken){
+    p.original=position.array.slice(i*3,i*3+12)
+    for(let j=1;j<4;j++)position.copyAt(i+j,position,i)
   }else{
-    for(const x of [.07,.54])for(const y of [.05,.36,.68])
-      quad(p(x,y),p(x+.39,y),p(x+.39,y+.265),p(x,y+.265))
+    position.array.set(p.original,i*3)
+    p.original=null
+  }
+  position.addUpdateRange(i*3,12)
+  position.needsUpdate=true
+  p.broken=broken
+}
+function light(p){
+  const points=[]
+  for(const x of [.07,.54])for(const y of [.05,.36,.68]){
+    const a=p(x,y),b=p(x+.39,y),c=p(x+.39,y+.265),d=p(x,y+.265)
+    points.push(a,b,c,a,c,d)
   }
   return new BufferGeometry().setFromPoints(points)
 }
@@ -93,33 +95,31 @@ export function windowPlay(player,outside){
     if(!p||focus(lastCamera,equipped,lastAim)!==p)return 'Move closer to the window'
     const repair=!single&&p.broken
     if(!p.fx){
-      p.star=motif(p.point,true)
-      p.glow=motif(p.point,false)
-      p.fx=new Mesh(p.glow,new MeshBasicMaterial({side:DoubleSide,transparent:true,depthWrite:false}))
+      p.fx=new Mesh(light(p.point),new MeshBasicMaterial({side:DoubleSide,transparent:true,depthWrite:false}))
       p.fx.name='Window response'
       house.parent.add(p.fx)
     }
-    p.broken=single&&(p.broken||equipped==='bat')
+    const crack=equipped==='bat'||equipped==='crowbar'
+    paneState(p,single&&(p.broken||crack))
     p.time=p.duration=single?.45:1.55
-    p.fx.geometry=p.broken?p.star:p.glow
-    p.fx.material.color.setHex(p.broken?0xeaffff:single?0xc1ebff:0xffb44e)
-    p.fx.visible=true
-    p.fx.material.opacity=p.broken?1:.62
+    p.fx.material.color.setHex(single?0xc1ebff:0xffb44e)
+    p.fx.visible=!p.broken
+    p.fx.material.opacity=.62
     return repair?'Window repaired':!single?'A light comes on':p.broken?
-      (equipped==='bat'?'Crack!':'Rattle!'):'Knock, knock!'
+      (crack?'Crack!':'Rattle!'):'Knock, knock!'
   }
   function update(dt){
     for(const p of panes)if(p.time>0){
       p.time=Math.max(0,p.time-dt)
       const t=p.time/p.duration
-      p.fx.visible=p.broken||t>0
-      p.fx.material.opacity=p.broken?.88+.12*t:t*(.46+.23*Math.cos(t*12))
+      p.fx.visible=!p.broken&&t>0
+      p.fx.material.opacity=t*(.46+.23*Math.cos(t*12))
     }
   }
   function reset(){
     active=lastCamera=null
     for(const p of panes){
-      p.broken=false;p.time=0
+      paneState(p,false);p.time=0
       if(p.fx)p.fx.visible=false
     }
   }

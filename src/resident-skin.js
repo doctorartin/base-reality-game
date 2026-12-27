@@ -11,6 +11,54 @@ const marks=[
  [159,146,94,190,251],[159,146,84,175,245],[159,153,95,175,248],[160,143,92,188,253]
 ]
 const fade=(lo,hi,x)=>Math.min(1,Math.max(0,(hi-x)/(hi-lo)))
+// The current shader moves the lid across each fictional portrait. Use the
+// space formerly occupied by a second, unused blink tile to keep more of
+// the game's original artwork. The atlas size and the guest slots stay fixed.
+export const skinTone=[0xcf8e6e,0xb47c6a,0xbb8874,0x80584e,0xbc8a7a,0xb38170,
+  0xb98d83,0xb17e6b,0xb78a7b,0x865f56,0xbe9084,0xb98c79,0xb38373,0xab7867,0x895f52,0xc7998d]
+export const faceX=1.16,faceY=1.63,faceOrigin=260
+const residentIds=[1,2,3,4,5,11,0,6,7,8,9,10,12,13,14,15]
+function project(data,width,slot,pixels,u,v,cx,gap,eye,nose,lip){
+  const tone=skinTone[residentIds[slot]]
+  const swatch=[tone>>16,(tone>>8)&255,tone&255]
+  const x0=slot%10*192,y0=(slot/10|0)*384
+  const side=Math.min(153,144*gap/140)
+  // Carry actual skin variation beyond the clipped portrait using the
+  // adjacent cheek and forehead. Keep brows and facial hair out of the ear.
+  for(let j=0;j<384;j++){
+    const y=(faceOrigin-j)/faceY
+    const sy=y>75?eye-(y-75)*2.65:y>43?eye+(75-y)*(nose-eye)/32:
+      y>21?nose+(43-y)*(lip-nose)/22:lip+(21-y)*1.98
+    // Reflect the outer few millimetres into the forehead. Clamping a
+    // missing strip to row zero smears its pores up to the hairline.
+    const fy=Math.max(2,Math.min(253,(sy<6?6+(6-sy)*.62:sy)*256/314)),iy=fy|0
+    const top=fade(6,37,-sy),bottom=fade(296,325,sy)
+    const extent=side-49*fade(13,73,sy)-13*fade(0,47,312-sy)
+    for(let i=0;i<192;i++){
+      const x=(i-96)/faceX,d=Math.abs(x*gap/62)
+      const idx=((y0+j)*width+x0+i)*4
+      const amount=fade(extent-38,extent,d)*top*bottom
+      const fx=Math.max(2,Math.min(253,(cx+x*gap/62)*256/314)),ix=fx|0
+      const src=((v+iy)*1024+u+ix)*4,dx=fx-ix,dy=fy-iy
+      // A restrained high-frequency response keeps the original wrinkles,
+      // pores and lashes through bilinear projection and mip filtering.
+      const grain=(((i*73856093)^(j*19349663)^(i*j*137))&31)*.245-3.8
+      const detail=amount*.166
+      const beard=slot===6?fade(0,13,y-((Math.abs(x)-47)*1.61+5))*(1-fade(38,59,Math.abs(x))):0
+      for(let k=0;k<3;k++){
+        const p=src+k
+        const a=pixels[p]+(pixels[p+4]-pixels[p])*dx
+        const b=pixels[p+4096]+(pixels[p+4100]-pixels[p+4096])*dx
+        const texel=a+(b-a)*dy
+        const ring=(pixels[p-4]+pixels[p+4]+pixels[p-4096]+pixels[p+4096])*.25
+        const edge=swatch[k]+grain-beard*(swatch[k]*.39+grain*3)
+        data[idx+k]=Math.min(255,Math.max(0,Math.round(edge+(texel-edge)*amount+detail*(texel-ring))))
+      }
+      data[idx+3]=255
+    }
+  }
+}
+
 // Separate derived skin strip for the three guests and the playable character.
 // Pass explicit destination slots so parallel image decodes never overwrite
 // the player's face. Each expression still shares the one GPU texture.
@@ -36,6 +84,10 @@ function paint(texture,url,landmarks,height,featuredStrip){
      const slot=featuredStrip?[16,17,18,6][tile]:tile
      if(!featuredStrip&&slot===6&&study)continue
      const u=tile%4*256,v=(tile>>2)*256
+     if(slot<16){
+       project(data,width,slot,pixels,u,v,cx,gap,eye,nose,lip)
+       continue
+     }
      for(let j=25;j<177;j++){
        const y=(159.75-j)/.9375
        const sy=y>75?eye-(y-75)*2.65:y>43?eye+(75-y)*(nose-eye)/32:

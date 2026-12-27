@@ -97,7 +97,8 @@ const append=(dest,b)=>{
 
 export function horizon(parent,mats,site,pkg,sun,surround){
   const h=site.bounds[2],limit=streetLimits.area.context
-  const regional=regionalReference(site,undefined,515)
+  const connected=site.kind==='extension'
+  const regional=regionalReference(connected?{...site,kind:'area'}:site,undefined,515)
   const {items,notes}=mergeSurvey(site,pkg,[regional,surround])
   const levels=pkg.street.houses.map(q=>q.levels||1).sort((a,b)=>a-b)
   const typical=min(6,levels[Math.floor(levels.length/2)]||2)
@@ -115,13 +116,16 @@ export function horizon(parent,mats,site,pkg,sun,surround){
     const key=JSON.stringify(targets)
     if(signature===key)return
     signature=key
-    const masks=[{ring:rectLoop(site.bounds),box:site.bounds},...targets]
+    const masks=[{ring:site.outline||rectLoop(site.bounds),box:site.bounds},...targets]
     const b=new Batch(mats),distant=new Batch(mats)
     const base=pkg.street.ground||'lawn',urban=base!=='lawn'
     const tile=A[base],color=urban?0xebe8e2:0xe0dcba,scale=urban?3.1:6.7
     // The below-grade substrate closes cracks at claim edges. Clip all
     // visible paint, walls and vegetation, even across a partial overlap.
-    b.surface([rectLoop([-590,-590,590,590])],-.11,regional?.shore?0x829eae:color,regional?.shore?A.water:tile,regional?.shore?7:scale)
+    const ground=connected?rectLoop([-590,-590,590,0]):rectLoop([-590,-590,590,590])
+    // No substrate under native tunnels, canals or the sunken square.
+    for(const shape of connected?carveBackdrop({ring:ground},targets):[[ground]])
+      b.surface(shape,-.11,regional?.shore?0x829eae:color,regional?.shore?A.water:tile,regional?.shore?7:scale)
     if(regional?.shore)for(const ring of regional.shore){
       const parts=carveBackdrop({ring},masks)
       for(const poly of parts)b.surface(poly,-.082,color,tile,scale)

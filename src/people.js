@@ -1,3 +1,5 @@
+import {outfitProfile} from './human/identity.js'
+import {resetPresence} from './human/state.js'
 import {clearPose} from './central/field-motion.js'
 import { commuterRig, weigh } from './commuter.js'
 import { blend, footTarget, solveLeg, strideMeters, studyDrop, studyWeight } from './pedestrian-study.js'
@@ -99,7 +101,7 @@ function bone(parent, x, y, z = 0) {
     if(color===undefined)out.push(geo)
     else part(geo,color,0,0,0,out)
   }
-  return { oval, band, cut, tapered, finish, node, geometry, indexCount:()=>parts.reduce((sum,g)=>sum+g.index.count,0) }
+  return { oval, band, cut, tapered, finish, node, geometry, vertexCount:(far=false)=>(far?distant:parts).reduce((sum,g)=>sum+g.attributes.position.count,0),indexCount:()=>parts.reduce((sum,g)=>sum+g.index.count,0) }
 }
 const palettes = [
   [0x31535a, 0x243144, 0xb87c55, 0x241814],
@@ -108,31 +110,21 @@ const palettes = [
   [0x445470, 0x544434, 0xecbb95, 0x955532],
 ]
 // Keep the avatar's existing head-follow shader and its single torso draw.
-// Its collar cutoff is fixed at .568. Bake the portrait onto this same
-// mesh, with the chin at .572 and the head rotating from the neck.
+// Bake the portrait onto the same mesh. The collar and exposed skin are
+// distinguished in the PlayerLook shader at the base of the neck.
 function avatarPortrait(trunk,head){
   const shirt=trunk.children.find(o=>o.isMesh),face=head.children.find(o=>o.isMesh)
   function join(far){
     trunk.detail(far)
     head.detail(far)
-    const skull=face.geometry.clone().translate(0,.593,.018)
+    const skull=face.geometry.clone().translate(0,.573,.028)
     return mergeGeometries([shirt.geometry,skull])
   }
   const low=join(true),high=join(false)
-  const texture=shirt.material
-  if(head.blink){
-    const open=high.attributes.uv,closed=open.clone()
-    const offset=open.count-face.geometry.attributes.uv.count
-    const base=face.geometry.attributes.uv
-    head.blink(0,true)
-    closed.array.set(face.geometry.attributes.uv.array,offset*2)
-    head.blink(0,false)
-    trunk.blink=(t,down)=>{
-      head.blink(t,down)
-      const next=face.geometry.attributes.uv===base?open:closed
-      if(high.attributes.uv!==next)high.setAttribute('uv',next)
-    }
-  }
+  const texture=face.material
+  shirt.material=texture
+  trunk.expression=head.expression
+  trunk.blink=head.blink
   trunk.remove(head)
   shirt.geometry=high
   trunk.detail=far=>{
@@ -146,7 +138,7 @@ function avatarPortrait(trunk,head){
   }
 }
 
-export function actor(scene, index, x, z, angle,guest=null) {
+export function actor(scene, index, x, z, angle,guest=null,slot=null) {
   const study = studyMode && (index === 11 || index === 4)
   const [coat, jeans, skin, hair] =
     index < 4
@@ -163,13 +155,14 @@ export function actor(scene, index, x, z, angle,guest=null) {
   g.add(body)
   body.scale.set(index % 3 === 1 ? 0.93 : 1, index === 0 ? 1.035 : 0.946 + (index % 4) * 0.036, 1)
   if (!studyMode && npcMode!=='legacy'){
-    if(index===5)g.name="Arvin"
-    const {trunk,limbs,head,skin}=commuterRig(bone,body,index,guest,index===0||(!guest&&index===4&&x===-17&&z===8))
+    if(index===5&&slot==null)g.name="Arvin"
+    const identity=outfitProfile(index,guest,slot)
+    const {trunk,limbs,head,skin}=commuterRig(bone,body,index,guest,index===0||(!guest&&index===4&&x===-17&&z===8),identity)
     if(index===0){
       avatarPortrait(trunk,head)
-      return assemble(scene,index,x,z,angle,g,body,trunk,limbs,skin,false)
+      return Object.assign(assemble(scene,index,x,z,angle,g,body,trunk,limbs,skin,false),{identity})
     }
-    return Object.assign(assemble(scene,index,x,z,angle,g,body,trunk,limbs,skin,true,head),{guest})
+    return Object.assign(assemble(scene,index,x,z,angle,g,body,trunk,limbs,skin,true,head),{guest,identity,nwField:guest?null:'walker'})
   }
   const torso = bone(body, 0, 0.91),
     { cut, oval, band } = torso
@@ -365,7 +358,7 @@ function assemble(scene,index,x,z,angle,g,body,trunk,limbs,skin,study,head=null)
     g,
     body,
     trunk,
-    limbs,skin,head,study,studyBag:study&&index===11,
+    limbs,skin,head,study,nwField:head?'walker':!index?'player':null,outfit:index,expression:head?.expression||trunk.expression,studyBag:study&&index===11,
     stance: sin(index * 2.37 + 0.7),
     x,
     z,
@@ -375,11 +368,13 @@ function assemble(scene,index,x,z,angle,g,body,trunk,limbs,skin,study,head=null)
   }
   // One cosmetic transform for the avatar's two-hand festival pose.
   if(!index)p.festival=new T.Object3D()
-  p.detail = (far) => {
-    if (p.far === far) return
+  p.detail = (far,faceNear=false) => {
+    if(p.far===far&&p.faceNear===faceNear)return
+    p.faceNear=faceNear
     p.far = far
     trunk.detail(far)
-    head?.detail(far)
+    head?.detail(far&&!faceNear)
+    if(far&&faceNear==='portrait')head?.streetPortrait?.()
     for (const l of limbs) for (const joint of [l.hip, l.knee, l.arm, l.elbow,l.foot]) joint?.detail(far)
   }
   resetActor(p)
@@ -390,7 +385,7 @@ function assemble(scene,index,x,z,angle,g,body,trunk,limbs,skin,study,head=null)
     g.updateMatrixWorld(true)
     const inverse=g.matrixWorld.clone().invert(),parts=[]
     body.traverse(o=>{
-      if(o.isMesh)parts.push(o.geometry.clone().applyMatrix4(inverse.clone().multiply(o.matrixWorld)))
+      if(o.isMesh)parts.push(o.geometry.clone().deleteAttribute('uv').applyMatrix4(inverse.clone().multiply(o.matrixWorld)))
     })
     const distant=new T.Mesh(mergeGeometries(parts),cloth)
     distant.visible=false
@@ -401,6 +396,8 @@ function assemble(scene,index,x,z,angle,g,body,trunk,limbs,skin,study,head=null)
   return p
 }
 export function resetActor(p) {
+  resetPresence(p)
+  p.playImpact=null
   p.resting?.reset()
   if(p.cycle)p.cycle.bike.rider=null
   Object.assign(p,{resting:null,chat:null,cycle:null,flee:0,delay:0,outing:null,scream:0,wait:0})
@@ -447,10 +444,12 @@ function support({arm,elbow,s},anchor,compact,wide){
 }
 
 function festivalPose(p,step){
-  const anchor=p.festival,compact=p.heldArcade==='pop',wide=p.heldArcade==='puff'
+  const anchor=p.festival,id=p.heldArcade,compact=id==='pop'||id==='paintball'
+  const wide=id==='puff'||id==='minigun',bow=id==='bow',spray=id==='hose'||id==='extinguisher'
   const close=ease(p.aimZoom||0)
   const elapsed=.32-clamp(p.pulse||0,0,.32)
-  const beat=ease(elapsed/.075)*(1-ease((elapsed-.075)/.245))
+  const kick=id==='shotgun'?1.7:bow?.58:id==='minigun'?.32:spray?.15:1
+  const beat=kick*ease(elapsed/.075)*(1-ease((elapsed-.075)/.245))
   const bob=.012*step+.004*sin(p.t*2)
   // A brief, shared lift and soft return. Walking continues underneath.
   p.trunk.rotation.y*=.36
@@ -460,6 +459,9 @@ function festivalPose(p,step){
     (compact ? .436+.082*close : wide ? .31 : .442)-.018*beat)
   anchor.rotation.set((p.aimPitch||0)*close+(wide ? .05 : .16)*(1-close)-.08*beat-.06*p.pace,
     compact ? .035 : wide ? .093 : .15-.08*close,-.036+.022*step)
+  if(bow){anchor.position.z+=.081;anchor.rotation.z+=.25-.18*beat}
+  if(id==='minigun')anchor.position.y-=.151
+  if(spray){anchor.position.y+=.047;anchor.rotation.x-=.17}
   for(const limb of p.limbs)support(limb,anchor,compact,wide)
 }
 
@@ -474,8 +476,7 @@ export function pose(p) {
   const { g, body, trunk, limbs, t, action: a } = p
   const kneel=a==='plead'?ease(t/.23)*(1-ease((t-1.42)/.30)):0
   const hug = a === 'hug' ? ease(t / 0.45) * ease((1.85 - t) / 0.44) : 0
-  const festival=!!p.festival && (!a || a==='strike') &&
-    (p.heldArcade==='pop'||p.heldArcade==='burst'||p.heldArcade==='vista'||p.heldArcade==='puff')
+  const festival=!!p.festival && (!a || a==='strike') && !!p.heldArcade
   if(p.festival)p.festival.active=festival
   const punch = a === 'strike' && !festival ? ease((t - 0.12) / 0.15) * ease((0.58 - t) / 0.31) : 0
   const fall = a === 'fall' || a === 'down' ? ease((t - 0.18) / 0.57) * (a==='fall'?1-ease((t-1.84)/.76):1) : 0
@@ -533,6 +534,12 @@ export function pose(p) {
         foot.rotation.x=leg.ankle*planted
       }
     }
+    const hand=p.limbs[s===-1?0:1]
+    if(hand.grip){
+      const curl=a==='strike'?(s===-1?1:.91)*ease(t/.11)*ease((.63-t)/.11):
+        p.angry?.76:festival?.72:a==='hug'?-.26*hug:0
+      hand.grip(curl)
+    }
     const hit = s === -1 ? punch : 0,
       guard = p.angry || a === 'strike' ? 1 : 0
     arm.rotation.set(
@@ -568,6 +575,13 @@ export function pose(p) {
     }
   }
   if(festival)festivalPose(p,step)
+  if(p.pry&&p.action==='strike'){
+    const swing=sin(PI*clamp(t/.54,0,1))
+    trunk.rotation.y=-.52+1.23*swing
+    const {arm,elbow}=p.limbs[0]
+    arm.rotation.set(-1.85+.89*swing,-.44+.85*swing,-.38)
+    elbow.rotation.set(-.37+.24*swing,.6*swing,.2)
+  }
   if(p.combo&&p.action==='strike'){
     const swing=(1+Math.cos((p.t-.38)*Math.PI/.24))/2
     const down=Math.min(1,Math.max(0,(p.t-.46)*4))

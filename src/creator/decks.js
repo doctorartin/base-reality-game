@@ -2,11 +2,14 @@
 // Authored deck footprints double as the drawing stencil and as the
 // authority on level, holes and continuity across separate buildings.
 import {A} from '../malmo/materials.js'
+import {elevation} from '../malmo/detail.js'
+import {paintWindowRow,wallBands} from '../malmo/facades.js'
 import {from} from '../stockholm/geometry.js'
 import {leaves} from '../malmo/lund.js'
 import {perennial} from '../malmo/herbarium.js'
 import {deckHeight,roofSet,roofLanding,touches,exposedEdges} from './contract.js'
 import {local} from './site.js'
+import {railIndex} from '../parapets.js'
 const {cos,sin,abs,hypot}=Math
 const paint=key=>key==='lawn'?0xabc099:key==='roof'?0xb1aaa7:0xd9d8d1
 
@@ -52,13 +55,29 @@ export function paintEnvelope(b,home,q){
   for(const [k,ring] of q.poly.entries())for(const [i,a] of ring.entries()){
     const c=ring[(i+1)%ring.length],d=hypot(a[0]-c[0],a[1]-c[1])
     const bays=Math.max(1,Math.round(d/1.82))
-    if(k||!q.front.includes(i)){
+    const rows=!k&&q.windows?.[i],front=q.front.includes(i)
+    if(k||!front&&!rows){
       b.wall(c,a,0,q.h,tint,tile,[0,0,d/10,q.floors/3],.65)
       continue
     }
-    const lobby=Math.min(3.75,q.h-.22)
+    const lobby=rows?q.h/q.floors:Math.min(3.75,q.h-.22)
     const open=q.openings.some(o=>o.edge===i)
-    if(dark||open||home.skin==='curtain'){
+    if(rows){
+      // Split only this edge. Never leave printed glass behind a solid
+      // override or a second set of mullions behind a specified pane.
+      const f=elevation(b,c,a)
+      const opaque=dark||tile===A.curtain||tile===A.office?A.cast:tile
+      wallBands(rows,front&&!rows[0]?1:0,q.floors,(j,next,custom)=>{
+        const ht=(next-j)*lobby
+        if(custom){
+          b.wall(c,a,lobby*j,ht,tint,opaque,[0,0,d/5,ht/5],.76)
+          for(let k=j;k<next;k++)paintWindowRow(b,f,q,rows[k],k)
+        }else if(!front)b.wall(c,a,lobby*j,ht,tint,tile,[0,j/3,d/10,next/3],.65)
+        else b.wall(c,a,lobby*j,ht,tint,tile,[0,(j-1)/2,bays/4,(next-1)/2],.79)
+      })
+      if(!front)continue
+    }
+    if(!rows?.[0]&&(dark||open||home.skin==='curtain')){
       // Deep tinted glazing is separate from the authored upper skin.
       b.wall(c,a,.07,lobby-.07,0x423e42,A.reflection,[0,0,bays/3,.94],.6)
       const nX=(c[1]-a[1])/d,nZ=(a[0]-c[0])/d
@@ -70,8 +89,8 @@ export function paintEnvelope(b,home,q){
       }
       b.rail(c,a,lobby,.17,.17,0x352e2d,A.cast)
       b.rail(c,a,.095,.19,.139,0x383538,A.copper)
-    }else b.wall(c,a,0,lobby,tint,tile,[0,0,d/5,lobby/5],.76)
-    b.wall(c,a,lobby,q.h-lobby,tint,tile,[0,0,bays/4,Math.max(1,q.floors-1)/2],.79)
+    }else if(!rows?.[0])b.wall(c,a,0,lobby,tint,tile,[0,0,d/5,lobby/5],.76)
+    if(!rows)b.wall(c,a,lobby,q.h-lobby,tint,tile,[0,0,bays/4,Math.max(1,q.floors-1)/2],.79)
     b.rail(c,a,q.h-.091,.18,.13,0x595454,A.cast)
   }
   b.surface(q.poly,q.h,home.terrace?paint(home.terrace):q.appearance.cover,home.terrace?A[home.terrace]:q.appearance.roofTile,4)
@@ -129,7 +148,12 @@ export function routes(b,site,def,world,angle){
   const graph=roofSet(def)
   const {surfaces,links}=graph
   for(const q of surfaces)if(q.house==null)deckMesh(b,q)
-  for(const edge of exposedEdges(graph))coping(b,edge)
+  const rails=railIndex()
+  for(const edge of exposedEdges(graph)){
+    coping(b,edge)
+    const {from,to,hole,row}=edge,h=hole?.905:.28
+    rails.segment(...world(...from),...world(...to),.123,deckHeight(row,...from)+h,deckHeight(row,...to)+h,row)
+  }
   paintRoofDetails(b,graph.details)
   const raised=graph.details.features.filter(f=>f.solid)
   const obstruction=(row,x,z)=>raised.find(f=>f.on===row.id&&touches(f.box,x,z,.27))
@@ -170,6 +194,7 @@ export function routes(b,site,def,world,angle){
     }
     return {x,z,level,yaw:angle+door.angle+Math.PI,pitch:.29,district:true,platform:true,
       tread,supports:(x,z)=>{const [u,v]=local(site.game,[x,z]);return touches(current,u,v)&&!obstruction(current,u,v)},
+      railEdge:(p,ux,uz,d)=>rails.hit(p,ux,uz,d,current),
       section:()=>current.id,reason:()=>reason}
   }
 }

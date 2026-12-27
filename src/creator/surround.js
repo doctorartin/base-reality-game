@@ -9,6 +9,8 @@ import {clipped,roundMetric} from './reference.js'
 import {planWidth,footStreet} from './street-plan.js'
 const {abs,min,max,hypot}=Math
 const outer=[-526,-526,526,526],frame=rectLoop(outer)
+import {edgeDistance} from './contract.js'
+const inClaim=(p,site)=>site.outline?edgeDistance(site.outline,...p)>=0:within(p,site.bounds)
 const within=(p,rect)=>p[0]>=rect[0]&&p[0]<=rect[2]&&p[1]>=rect[1]&&p[1]<=rect[3]
 const radial=([x,z,u,v])=>hypot(max(x,0,-u),max(z,0,-v))
 const areaOf=p=>abs(signed(p.ring))
@@ -44,7 +46,7 @@ export function localShapes(site,data,pkg={}){
   const out=[],rejected=[]
   function add(row,item,id,raw,holes=[]){
     // Filter never-visible centre patches before spending the context budget.
-    if(raw.length<3||raw.every(p=>within(p,site.bounds))||apart(bounds2(raw),outer))return
+    if(raw.length<3||raw.every(p=>inClaim(p,site))||apart(bounds2(raw),outer))return
     const reject=reason=>rejected.push({id,reason})
     const ring=shape(raw)
     if(ring.length<3||abs(signed(ring))<.5)return reject('degenerate')
@@ -54,7 +56,7 @@ export function localShapes(site,data,pkg={}){
     let index=0
     for(const [major,...holes] of parts){
       const simple=simplify(shape(major),96)
-      if(simple.length<3||simple.every(p=>within(p,site.bounds)))continue
+      if(simple.length<3||simple.every(p=>inClaim(p,site)))continue
       const feature={id:index?id+'-p'+index:id,...item,ring:simple}
       if(holes.length)feature.holes=holes.map(h=>simplify(h,32))
       const h=row.height??row.tags?.render_height
@@ -96,7 +98,7 @@ export function localShapes(site,data,pkg={}){
 }
 
 export function portableContext(site,map,pkg,coverage){
-  if(site.kind!=='area'||map.lookup!=='openfreemap')return
+  if((site.kind!=='area'&&!site.outline)||map.lookup!=='openfreemap')return
   const {out,rejected}=localShapes(site,map,pkg)
   const features=[],ids=new Set()
   let cost=0,points=0
@@ -123,7 +125,7 @@ export function mergeSurvey(site,pkg,sources){
       return
     }
     const p=describe({...row,source})
-    if(p.distance>570||p.ring.every(q=>within(q,site.bounds))){notes.push({id:p.id,source,reason:'outside sightline or inside playable area'});return}
+    if(p.distance>570||p.ring.every(q=>inClaim(q,site))){notes.push({id:p.id,source,reason:'outside sightline or inside playable area'});return}
     items.push(p);ids.add(p.id);index.set(key,p)
   }
   const context=pkg.street.context

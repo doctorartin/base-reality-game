@@ -26,7 +26,12 @@ const ride='br/car@1',paint='br/panel@1'
 const rad=a=>a*PI/180
 // Clip the finish too, not just the centreline. A diagonal pavement must
 // never paint over an adjoining claim or the protected end of a street.
-function trimmed(batch,ring,limits,y,color,tile,scale){
+import {clipContours} from './contours.js'
+function trimmed(batch,ring,limits,y,color,tile,scale,outline){
+  if(outline){
+    for(const shape of clipContours([ring],outline))batch.surface(shape,y,color,tile,scale)
+    return
+  }
   for(let i=0;i<4;i++){
     const sign=i<2?-1:1,k=i%2,edge=limits[i]
     const points=ring;ring=[]
@@ -50,7 +55,7 @@ function joinFinishes(b,site){
     }
   }
 }
-function lane(batch,[x,z,u,v,w],detail,limits,finish='road'){
+function lane(batch,[x,z,u,v,w],detail,limits,finish='road',outline){
   const L=hypot(u-x,v-z),a=atan2(z-v,u-x)
   const f=(s,d)=>from(x,z,a,s,d)
   const end=(s,d)=>{
@@ -62,7 +67,7 @@ function lane(batch,[x,z,u,v,w],detail,limits,finish='road'){
   function strip(d,y,width,tile,scale,col){
     if(!limits)return batch.strip(f(0,d),f(L,d),y,width,col,tile,scale)
     const small=d-width/2,big=d+width/2
-    trimmed(batch,[end(0,small),end(L,small),end(L,big),end(0,big)],limits,y,col,tile,scale)
+    trimmed(batch,[end(0,small),end(L,small),end(L,big),end(0,big)],limits,y,col,tile,scale,outline)
   }
   const road=finish==='road'
   strip(0,.004,w,A[finish],road?3.3:finish==='brick'?2.4:2.38,road?0xe4e1dd:0xe9e6dc)
@@ -377,21 +382,24 @@ export function renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surrou
   const {houses,lanes}=pkg.street
   const [l,t,r,d]=site.bounds
   const ground=pkg.street.ground||'lawn'
-  b.surface([quad((l+r)/2,(t+d)/2,r-l,d-t)],remote?-.022:.002,ground==='lawn'?0xe0dcba:0xebe8e2,A[ground],ground==='lawn'?6.7:3.1)
+  b.surface([site.outline||quad((l+r)/2,(t+d)/2,r-l,d-t)],remote?-.022:.002,ground==='lawn'?0xe0dcba:0xebe8e2,A[ground],ground==='lawn'?6.7:3.1)
   for(const [index,p] of (pkg.street.patches||[]).entries()){
     const wet=p.surface==='water',lawn=p.surface==='lawn'
     b.surface([p.ring],(remote?-.012:.0025)+index*.00005,wet?0x89b9bf:lawn?0xe0dcba:0xebe8e2,A[p.surface],lawn?6.7:3.1)
     if(wet)blocks.push(waterBox(p,index))
   }
   if(!remote)joinFinishes(b,site)
-  for(const [j,strip] of lanes.entries())lane(b,strip,true,modern?[l,t,r,remote?d:-8]:null,laneFinish(pkg,j))
+  for(const [j,strip] of lanes.entries())lane(b,strip,true,modern?[l,t,r,remote?d:-8]:null,laneFinish(pkg,j),site.outline)
   const buildings=modern?new Batch(mats):null
   const doors=modern?frontages(buildings,site,pkg,group,world):[]
   buildings?.finish(group,'District houses')
+  // V1 villas occupy a span between paving and props in the older draw.
+  const start=new Map([...b.bins].map(([key,v])=>[key,v.idx.length]))
   for(const [i,home] of houses.entries()){
     if(!modern) villa(b,home,i,lanes)
-    blocks.push({...houseBox(home,i),ring:home.ring})
+    blocks.push({...houseBox(home,i),houseIndex:i})
   }
+  const end=new Map([...b.bins].map(([key,v])=>[key,v.idx.length]))
   const props=furniture(pkg,site,group,blocks,mats,world)
   let car=null,i=0
   for(const o of pkg.objects){
@@ -408,7 +416,9 @@ export function renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surrou
     if(o.mesh==='br/hedge@1')hedge(b,o.x,o.z,yaw,i)
     blocks.push(streetBox(o));i++
   }
+  const first=group.children.length,modes=[...b.bins].filter(([,v])=>v.idx.length)
   b.finish(group,'Frontages')
+  for(const [i,[key]] of modes.entries())group.children[first+i].userData.shellSpan=[start.get(key)||0,end.get(key)||0]
   // One cached static sun pass, same vector and resolution as the city.
   // Standalone rooms and existing places never enter this branch.
   for(const part of group.children)if(part.material===mats.leaf)part.castShadow=true
@@ -419,7 +429,7 @@ export function renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surrou
     sun.position.set(x-50,70,z+60)
     sun.shadow.needsUpdate=true
   }
-  const view=remote&&pkg.street.version===3?horizon(group,mats,site,pkg,sun,surround):null
+  const view=(remote||site.outline)&&pkg.street.version===3?horizon(group,mats,site,pkg,sun,surround):null
   const panels=cladding(group,mats,sky,pkg.street.panels,view)
   const context=view?places=>{view.context(places);panels?.refresh()}:remote?surroundings(group,mats,site,pkg,sun,surround):null
   const shield=overheadProtection(pkg.street,panels?.mesh)

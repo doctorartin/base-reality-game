@@ -153,7 +153,7 @@ def build():
             'roads':[[r['w'],r.get('name',''),line(r['line'])] for r in m['roads']],
             'streets':[[n,line(p)] for n,p in m.get('names',[])],
             'banks':[[line(r) for r in p] for p in m['lawn']]}
-    atlas=json.loads(subprocess.check_output(['node','--import','./tools/malmo/headless.mjs','tools/creator/survey.mjs'],cwd=ROOT,input=json.dumps(atlas).encode()))
+    atlas=json.loads(subprocess.check_output(['node','--import','./tools/malmo/headless.mjs','tools/creator/survey.mjs'],cwd=ROOT,input=json.dumps(dict(atlas=atlas,context=context)).encode()))
     for name,c in atlas['cities'].items():
         print('Navigable',name, len(c['pads']), 'pads', *c['extensions'].keys())
         assert len(c['pads'])>100 and len(c['extensions'])>1

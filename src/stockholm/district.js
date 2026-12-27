@@ -138,6 +138,9 @@ export function district(parent,mats,data){
       if(H<=0)continue
       const [modern,glass,tone,windows]=shadeAt(q,x,z)
       const floors=max(1,round(H/(modern?3.79:3.64)))
+      // Persist the rendered game envelope, including height overrides. Raw
+      // source levels alone do not describe the roof used in this scene.
+      q.interiorEnvelope={floors,top,flat:true,modern}
       const oldTown=x>-342&&x<125&&z>773&&z<1290
       const shopping=dist<615&&z<448||oldTown||dist<847&&z<522&&id%3!==0||
         (z< -470&&x> -182&&x<64||z>1550&&z<2250&&x< -220&&x> -485)&&id%4===0
@@ -219,7 +222,9 @@ export function district(parent,mats,data){
       if(poly.length===1&&inside(poly[0],x,z)&&x1-x0>10&&z1-z0>10&&H>7&&poly[0].length<=14&&(detail||id%4===1)){
         const r=poly[0]
         if(!modern){
+          q.interiorEnvelope.flat=false
           const peak=top+min(5.1,min(z1-z0,x1-x0)*.24)
+          q.interiorEnvelope.ridge={x,z,peak,stack:!!(chic||oldTown||id%3===1)}
           const interp=([p,t])=>[.69*p+.31*x,peak,.69*t+.31*z]
           loops(r,(a,c)=>{
             b.face([c[0],top,c[1]],[a[0],top,a[1]],interp(a),interp(c),roof,M.roof,[0,0,length(a,c)/6,1])
@@ -227,7 +232,9 @@ export function district(parent,mats,data){
           b.surface([r.map(t=>[interp(t)[0],interp(t)[2]])],peak,roof,M.roof,5)
           if(chic||oldTown||id%3===1)d.box(x,peak+1.3,z,1.07,2.6,.88,tone,0,M.brick)
         }else if(x1-x0>17){
-          d.box(x,top+.89,z,4.3+rand()*2.9,1.8,5.7,slate,0,M.roof)
+          const w=4.3+rand()*2.9
+          q.interiorEnvelope.unit={x,z,w,d:5.7,h:1.8}
+          d.box(x,top+.89,z,w,1.8,5.7,slate,0,M.roof)
         }
       }
     }

@@ -115,13 +115,46 @@ def check(s,root,full):
   s.click('#leaveCar');state=tick(54)
   assert state['phase']=='foot' and q('street.contains(G.player.x,G.player.z)')
   h.log('PASS enter, drive, stop at boundary, exit',s.device,state)
+ street_version=q('street.pkg.street.version')
  def door():
   q('(()=>{const d=street.street.doors[0];G.cam(d.x+1.61*d.nx,d.z+1.61*d.nz,Math.atan2(d.nx,d.nz),.13)})()')
   point=q('aimAt(street.street.doors[0],1.2)')
   h.log('at entrance',point,q('input()'))
   assert 'Open' in q("input().primary||''")
+  projected=q('G.homes.door(street.street.doors[0])?.a.b.id')
+  if street_version==2:assert projected, 'Known eligible place/2 must use the shared footprint'
+  before=q('G.me.slice(0,3)')
   click(point)
-  state=tick(22);h.log('lobby',state)
+  state=tick(22);h.log('door response',state)
+  if projected:
+   assert not state['inside'] and state['primary']=='Close door' and before==q('G.me.slice(0,3)')
+   q('window.starting=street.street.doors[0];window.localShell=G.homes.active.get('+json.dumps(projected)+');true')
+   q('window.address=localShell.b.doors.find(d=>d.slot===starting.slot);window.pathIn=localShell.plan.approach(address)')
+   assert q('pathIn.length>=2&&localShell.plan.roof')
+   h.log('approach',q('pathIn'))
+   q('steer(pathIn)')
+   assert q('G.homes.inside===localShell')
+   s.shot('lobby')
+   if q('!!localShell.live.car'):
+    q('steer([localShell.plan.call,localShell.plan.cab])')
+    assert 'Roof' in q('input().other||""')
+    click(alt=True);q('sail(localShell.plan.last)')
+    q('steer([localShell.plan.call,localShell.plan.lobby])')
+   else:
+    q('()=>{for(let k=0;k<localShell.plan.last;k++)steer(localShell.plan.route(k))}')
+   assert q('G.me[2]>=17&&G.info().building.zone==="roof"')
+   s.shot('roof')
+   if q('!!localShell.live.car'):
+    q('steer([localShell.plan.call,localShell.plan.cab])')
+    assert 'Ground' in q('input().other||""')
+    click(alt=True);q('sail(0)')
+    q('steer([localShell.plan.call,localShell.plan.lobby])')
+   else:
+    q('()=>{for(let k=localShell.plan.last-1;k>=0;k--)steer(localShell.plan.route(k).reverse())}')
+   q('steer([...pathIn].reverse().concat(pad(address,1.52)))')
+   assert not q('G.homes.inside||G.inside') and math.dist(q('G.me.slice(0,3)'),before)<.44
+   h.log('PASS walk through existing door, roof and correct outside anchor',s.device,projected)
+   return
   assert state['inside']
   q('G.look(-.81)')
   h.step(s,'w',9 if s.mobile else 11)
@@ -157,7 +190,8 @@ if __name__=='__main__':
  with h.sync_playwright() as pw:
   h.pw=pw;h.worker=h.Worker()
   try:
-   h.app=h.instrument(Path('tools/creator/parity-probe.js').read_text())
+   trace=Path('tools/rooms/probe.js').read_text().split('// in scene\n',1)[1]
+   h.app=h.instrument(Path('tools/creator/parity-probe.js').read_text()+'\n'+trace)
    browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM') or shutil.which('chromium'),
     args=['--enable-unsafe-swiftshader','--use-angle=swiftshader','--disable-accelerated-2d-canvas','--disable-gpu-rasterization','--disable-dev-shm-usage','--enable-webgl'])
    for device in sys.argv[2:] or ['desktop','touch']:

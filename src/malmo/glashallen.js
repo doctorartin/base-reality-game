@@ -43,24 +43,9 @@ function vestibule(b,x,z,side,near,end=false){
   }
   const sets=end?[-2.2,2.2]:[0]
   for(const k of sets){
-    for(const s of [-1,1]){
-      const U=u+k+s*.097
-      f.box(U,1.176,.062,.938,.083,chrome,.236)
-      f.box(u+k+s*(end?1.686:2.018),1.537,.12,3.093,.138,steel,.079)
-      f.box(u+k+s*(end?.751:.957),1.482,.059,2.857,.096,al,.149)
-    }
-    const w=end?3.18:3.817
-    f.lip(u+k,2.856,w+.203,.164,.219,steel,.078,true)
-    if(!near)continue
-    f.panel(u+k-w*.5,.144,w,.118,chrome,.167)
-    for(const y of [1.035,1.221]){
-      for(let j=0;j<20;j++)f.panel(u+k+w*(j/20-.498),y,.087,.038,0xdbe6d6,.164)
-    }
-    for(const s of [-1,1]){
-      const a=u+k+s*.628
-      f.panel(a-.164,1.483,.328,.307,0x35618b,.164)
-      f.panel(a-.146,1.561,.292,.061,ivory,.174)
-    }
+    const w=end?2:2.6
+    for(const s of [-1,1])f.box(u+k+s*(w/2+.065),1.537,.12,3.093,.138,steel,.079)
+    f.lip(u+k,2.918,w+.31,.164,.219,steel,.078,true)
   }
 }
 
@@ -143,8 +128,13 @@ function departures(b,f,u,y,v,near){
 function atrium(b,q,near){
   // Cast steel columns carry transverse open trusses and the roof lantern.
   // Leave the vision lanes through both doors open.
-  box(b,-75.5,.021,-64,40.596,.103,17.721,0x7d847b,A.dressed,3.25)
-  box(b,-58.63,3.718,-64,1.735,7.383,17.692,0x5d5547,A.bond,3.557)
+  box(b,-76.13,.021,-64,41.82,.103,17.96,0x7d847b,A.dressed,3.25)
+  // The actual glass roof continues to x=20 above the cross-concourse.
+  // Leave the central span beside the ticket machines open to Banhallen.
+  for(const z of [-70.1,-57.9])box(b,-58.63,3.718,z,1.735,7.383,5.6,0x5d5547,A.bond,3.557)
+  box(b,-58.63,6.11,-64,1.735,4.36,6.6,0x5d5547,A.bond,3.557,true)
+  const through=face(b,-59.6,-68,-59.6,-60)
+  through.sign(4,4.363,5.51,.864,'↑   Spår 5 – 10','#122e42',text,.038,'bold',32)
   for(let j=0;j<=5;j++){
     const x=-94.257+j*7.236,y=8.324-(j*.14)
     for(const d of [-1,1]){
@@ -179,7 +169,7 @@ function atrium(b,q,near){
       lean(b,start,tall-off,z,end,tall-off,z,.082,steel)
     }
     for(let x=start;x<end;x+=4){
-      lean(b,x,.017,z,x,tall,z,.077,0x243436,7)
+      lean(b,x,abs(x+82)<1.47?3:.017,z,x,tall,z,.077,0x243436,7)
       if(near){
         lean(b,x,3.823,z,x,7.515,z-.396*out,.031,chrome)
         lean(b,x,8.576,z-.24*out,x,10.732,z,.043,steel)
@@ -208,7 +198,14 @@ function atrium(b,q,near){
   barrows(b,near)
 }
 
-export function additionalHall(claim){
+export function additionalHall(claim,nav){
+  for(const z of [-70.1,-57.9]){
+    nav.block(...es(-58.63,z),1.735,5.6,-bearing,7.41)
+    nav.block(...es(-61.1,z),2.96,4.43,-bearing,3.83)
+  }
+  for(let j=0;j<=5;j++)for(const d of [-1,1])
+    nav.block(...es(-94.257+j*7.236,-64+d*7.111),.46,.46,-bearing,8)
+
   coreBricks(claim,face,p)
   const [x,z]=es(-75,-64)
   claim({name:'Glashallen',x,z,l:x-21,r:x+21,t:z-29,d:z+29},atrium,261,64)

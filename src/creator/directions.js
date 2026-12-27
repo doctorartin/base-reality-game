@@ -1,7 +1,7 @@
 // Optional information signs reference an actual entrance in this build.
 // The marker lives in the current play session only. Route calculations
 // are on demand and never change the player's steering or the build pin.
-import {paintFootprint} from './contract.js'
+import {paintFootprint,edgeDistance} from './contract.js'
 
 export function doorPath(site,blocks,start,end){
   const [l,t,r,b]=site.bounds,step=.32,inset=.38
@@ -15,7 +15,7 @@ export function doorPath(site,blocks,start,end){
   }
   for(let i=0;i<blocked.length;i++){
     const [x,z]=point(i)
-    if(x<l+inset||x>r-inset||z<t+inset||z>b-inset)blocked[i]=1
+    if(site.outline&&edgeDistance(site.outline,x,z)<inset||x<l+inset||x>r-inset||z<t+inset||z>b-inset)blocked[i]=1
   }
   const nearest=([x,z])=>{
     let k=-1,best=.56

@@ -42,5 +42,10 @@ export function bumpPath(p,m,side,clear){
     if(j>0){p.side=choice;p.tx+=x*j/n;p.tz+=z*j/n;break}
   }
   p.spin=sign(m.speed||1)*head
+  // A full-size chassis can keep touching the limbs after the initial
+  // strike. The existing traced route remains available to distant actors,
+  // gentle nudges and the escape roll (which has no vehicle dimensions).
+  p.vehicleHit=!p.gentle&&m.width>0&&m.length>0&&!p.guest?
+    {car:m,x:m.x,z:m.z,heading,side,vx:m.vx??c*m.speed,vz:m.vz??-s*m.speed}:null
   p.bump=.62
 }

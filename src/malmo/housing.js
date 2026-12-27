@@ -90,6 +90,8 @@ export function loggia(b,f,x,y,width,d,s,t,lite=false){
   // Project a real soffit and two returns with the glass recessed
   // between the fascia and the top rail. Avoid separate transparent draws.
   f.lip(x,y-.071,width,.137,d,col,.014,true)
+  const chair=!lite&&s%7!==1&&s%11===0&&width>1.74
+  b.balcony?.(f,chair?x+width/4:x,y-.071+.137/2,chair?width/2:width,d-.046,y+.958+.052,d-.006,.026)
   f.panel(l,y+.958,width,.052,bar,d-.006)
   f.panel(l+.014,y+.062,width-.028,.882,pick(glassTints,s),d-.046,'glass')
   const n=lite?2:max(2,round(width/1.1))
@@ -103,7 +105,7 @@ export function loggia(b,f,x,y,width,d,s,t,lite=false){
   if(s%7===1||s%11===5){
     const side=s%3===0?1:-1
     garden(f,x+side*width*.229,y+.882,min(.893,width*.46),t.awning,d+.123,s)
-  }else if(s%11===0&&width>1.74){
+  }else if(chair){
     // Wooden balcony chair. A single sloping back and visible armrest
     // silhouettes read much more clearly through the tinted rail.
     f.lip(x-.271,y+.457,.533,.072,.46,oak,d*.242,true)

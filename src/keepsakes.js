@@ -1,6 +1,8 @@
 import {unobstructed} from './motion.js'
 import {shrubs} from './shrubs.js'
 import {finds} from './arcade.js'
+import {EQUIPMENT} from './play/catalog.js'
+import {gearModel} from './play/gear-art.js'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
@@ -210,17 +212,26 @@ export function goldFinish(){
   mesh.name='Golden handgun'
   return mesh
 }
+const molds=new Map()
+export function equipmentModel(id){
+  if(!Object.hasOwn(EQUIPMENT,id))throw new TypeError('Unknown equipment ID')
+  if(!['pop','burst','vista','puff','bat'].includes(id))return gearModel(id)
+  if(!molds.has(id))molds.set(id,art(id))
+  const mesh=molds.get(id).clone(false)
+  mesh.material=mesh.material.clone()
+  return mesh
+}
 export function keepsakes(scene,player,balance,people,boxes){
   const wallets=art('wallet')
   const items=people.map((owner,i)=>{
     const id=i===0?'pop':i===1?'bat':'wallet'
-    const mesh=id==='wallet'?wallets.clone():art(id)
+    const mesh=id==='wallet'?wallets.clone():equipmentModel(id)
     mesh.visible=false
     scene.add(mesh)
     return {id,owner,ownerId:i+1,mesh,state:'owned',label:mesh.name}
   })
   for(const [id,x,z] of finds){
-    const mesh=art(id)
+    const mesh=equipmentModel(id)
     mesh.visible=false
     scene.add(mesh)
     items.push({id,x,z,home:{x,z,level:0},mesh,label:mesh.name,level:0,age:2,state:'ground',find:true})
@@ -248,18 +259,42 @@ export function keepsakes(scene,player,balance,people,boxes){
     return stock
   }
   const leaves=shrubs(player,items,scene)
-  // Register only on an explicitly authored landing. Keep this singleton
-  // out of both the street roster and the shrub prize pool.
-  let vista
-  function rooftop(x,y,z){
-    if(vista)return vista
-    if(![x,y,z].every(Number.isFinite))throw new TypeError('Invalid rooftop position')
-    const mesh=art('vista'),home={x,z,level:y}
-    mesh.position.set(x,y+.48,z)
+  const placements=new Map(),claimed=new Set()
+  function make(id){
+    if(!Object.hasOwn(EQUIPMENT,id))return null
+    const mesh=equipmentModel(id)
+    mesh.visible=false
     scene.add(mesh)
-    vista={...home,id:'vista',home,mesh,label:'Vista · Arcade sniper',age:2,state:'ground',find:true}
-    items.push(vista)
-    return vista
+    const item={id,find:true,market:true,issued:true,mesh,label:EQUIPMENT[id].label,state:'stock',age:0}
+    items.push(item)
+    return item
+  }
+  function discard(item){
+    const i=items.indexOf(item)
+    if(i<0||balance.equipment===item||balance.small===item||balance.big===item)return false
+    items.splice(i,1)
+    item.state='spent';item.mesh.removeFromParent()
+    if(item.branch)item.mesh.geometry.dispose()
+    item.mesh.material.dispose()
+    return true
+  }
+  function place({id,x,z,level=0,key}){
+    if(!Object.hasOwn(EQUIPMENT,id)||![x,z,level].every(Number.isFinite))return ()=>{}
+    const source='find:'+(key||[id,x,z,level].join(':'))
+    if(placements.has(source))return ()=>{}
+    const item=make(id)
+    const home={x,z,level}
+    Object.assign(item,{...home,home,source,issued:false,market:false,state:claimed.has(source)?'spent':'ground',age:2})
+    placements.set(source,item)
+    return ()=>{
+      if(placements.get(source)!==item)return
+      placements.delete(source)
+      if(!item.claimed){discard(item);return}
+      // A street can unload while its item is in hand or on another street.
+      // Keep that one physical instance. Suppress its source until Reset.
+      claimed.add(source)
+      item.issued=true
+    }
   }
   const burst=model('Impact flecks',Array.from({length:9},(_,i)=>[
     round(.034,.054,.03).translate(.18*Math.sin(i*4),.1*Math.cos(i*3),.18*Math.cos(i*4)),i%2?0xa3202b:0xc53735]))
@@ -277,10 +312,8 @@ export function keepsakes(scene,player,balance,people,boxes){
   burst.visible=false
   let flash,time=0
   function reset(){
-    for(let i=items.length-1;i>=0;i--)if(items[i].branch){
-      const m=items.splice(i,1)[0].mesh
-      m.removeFromParent();m.geometry.dispose();m.material.dispose()
-    }
+    claimed.clear()
+    for(let i=items.length-1;i>=0;i--)if(items[i].issued||items[i].branch)discard(items[i])
     leaves.reset()
     time=0;burst.visible=hand.visible=tears.visible=false
     for(const item of items){
@@ -310,7 +343,9 @@ export function keepsakes(scene,player,balance,people,boxes){
   function closest(project=()=>0,previous,precise=false){
     let best=null,score=Infinity
     for(const item of items){
-      if(item.state!=='ground'||item.age<.34||Math.abs((player.level??0)-item.level)>1)continue
+      // The hatch offers its own alternate until claimed. A dropped
+      // rifle competes with other loose items by the ordinary rules.
+      if(item.state!=='ground'||item.hatch&&!item.claimed||item.age<.34||Math.abs((player.level??0)-item.level)>1)continue
       const d=Math.hypot(player.x-item.x,player.z-item.z)
       if(d>(item.find?3:1.64))continue
       const x=project(item)
@@ -342,22 +377,36 @@ export function keepsakes(scene,player,balance,people,boxes){
     const t=balance.progress,bend=Math.sin(t*Math.PI)
     for(const item of items){
       const {mesh,id,x,z}=item
-      const held=item===balance.equipment
+      if(item.state==='flight')continue // owned by the throw simulation
+      const carried=item===balance.equipment||item===balance.small||item===balance.big&&!balance.loan
+      const held=carried&&item===balance.equipment&&carry&&!['hug','plead'].includes(player.action)
       const posed=held&&player.festival?.active&&id===player.heldArcade
-      const parent=held?(posed?player.trunk:player.limbs[0].elbow):scene
+      const parent=carried?(!held||posed?player.trunk:player.limbs[0].elbow):scene
       if(mesh.parent!==parent)parent.add(mesh)
-      mesh.visible=held?carry&&!['hug','plead'].includes(player.action):
-        street&&item.state==='ground'&&Math.abs(x-player.x)<(item.find?13:55)&&Math.abs(z-player.z)<(item.find?13:55)
+      mesh.visible=carried?player.g.visible&&!player.swimming:
+        street&&item.state==='ground'&&Math.abs(x-player.x)<(item.find?17:55)&&Math.abs(z-player.z)<(item.find?17:55)
       if(!mesh.visible)continue
+      if(carried)mesh.material.emissive.setHex(0)
+      if(carried&&!held){
+        const hip=item===balance.small
+        mesh.scale.setScalar(hip?.81:.85)
+        if(hip){
+          mesh.position.set(.196,-.042,-.111)
+          mesh.rotation.set(id==='pop'||id==='paintball'?1.31:.07,.17,.13)
+        }else{
+          mesh.position.set(.035,.248,id==='minigun'?-.32:-.226)
+          mesh.rotation.set(id==='bow'?.08:-1.55,0,.52,'ZXY')
+        }
+        continue
+      }
       if(held){
         if(posed){
           mesh.position.copy(player.festival.position)
           mesh.quaternion.copy(player.festival.quaternion)
         }else{
           mesh.position.set(-.075,-.36,id==='bat'?.22:.09)
-          mesh.rotation.set(-.16,-.28,.24)
+          mesh.rotation.set(-.16,-.28,.24,'XYZ')
         }
-        if(item.find)mesh.material.emissive.setHex(0)
         mesh.scale.setScalar(.92)
         continue
       }
@@ -366,13 +415,19 @@ export function keepsakes(scene,player,balance,people,boxes){
       const lift=taking?T.MathUtils.smoothstep(t,.19,.9):0
       const h=id==='wallet'?.07:id==='bat'?.078:.1
       mesh.scale.setScalar(1-lift*.63)
-      mesh.rotation.set(0,-.62,id==='pop'?Math.PI/2:0)
+      mesh.rotation.set(0,-.62,id==='pop'?Math.PI/2:0,'XYZ')
       mesh.position.set(x+(player.x-x)*lift,item.level+h+.73*(1-Math.min(1,item.age/.34)**2)+lift*.95,z+(player.z-z)*lift)
-      if(item.find){
+      if(item.hatch&&!item.claimed){
+        // Show the side profile even when the approach is a narrow stair.
+        // Do not rotate through the lid or lift a focused rifle out of view.
+        mesh.material.emissive.setHex(0x302440)
+        mesh.position.y+=(.78+.04*Math.sin(item.age*3))*(1-lift)
+        mesh.rotation.set(-.21,item.yaw,.07,'YXZ')
+      }else if(item.find){
         const pulse=Math.sin(item.age*3)
         item.reveal=T.MathUtils.damp(item.reveal||0,focus===item?1:0,9,dt)
         mesh.material.emissive.setHex(0x74818d).multiplyScalar(.032+.018*pulse)
-        mesh.position.y+=(.38+.06*pulse+(player.rooftop&&id==='vista'?.53:1.66)*(item.reveal||0))*(1-lift)
+        mesh.position.y+=((id==='bow'?.73:.38)+.06*pulse+(player.rooftop&&id==='vista'?.53:1.66)*(item.reveal||0))*(1-lift)
         mesh.rotation.set(.16,item.age*.83,.1)
       }
       // A committed wallet can finish through a flinch. Keep that
@@ -390,5 +445,5 @@ export function keepsakes(scene,player,balance,people,boxes){
       burst.scale.setScalar(1+(.26-time)*4)
     }
   }
-  return {branch,leaves,items,rooftop,marketItem,drop,update,closest,reset,carrier:p=>items[0]?.owner===p&&items[0]?.state==='owned'}
+  return {make,discard,place,branch,leaves,items,marketItem,drop,update,closest,reset,carrier:p=>items[0]?.owner===p&&items[0]?.state==='owned'}
 }

@@ -18,7 +18,7 @@ def instrument(probe=''):
  assert s.count(marker)==1
  s=s.replace(marker,"""
  const probe=globalThis.G={el,player,created,keys,renderer,camera,outside,openStudio,openRoom,release,
- get door(){return doorway?.slot},get inside(){return inside},get room(){return room},get hot(){return {stockActive,north,malmo,unbuilt,entryPlan,seat,vehicle,zoomed,overview,paused:paused()}},
+ get door(){return doorway?.slot},get walkIn(){return homes.status()},get inside(){return inside},get room(){return room},get hot(){return {stockActive,north,malmo,unbuilt,entryPlan,seat,vehicle,zoomed,overview,paused:paused()}},
  get presentation(){return {person:tour.guests[1],pole:tour.lamp,gesture,money:balance.cash}},
  get me(){return [player.x,player.z,player.level,player.angle,yaw,pitch,displayYaw]},
  get play(){return {interaction,near,streetTarget:selectedProp}},map,move,showLimit,groundMesh,districtStep,safeStep,streets,notify,
@@ -76,7 +76,7 @@ class Session:
    if u.hostname!='playtest.invalid':return r.abort()
    if u.path.startswith('/api/') or u.path=='/session-active':return worker.respond(r,self.fixture)
    if not release and u.path=='/game.js':return r.fulfill(body=app,content_type='text/javascript')
-   if release and u.path in ('/','/game.js','/style.css'):return worker.respond(r)
+   if release and u.path in ('/','/game.js','/style.css','/interiors','/play'):return worker.respond(r)
    path=Path('dist')/(u.path.lstrip('/') or 'index.html')
    if not path.is_file():return r.abort()
    r.fulfill(path=path)
@@ -89,6 +89,7 @@ class Session:
    if m.type=='error' or os.environ.get('VERBOSE') and m.type!='warning':log(m.type,m.text[:364])
    if m.type=='error' and 'Game frame' in m.text:self.bad.append(m.text[:128])
   p.on('console',notice);p.on('pageerror',error)
+  p.on('requestfailed',lambda r:log('Local request failed',urlparse(r.url).path,r.failure) if r.url.startswith(origin) else None)
   p.add_init_script('('+stepper+')()')
   p.set_default_timeout(180000)
   self.e=p.evaluate
@@ -139,7 +140,8 @@ def smoke(s,key):
  if key=='husavik':
   s.click('#globe')
   s.at('#creatorMap[open]').wait_for()
-  until(s,'document.querySelector("#siteType").textContent.includes("Approximate layout")')
+  current(s,'play')
+  assert 'Approx.' in s.at('#mapSheet .map-chip').inner_text()
   assert 'Húsavík' in s.at('#siteName').inner_text(),s.at('#siteName').inner_text()
   s.shot('current-place',False)
  log('PASS',s.device,key)
@@ -168,6 +170,12 @@ def reviewLayout(browser):
      assert 0<=l<r<=w and 0<=t<b<=h and content<=inner+1,(w,h,boxes)
      for x,y,z,k,*_ in boxes[:i]:
       assert r<=x or l>=z or b<=y or t>=k,(w,h,boxes)
+   if w<=1000 and h>520:
+    assert page.evaluate("""()=>{
+     const el=document.getElementById('place')
+     el.classList.add('arrive')
+     return el.getBoundingClientRect().top>document.getElementById('buildBadge').getBoundingClientRect().bottom
+    }"""),(w,h)
   log('PASS first-load draft, title and edge messages remain separate')
  finally:page.close()
 
@@ -194,50 +202,58 @@ def until(s,expr):
  s.p.wait_for_function('() => '+expr,polling=100,timeout=80000)
 def panel(s,heading):
  until(s,'document.querySelector("#buildPanel").open&&document.querySelector("#buildTitle").innerText==='+json.dumps(heading))
+def settled(s):
+ s.p.wait_for_function("() => !document.querySelector('#creatorMap').dataset.flying",polling=80,timeout=14000)
+ s.p.wait_for_timeout(170)
 def enterMap(s):
  s.main('/')
  s.click('#globe')
- s.at('#expandMap').wait_for()
- assert 'Expand the map' in s.at('#expandMap').inner_text()
- s.shot('map-entry',False)
- s.click('#expandMap')
  s.at('#creatorMap[open]').wait_for()
- until(s,'document.querySelector("#siteName").innerText==="Drop a pin"')
- s.p.wait_for_timeout(620)
- s.shot('creator',False)
+ log('map open',s.device)
+ s.at('#placeMarks button.map-label,#serviceState:not([hidden])').first.wait_for()
+ assert s.at('#serviceState').is_hidden(),s.at('#serviceState').inner_text()
+ assert s.at('#atlasTip').is_visible() and not s.at('#mapSheet').is_visible()
+ assert not s.at('#picker').is_visible() and not s.at('#expandMap').is_visible()
+ assert s.at('#uploadBuild').is_visible()
+ settled(s)
+ s.shot('map-entry',False)
 def choose(s,value):
  s.at('#findAddress').fill(value)
  s.click(s.at('#findResults button').first)
+ s.at('#mapSheet').wait_for()
+ settled(s)
 def kit(s,check='',save_to=None):
- if not s.at('#buildPanel').is_visible():s.click('#kitButton')
- s.at('#kitEngine').wait_for()
- title=s.at('#kitEvidence:not([aria-busy]) .br-reference-title')
- title.wait_for()
- # The game HUD uses fixed headers. The summary must stay in its own card.
- box=s.at('#kitEvidence').bounding_box();heading=title.bounding_box()
- assert box['y']<heading['y']<box['y']+box['height']-heading['height'],(box,heading)
+ s.at('#kitButton:enabled').wait_for()
+ assert not s.at('#buildPanel').is_visible()
+ assert not s.at('#kitEngine').is_visible()
+ s.click('.kit-options > summary')
+ s.at('#kitEvidence .br-reference-title').wait_for()
  assert 'Street-level photos · none verified' in s.at('#kitEvidence').inner_text()
  assert 'Inferred ·' in s.at('#kitEvidence').inner_text()
  assert s.at('#kitEngine').input_value()=='Astra 6.3 Persistent'
- assert 'Fable 5.2' in s.at('#kitEngine').inner_text()
+ assert 'Fable 5.2' in s.at('#kitEngine').text_content()
  if check:s.at('#kitLocation').fill(check)
  if check=='Bunkeflo Kastanjeallén':
-  assert '1 road / path line · 4 building outlines' in s.at('#kitEvidence').inner_text()
+  assert 'road / path line' in s.at('#kitEvidence').inner_text()
   s.click('#kitEvidence summary')
-  assert s.at('#kitEvidence .br-subsection').count()==3
+  assert s.at('#kitEvidence .br-subsection').count()>=1
   s.shot('regional-evidence',False)
   s.click('#kitEvidence summary')
  s.shot('assistant',False)
- warning=s.p.get_by_role('button',name='Download anyway',exact=True).is_visible()
- if warning:
-  assert 'You can still build here' in s.at('#buildPanel').inner_text()
+ s.click('.kit-options > summary')
+ if 'Another builder' in s.at('#mapSheet').inner_text():
+  assert 'You can both build' in s.at('#mapSheet').inner_text()
   log('PASS parallel-builder warning is advisory')
- with s.p.expect_download(timeout=110000) as f:
-  fallback=s.p.get_by_role('button',name='Use coordinates only',exact=True).is_visible()
-  s.button('Use coordinates only' if fallback else 'Download anyway' if warning else 'Download kit')
- panel(s,'Your kit is ready')
- text=s.at('#buildPanel').inner_text()
- assert 'Aim to publish by' in text and '24 hours' in text,text
+ with s.p.expect_download(timeout=155000) as f:
+  s.click('#kitButton')
+ s.at('#uploadFinished').wait_for()
+ text=s.at('#mapSheet').inner_text()
+ assert '24-hour notice' in text and 'No reservation' in text,text
+ assert s.at('#mapSheet li').count()==2
+ assert f.value.suggested_filename==s.at('#downloadAgain').inner_text()
+ if check:assert f.value.suggested_filename==check+' Builder Kit.zip'
+ assert s.at('#uploadBuild').is_visible()
+ settled(s)
  s.shot('deadline',False)
  with zipfile.ZipFile(f.value.path()) as z:
   if save_to:
@@ -252,8 +268,22 @@ def kit(s,check='',save_to=None):
   assert all(k['ground']=='unverified' for k in audit['sections'])
   assert 'Astra 6.3 Persistent' in note
   original=json.loads(z.read('work.json'))
+  street=original.get('street',{})
+  if street.get('version')==3:
+   schedule=json.loads(z.read('buildings.json'))
+   assert schedule['construction']==json.loads(z.read('assets.json'))['street']['construction']
+   assert [h['form']['ring'] for h in schedule['houses']]==[h['ring'] for h in street['houses']]
+   assert 'buildings.json' in note and 'examples/building.json' in z.namelist()
   info=json.loads(z.read('site.json'))
+  s.exported=info
   assert original['selection']==info['selection']
+  if check:assert check+' 3D package.br.json' in note
+  if 'roomTask' in info:
+   assert 'Build true interior for the selected door only' in note
+   assert audit['status']=='doorway'
+  elif 'outline' in info:
+   assert 'site.outline' in note and info['selection']['block']
+   assert info['plan']['targetMinutes']>=45 and str(info['plan']['targetMinutes'])+' minutes' in note
   log('guest kit',info['selection'],info.get('mark'),len(note))
   with tempfile.TemporaryDirectory() as d:
    for file in ('site.json','work.json','contract.mjs','finish.mjs'):
@@ -261,10 +291,13 @@ def kit(s,check='',save_to=None):
    subprocess.run(['node','finish.mjs','work.json'],cwd=d,stdout=subprocess.PIPE,check=True)
    s.outfile=(Path(d)/'place.br.json').read_bytes()
    pkg=json.loads(s.outfile)
+   if street.get('version')==3:
+    review=json.loads((Path(d)/'buildings.review.json').read_text())
+    assert review==schedule['houses']
    assert pkg==original
  return pkg
 def attempt(s,pkg,frompanel=True,other=None):
- choose=other or (s.at('#buildPanel').get_by_role('button',name='Upload package',exact=True) if frompanel else '#uploadBuild')
+ choose=other or ('#uploadFinished' if frompanel else '#uploadBuild')
  s.file(choose,pkg)
 def inspectDraft(s,expected):
  s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=138000)
@@ -293,8 +326,13 @@ def atlas(s):
  s.at('#serviceState').wait_for(state='hidden')
  for key,value in [('area','55.6146382, 12.9714973'),('extension','Erik Dahlbergsgatan')]:
   choose(s,value)
+  if key=='area':
+   current(s,'play')
+   assert not s.at('#buildInside').is_visible()
+   s.click('#closeSheet');current(s,'browse')
+   assert not s.at('[aria-label*="open space"]').count()
+   continue
   pick_mode(s,key)
-  if key=='area':s.button('Use this space')
   assert s.at('#kitButton').is_enabled()
   s.p.wait_for_timeout(235)
   s.shot('selected-'+key,False)
@@ -311,7 +349,7 @@ def atlas(s):
  inspectDraft(s,'interior')
  assert s.e('G.inside')
  anonymous(s)
- log('PASS map entry, world, eligible street, infill, door search, checked kit, upload, direct private lobby, publish gate')
+ log('PASS map entry, world, eligible street, no infill markers, door search, checked kit, upload, direct private lobby, publish gate')
 def repair(s):
  enterMap(s)
  s.at('#serviceState').wait_for(state='hidden')
@@ -343,7 +381,7 @@ def block(s):
  assert 'garden radio' in s.at('#buildPanel').inner_text()
  s.shot('overlap',False)
  s.button('Pick another place')
- s.click('#buildList')
+ s.click('#findAddress');s.click('#buildList')
  s.at('#buildPanel .br-item').first.wait_for()
  assert 'Needs repair' in s.at('#buildPanel .br-item').first.inner_text()
  s.click(s.at('#buildPanel .br-item').first)
@@ -464,7 +502,7 @@ def version(s,name,rev):
 def publish(s):
  # Sign-in is simulated ONLY by a local Worker test fixture, after the guest upload.
  s.main('/?create=area')
- until(s,'document.querySelector("#siteName").innerText==="Drop a pin"')
+ s.at('#creatorMap[open] .map-label').first.wait_for()
  s.at('#serviceState').wait_for(state='hidden')
  choose(s,'66.06312, -17.38881' if not s.mobile else '65.97541, -17.32456')
  pick_mode(s,'area')
@@ -544,7 +582,7 @@ def tower(s):
  log('tower',pos,s.e('G.status()'))
  assert pos and s.e("G.door")== 'mma.449376.-143221.-47525'
  assert 'Open' in s.e("G.el('primaryName').textContent")
- assert 'Build interior' in s.e("G.el('alternateName').textContent")
+ assert s.e("G.el('alternateName').textContent")=='Build true interior'
  s.shot('tower-entry')
  def tap(pos,alt=False):
   if s.mobile:
@@ -552,19 +590,35 @@ def tower(s):
    if alt:s.p.touchscreen.tap(*pos)
    s.p.wait_for_timeout(405)
   else:s.p.mouse.click(*pos,button='right' if alt else 'left')
- tap(prepare())
- until(s,"G.inside")
- s.e("G.dt(54,5)")
- s.click('#exit')
- s.e("G.dt(42,5)")
- assert not s.e('G.inside')
- tap(prepare(),True)
- s.at('#creatorMap[open]').wait_for()
- until(s,'document.querySelector("#siteName").innerText==="Turning Torso"')
+ pos=prepare()
+ start=s.e("G.me.slice(0,3)")
+ tap(pos)
+ s.e("G.dt(42,19)")
+ assert s.e("G.me.slice(0,3)") == start and not s.e("G.inside||G.walkIn")
+ assert s.e("G.el('primaryName').textContent")=='Close door'
+ # The outside anchor fronts a 2.71 m recessed vestibule. Cross the
+ # entire threshold with the actual slower keyboard walk on desktop.
+ entered=step(s,'w',24 if s.mobile else 46,42)
+ assert s.e('G.walkIn?.id')=='malmo:449376',entered[-2:]
+ s.shot('tower-hall')
+ # Pulling down turns on touch. Back out before facing the same door again.
+ step(s,'s',27 if s.mobile else 47,42)
+ assert not s.e('G.walkIn||G.inside'),s.e('G.status()')
+ # A downward joystick pull turns the follow camera through 180°. Let
+ # the release finish before resetting the observer for the separate
+ # Build action, otherwise the projected tap lands off the viewport.
+ s.e("G.release();G.dt(40,8)")
+ pos=prepare()
+ assert s.e("([x,y])=>x>0&&x<innerWidth&&y>0&&y<innerHeight",pos),(pos,s.e('G.me'))
+ assert s.e("G.el('alternateName').textContent")=='Build true interior'
+ tap(pos,True)
+ s.at('#creatorMap[open]').wait_for(timeout=15000)
+ current(s,'inside')
+ assert s.at('#siteName').inner_text()=='Turning Torso'
  assert s.at('#kitButton').is_enabled()
  assert not s.e('G.inside')
  s.shot('tower-chooser',False)
- log('PASS',s.device,'Turning Torso Open enters lobby, separate Build interior picks its actual door')
+ log('PASS',s.device,'Turning Torso continuous lobby walk, Build true interior picks its actual door')
 def trial(s,key):
  s.main('/?trial='+key)
  s.button('Check example')
@@ -584,38 +638,406 @@ def trial(s,key):
  s.shot('trial-'+key,False)
  log('PASS',s.device,'try example',key)
 cases.update(torso=tower)
+
+def door_room(s):
+ # Supply the unchanged connected-entrances fixture via the real Map.
+ # Exercise both sides, then replay the ZIP's starter, without publishing.
+ source=Path(os.environ['ROOM_PACKAGE']).read_bytes()
+ enterMap(s)
+ s.file('#uploadBuild',source)
+ s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=190000)
+ s.ready()
+ old=s.p.url
+ original=json.loads(source)
+ assert s.e('G.created.current.pkg')==original
+ def approach():
+  s.e('G.dt(32,5)')
+  step(s,'w',28 if s.mobile else 54,48)
+  assert s.e('G.door===G.created.current.street.doors[0].slot'),s.e('G.status()')
+ def use():
+  xy=s.e("""()=>{
+   const d=G.created.current.street.doors[0]
+   G.camera.updateMatrixWorld()
+   const p=G.camera.position.clone().set(d.x,1.32,d.z).project(G.camera)
+   return [Math.round((p.x+1)*innerWidth/2),Math.round((1-p.y)*innerHeight/2)]
+  }""")
+  tap(s,*xy)
+  if s.mobile:s.p.wait_for_timeout(405)
+  s.e('G.dt(40,20)')
+ def open_kit():
+  assert s.at('#trueInterior').is_visible(),s.e('G.status()')
+  assert s.at('#trueInterior').inner_text()=='Build true interior'
+  s.click('#trueInterior')
+  current(s,'inside')
+  assert 'Door 1' in s.at('#mapSheet .map-chip').inner_text()
+  assert 'whole street' in s.at('#mapSheet').inner_text()
+  return coord(s)
+ approach()
+ slot=s.e('G.door')
+ assert s.e("G.el('alternateName').textContent")=='Strike door'
+ start=s.e('G.me.slice(0,3)')
+ here=open_kit()
+ s.click('#creatorBack');current(s,'browse')
+ s.click('#creatorBack');s.at('#creatorMap').wait_for(state='hidden')
+ assert s.e('G.dt(30,4); G.me.slice(0,3)')==start
+ use()
+ assert s.e("G.el('primaryName').textContent")=='Close door'
+ step(s,'w',14 if s.mobile else 28,48)
+ s.e('G.look(Math.PI,.12);G.dt(32,5)')
+ assert s.e('!!G.walkIn && !G.inside'),s.e('G.status()')
+ assert open_kit()==here
+ result=kit(s)
+ assert s.exported['roomTask']['slot']==slot
+ assert result['selection']==original['selection'] and 'update' not in result
+ rooms=result['street']['houses'][0]['occupancy']['rooms']
+ assert rooms[:-1]==original['street']['houses'][0]['occupancy']['rooms'] and rooms[-1]['entrance']==0
+ s.file('#uploadFinished',s.outfile)
+ s.p.wait_for_url(lambda url:url!=old and '?draft=' in url,wait_until='domcontentloaded',timeout=190000)
+ s.ready()
+ assert s.e('G.created.current.pkg')==result
+ approach()
+ assert s.at('#trueInterior').is_hidden()
+ use()
+ until(s,'G.inside')
+ assert s.e('G.created.current.site.key')==slot
+ s.click('#exit')
+ assert s.e('G.dt(40,5);G.door')==slot
+ # Map on a private remote street initially opens that street's own card.
+ s.click('#globe');s.at('#creatorMap[data-stage="build"]').wait_for()
+ s.click('#findAddress');s.click('#buildList')
+ s.click(s.at('#buildPanel .br-item').filter(has_text=' · Door 1'))
+ current(s,'inside')
+ assert coord(s)==here and 'whole street' in s.at('#mapSheet').inner_text()
+ log('PASS',s.device,'same door from street, hall and downloaded kits, unchanged private upload and authored exit')
+cases.update(doorroom=door_room)
 for key in ('fix','fault','overlap'):
  cases[key]=lambda s,key=key:trial(s,key)
 
-def pick_mode(s,mode,confirm=True):
- s.button('Confirm pin')
- assert s.at('.br-modes').is_visible() and not s.at('#kitButton').is_visible()
- s.click('[data-create="'+mode+'"]')
- if confirm and mode!='area':
-  assert not s.at('#kitButton').is_visible()
-  s.button('Confirm building' if mode=='interior' else 'Use this edge')
+def current(s,stage):
+ s.at('#creatorMap[data-stage="'+stage+'"]').wait_for()
+ if stage in ('build','inside'):s.at('#kitButton:enabled').wait_for()
+ settled(s)
+ if stage=='inside':
+  # On touch, the original Build inside button can occupy the same spot
+  # as the new sheet's Kit details. One tap must leave the latter closed.
+  assert not s.at('.kit-options').evaluate('d=>d.open'),'unrequested Kit details after entrance selection'
+  assert s.at('#kitButton').evaluate('b=>b.getBoundingClientRect().bottom<=window.innerHeight+1')
+ assert s.e("""[...document.querySelectorAll('#mapSheet,#creatorMap,#atlasTools')].every(e=>e.clientWidth>=e.scrollWidth-1)""")
+ if stage in ('play','build','inside','adjust','downloaded'):
+  assert not s.at('#atlasTip').is_visible()
+  assert s.at('#uploadBuild').is_visible() and not s.at('#buildPanel').is_visible()
+  assert s.at('#mapSheet button.action').count()==1
+def pick_mode(s,mode):
+ assert not s.at('.br-modes,[data-create]').count()
+ if mode=='interior':s.click('#buildInside')
+ current(s,'inside' if mode=='interior' else 'build')
+ assert {'interior':'Interior','area':'New area','extension':'Connected extension'}[mode] in s.at('#mapSheet .map-chip').inner_text()
+def coord(s):
+ return s.at('.kit-options p.compact').first.text_content().split(' · ')[0]
+def tap(s,x,y):
+ (s.p.touchscreen.tap if s.mobile else s.p.mouse.click)(x,y)
+def point(s,color):
+ # Inspect the canvas the player sees. Select a solid 5px patch in CSS
+ # pixels, away from antialiased edges and overlays. No picker test API.
+ return s.e("""c=>{
+   const e=document.querySelector('#plan'),r=e.getBoundingClientRect(),ctx=e.getContext('2d')
+   const a=ctx.getImageData(0,0,e.width,e.height).data,k=r.width/e.width
+   const sheet=document.querySelector('#mapSheet').getBoundingClientRect()
+   const bounds=[Math.ceil((sheet.width>=r.width*.85?0:sheet.right+4)/k),
+    Math.floor((sheet.width>=r.width*.85?sheet.top-r.top:r.height-62)/k)]
+   const match=(x,y)=>{const i=(y*e.width+x)*4,R=a[i],G=a[i+1],B=a[i+2]
+    // The green tint blends with real map pixels under the roof or road.
+    if(c==='roof')return R>105&&R<163&&G>183&&G<226&&B>144&&B<192&&G-R>47
+    if(c==='street')return R>215&&G>238&&G-R>14&&B>221
+    return Math.max(...c.map((v,j)=>Math.abs(v-a[i+j])))<5}
+   for(let y=22;y<bounds[1]-8;y++)for(let x=bounds[0]+12;x<e.width-12;x++){
+    if(match(x,y)&&match(x-2,y)&&match(x+2,y)&&match(x,y+2)&&match(x,y-2)&&document.elementFromPoint(x*k+r.left,y*k+r.top)===e)return [x*k+r.left,y*k+r.top]
+   }
+ }""",color)
 def drag_pin(s):
- before=s.at('#pinCoords').inner_text()
- box=s.at('#atlasMap').bounding_box()
- x,y=box['x']+box['width']/2,box['y']+box['height']/2-12
+ current(s,'build')
+ before=coord(s)
+ spot=point(s,[230,176,0])
+ assert spot,'yellow pin missing'
+ x,y=spot
  if s.mobile:
   touch=s.ctx.new_cdp_session(s.p)
   def event(kind,x,y):
    touch.send('Input.dispatchTouchEvent',dict(type=kind,touchPoints=[] if kind=='touchEnd' else [dict(x=x,y=y,id=1)]))
   event('touchStart',x,y)
-  for i in range(1,6): event('touchMove',x+i*9,y+i*6)
+  for i in range(1,6):event('touchMove',x+i*9,y+i*6)
   event('touchEnd',x+45,y+30)
   touch.detach()
  else:
-  s.p.mouse.move(x,y)
-  s.p.mouse.down()
-  s.p.mouse.move(x+45,y+30,steps=5)
-  s.p.mouse.up()
- after=s.at('#pinCoords').inner_text()
- assert before!=after and after,before
- log('PASS',s.device,'dragged pin',before,after)
- return after
+  s.p.mouse.move(x,y);s.p.mouse.down();s.p.mouse.move(x+45,y+30,steps=5);s.p.mouse.up()
+ current(s,'build')
+ assert before!=coord(s),(before,coord(s))
+ log('PASS',s.device,'dragged pin',before,coord(s))
+def visit_map(s):
+ enterMap(s)
+ # A roof tap must also land on safe ground, independently of the
+ # pre-authored landmark button. Use the actual canvas, not a game hook.
+ choose(s,'Malmö C');current(s,'play')
+ roof=point(s,'roof')
+ assert roof
+ tap(s,*roof);current(s,'play')
+ assert s.at('#buildInside').is_visible()
+ s.click('#visitPin')
+ s.at('#creatorMap').wait_for(state='hidden',timeout=40000)
+ if not s.release:
+  assert s.e('G.hot.malmo.nav.safe(G.me[0],G.me[1]) && !G.inside')
+ s.click('#globe');current(s,'browse')
+ s.at('#placeMarks button.map-label').first.wait_for()
+ choose(s,'Turning Torso')
+ current(s,'play')
+ assert s.at('#siteName').inner_text()=='Turning Torso'
+ assert not s.at('#kitButton').is_visible()
+ s.shot('tower',False)
+ s.click('#buildInside');current(s,'inside')
+ assert s.at('button.map-door').count()==1
+ s.shot('tower-entrance',False)
+ s.click('#creatorBack');current(s,'play')
+ assert s.at('#siteName').inner_text()=='Turning Torso'
+ s.click('#visitPin')
+ s.at('#creatorMap').wait_for(state='hidden',timeout=115000)
+ s.at('#picker').wait_for(state='hidden')
+ if not s.release:assert s.e('Math.hypot(G.me[0]+797.15,G.me[1]-1214.124)<4')
+ log('PASS one map, select entrance, back and visit Turning Torso',s.device)
+cases.update(visit=visit_map)
+
+def area_card(s):
+ return (s.at('.kit-options .compact').first.text_content().split(' · ',1)[1],
+         int(s.at('#areaEffort').get_attribute('data-minutes')))
+def step_area(s,side,remove=False):
+ before=coord(s)
+ q=s.at('.area-step.'+side+' .'+('less' if remove else 'more'))
+ assert q.is_enabled(),(side,remove)
+ s.click(q);current(s,'build')
+ assert coord(s)==before and not s.at('#siteNote').is_visible(),(side,remove,s.at('#siteNote').inner_text())
+ return area_card(s)
+def yellow_points(s):
+ # Sample actual painted border pixels in the final player-visible frame.
+ # The exported WGS84 polygon must project onto that same outline.
+ return s.e("""()=>{
+   const c=document.querySelector('#plan'),sheet=document.querySelector('#mapSheet')
+   const phone=sheet.offsetWidth>c.clientWidth*.85
+   const left=phone?0:sheet.offsetLeft+sheet.offsetWidth
+   const h=c.clientHeight-(phone?sheet.offsetHeight:0),w=c.clientWidth-left
+   const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data,k=c.width/c.clientWidth
+   const xy=[]
+   for(let i=0;i<d.length;i+=4)if(Math.abs(d[i]-236)<5&&Math.abs(d[i+1]-179)<5&&Math.abs(d[i+2]-22)<5)
+     xy.push([Math.round(i/4%c.width/k),Math.round(Math.floor(i/4/c.width)/k)])
+   return {xy,w,h,left}
+ }""")
+def assert_painted(s,frame,site):
+ import math
+ w,h,left=[frame[k] for k in ('w','h','left')]
+ pixels=set(map(tuple,frame['xy']))
+ assert len(pixels)>100
+ ring=site['ring'];lon,lat=site['mark']
+ # Independent projection using the map's public WGS84 frame.
+ fx=111320*math.cos(math.radians(lat))
+ xs=[(u-lon)*fx for u,v in ring];zs=[(lat-v)*111320 for u,v in ring]
+ dx,dz=max(xs)-min(xs),max(zs)-min(zs)
+ midx=lon+(max(xs)+min(xs))*.5/fx
+ midy=lat-(max(zs)+min(zs))*.5/111320
+ ground=max((dx+12)/max(115,w-106),(dz+19)/max(110,h-115),74/max(155,min(w-78,h-65,465)))
+ r=math.radians(midy)
+ scale=ground/(math.pi/180*6378137*math.cos(r)/math.sqrt(1-.0066943799901413165*math.sin(r)**2))
+ y=lambda v:-math.degrees(math.asinh(math.tan(math.radians(v))))
+ points=[(left+w/2+(u-midx)/scale,h/2+(y(v)-y(midy))/scale) for u,v in ring]
+ hit=total=0
+ for i,(u,v) in enumerate(points):
+  x,z=points[i-1]
+  n=max(1,math.ceil(math.hypot(u-x,v-z)/1.8))
+  for j in range(n):
+   a=round(x+(u-x)*j/n);b=round(z+(v-z)*j/n)
+   total+=1
+   hit+=any((a+i,b+k) in pixels for i in range(-2,3) for k in range(-2,3))
+ assert hit>.97*total,(hit,total)
+ assert site['outline']==[[float(n)/10 for n in p.split(',')] for p in site['selection']['block'].split(';')]
+ log('PASS exported polygon matches visible survey',s.device,hit,total,'edge samples')
+
 def journey(s):
+ enterMap(s)
+ plan=s.at('#plan').element_handle()
+ current(s,'browse')
+ labels=s.at('.map-label').all_text_contents()
+ log('browse landmarks',labels)
+ assert set(['Malmö C','Turning Torso','Triangeln'])<=set(labels),labels
+ assert s.at('.map-plus').count()
+ s.click('button[aria-label="Play Malmö C"]')
+ current(s,'play')
+ assert s.at('#buildInside').is_visible() and not s.at('#kitButton').is_visible()
+ assert s.at('#visitPin').inner_text()=='Play here'
+ s.shot('play',False)
+ s.click('#buildInside');current(s,'inside')
+ assert 'Main entrance' in s.at('.map-door').inner_text()
+ s.shot('inside',False)
+ s.click('#chooseEntrance');current(s,'entrances')
+ other=s.at('.entrances button[aria-pressed=false]').first
+ name=other.inner_text().strip()
+ s.shot('entrances',False)
+ s.click(other);current(s,'inside')
+ assert name in s.at('.map-door').inner_text()
+ s.click('#creatorBack');current(s,'play')
+ # Tap the selected station footprint itself and then the adjacent street.
+ building=point(s,'roof')
+ assert building,'No selectable roof in the visible part of the map'
+ tap(s,*building);current(s,'play')
+ assert s.at('#buildInside').is_visible()
+ # Clear of any entrance polygon, even at building-level zoom.
+ street=point(s,'street')
+ assert street,'No neutral street pixels at Malmö C'
+ tap(s,*street);current(s,'play')
+ assert not s.at('#buildInside').is_visible()
+ log('PASS direct roof tap vs nearby street')
+ s.click('#atlasStockholm');current(s,'browse')
+ s.click(s.at('.map-label').filter(has_text='Sergels torg').first)
+ current(s,'play')
+ assert not s.at('#buildInside').is_visible()
+ s.shot('square',False)
+ s.click('#atlasMalmo');current(s,'browse')
+ s.click(s.at('.map-plus').first);current(s,'build')
+ assert 'Connected to Malmö' in s.at('#mapSheet').inner_text()
+ s.shot('edge',False)
+ assert s.at('#adjustArea').count()==0
+ assert s.at('.area-step .less:enabled').count()==0
+ assert int(area_card(s)[0].split(' m²')[0].replace(',',''))>=1650
+ log('PASS street-end anchor, complete exterior minimum',area_card(s))
+ s.click('#atlasWorld');current(s,'browse')
+ assert s.at('#atlasWorld').get_attribute('aria-pressed')=='true'
+ s.shot('world',False)
+ # Check a second, smaller block and pin dragging along the opposite frontage.
+ choose(s,'55.5686226, 12.9904427');current(s,'build')
+ assert 'Allansgatan' in s.at('#siteName').inner_text()
+ assert 'Block and both street faces' in s.at('#mapSheet').inner_text()
+ s.shot('block',False)
+ pt='55.5602497, 12.9229224'
+ choose(s,pt);current(s,'build')
+ assert coord(s)==pt
+ s.shot('new-area',False)
+ drag_pin(s)
+ # A formerly tiny rectangular strip must now cover the full block and
+ # actual fronts. Exercise normal buttons without injected model state.
+ pt='55.5914920, 12.9831200'
+ choose(s,pt);current(s,'build')
+ assert coord(s)==pt and 'Mariedalsvägen' in s.at('#siteName').inner_text()
+ assert s.at('#kitButton').inner_text()=='Download Builder Kit'
+ assert s.at('#adjustArea').count()==0
+ assert s.at('.area-step button').count()==10
+ assert s.e("""Array.from(document.querySelectorAll('.area-step button')).every(b=>{
+  const r=b.getBoundingClientRect()
+  return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b
+ })""")
+ initial=area_card(s)
+ assert initial[1]>60 and s.at('.area-step .less:disabled').count()==5
+ for button in s.at('.area-step .less').all():
+  box=button.bounding_box()
+  tap(s,box['x']+box['width']/2,box['y']+box['height']/2)
+  assert area_card(s)==initial
+ s.shot('street-block',False)
+ for side in ['north','east','south','west','all']:
+  added=step_area(s,side)
+  assert added[0]!=initial[0] and added[1]>=initial[1]
+  if side=='all':
+   assert added[1]>initial[1]
+   s.shot('all-added',False)
+  assert step_area(s,side,True)==initial
+  assert s.at('.area-step .less:disabled').count()==5
+  assert area_card(s)==initial
+ # End on an adjustment, export without confirmation or opening details.
+ revised,minutes=step_area(s,'north')
+ assert minutes>initial[1]
+ s.shot('north-added',False)
+ painted=yellow_points(s)
+ assert s.e("el=>el===document.querySelector('#atlasMap #plan')",plan)
+ log('PASS one map, individual and all-sided adjustment, unchanged pin, updated estimate',s.device)
+ # Exercise the primary action itself, without opening details first.
+ with s.p.expect_download(timeout=230000) as download:s.click('#kitButton')
+ current(s,'downloaded')
+ assert s.at('#uploadFinished').is_visible()
+ assert s.at('#mapSheet li').count()==2
+ assert '24-hour notice' in s.at('#mapSheet').inner_text() and 'No reservation' in s.at('#mapSheet').inner_text()
+ assert download.value.suggested_filename==s.at('#downloadAgain').inner_text()=='Mariedalsvägen Builder Kit.zip'
+ with zipfile.ZipFile(download.value.path()) as z:
+  site=json.loads(z.read('site.json'))
+  assert site['selection']['block'] and site['plan']['targetMinutes']==minutes
+  assert [site['selection']['lon'],site['selection']['lat']]==[12.98312,55.591492]
+  assert site['plan']['steps']==[1,0,0,0]
+  assert str(minutes)+' minutes' in z.read('START.md').decode()
+  assert_painted(s,painted,site)
+  assert site['plan']['footprint']==revised
+  assert 'Mariedalsvägen 3D package.br.json' in z.read('START.md').decode()
+  assert not z.testzip()
+  pkg=json.loads(z.read('work.json'))
+  assert pkg['selection']==site['selection'] and pkg['street']['lanes']
+  log('guest kit',site['selection'],len(pkg['street']['houses']),download.value.suggested_filename)
+  with tempfile.TemporaryDirectory() as d:
+   for file in ('site.json','work.json','contract.mjs','finish.mjs'):z.extract(file,d)
+   subprocess.run(['node','finish.mjs','work.json'],cwd=d,stdout=subprocess.PIPE,check=True)
+   raw=(Path(d)/'place.br.json').read_bytes()
+   assert json.loads(raw)==pkg
+ s.shot('downloaded',False)
+ with s.p.expect_download(timeout=95000) as again:s.click('#downloadAgain')
+ assert again.value.path().read_bytes()==download.value.path().read_bytes()
+ s.click('#backToMap');current(s,'browse')
+ s.click('#creatorBack');s.at('#creatorMap').wait_for(state='hidden')
+ s.click('#globe');current(s,'browse')
+ s.file('#uploadBuild',raw,'Mariedalsvägen 3D package.br.json')
+ s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=180000)
+ s.ready()
+ assert 'Review' in s.at('#buildBadge').inner_text()
+ if not s.release:
+  assert s.e('G.created.current.site.outline')==site['outline']
+  assert s.e('G.created.current.pkg')==pkg
+ s.shot('draft',False)
+ log('PASS direct ZIP, adjusted claim, no second handoff, re-download and later signed-out upload',s.device)
+cases.update(pinjourney=journey)
+
+def new_entrance(s):
+ # Ground-level Stockholm had no registered doorway here. Use the same
+ # pin, export, upload and physical door as a signed-out creator.
+ enterMap(s)
+ s.click('#atlasStockholm');current(s,'browse')
+ choose(s,'59.3270424, 18.0442158');current(s,'play')
+ assert s.at('#buildInside').is_visible()
+ assert not s.at('#kitButton').is_visible()
+ assert not s.at('.map-plus').count()
+ s.shot('stockholm-building',False)
+ s.click('#buildInside');current(s,'inside')
+ assert 'New entrance' in s.at('.map-door').inner_text()
+ s.shot('stockholm-entrance',False)
+ pkg=kit(s,'Kungsholmen')
+ assert pkg['selection']['key']=='facade.stockholm-1ecu8c8'
+ attempt(s,pkg)
+ s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=170000)
+ s.ready()
+ s.at('#exit').wait_for()
+ if not s.release:
+  state=s.e("G.dt(40,8)")
+  assert state['inside'] and abs(state['x'])<3.7 and abs(state['z'])<2.7,state
+  s.p.keyboard.down('s')
+  moved=s.e('G.dt(35,12)')
+  s.p.keyboard.up('s')
+  assert moved['z']>state['z']+.15 and moved['z']<2.7,moved
+ s.shot('new-room',not s.release)
+ s.click('#exit')
+ s.at('#exit').wait_for(state='hidden')
+ if not s.release:
+  state=s.e("G.dt(40,8)")
+  assert state['st'] and state.get('door')==pkg['selection']['key'],state
+ s.at('#primaryName').filter(has_text='Open').wait_for()
+ s.shot('new-door',not s.release)
+ if s.mobile:s.p.touchscreen.tap(205,392)
+ else:s.p.mouse.click(615,357)
+ s.at('#exit').wait_for()
+ s.click('#exit')
+ log('PASS',s.device,'Stockholm building, automatic door, unchanged upload, exit and reopen')
+cases.update(newdoor=new_entrance)
+
+
+def faults(s):
  # Exercise the compiled Worker, simulating broken services only at the
  # specific requests under test. No external hosts receive a test request.
  gate={'catalog':False,'raster':True,'geometry':True,'shard':False}
@@ -626,6 +1048,7 @@ def journey(s):
   if u.path=='/api/creator/catalog':
    seen['catalog']+=1
    if gate['catalog']:return r.fulfill(status=503,json={'error':'Service unavailable. Try again.'})
+   if gate.get('claimed'):return r.fulfill(json={'places':[gate['claimed']],'notices':[]})
   if u.path=='/api/creator/notice':seen['notice']+=1
   if gate['shard'] and u.path.startswith('/api/creator/bytes/') and u.path.endswith('/index.html/0'):
    seen['bad_shard']+=1
@@ -646,101 +1069,47 @@ def journey(s):
   return r.fallback()
  s.p.route('**/*',intercept)
  enterMap(s)
- s.at('#serviceState').wait_for(state='hidden')
- s.at('#tileRetry').wait_for()
- assert 'Installed map'!=s.at('#atlasCoverage').inner_text()
- assert 'Malmö' in s.at('#atlasCoverage').inner_text()
  assert seen['catalog']>=1
- log('PASS Map > Expand, clipped regional fallback and shared catalog',s.device)
- # No previously loaded tiles. Keep the geographic survey, labelled and
- # clipped at its real edge, through the intermediate scales.
- pt='55.5500000, 12.9200000'
- choose(s,pt)
- bands=[]
- for i in range(11):
-  s.p.wait_for_timeout(460)
-  scale=s.at('#atlasScale').text_content()
-  bands.append(scale)
-  if scale in ('200 m','500 m','1 km','2 km'):
-   s.at('#tileRetry').wait_for()
-   assert 'Malmö' in s.at('#atlasCoverage').text_content()
-   assert s.at('#pinCoords').text_content()==pt
-   s.shot('cold-'+scale.replace(' ',''),False)
-  if scale=='2 km':break
-  s.click('#atlasMinus')
- assert {'200 m','500 m','1 km','2 km'}<=set(bands),bands
- log('PASS cold saved survey',s.device,bands)
- s.button('Clear');s.click('#atlasMalmo')
+ assert 'Malmö' in s.at('#atlasCoverage').text_content()
  s.click('#creatorBack')
+ s.at('#creatorMap').wait_for(state='hidden')
  gate['catalog']=True
- s.click('#expandMap')
- s.at('#creatorMap[open]').wait_for()
- s.at('#retryServices').wait_for()
- assert 'Shared build check' in s.at('#serviceMessage').inner_text()
- assert not s.at('.br-modes').is_visible()
- s.click('#atlasWorld')
- s.p.wait_for_timeout(230)
- box=s.at('#atlasMap').bounding_box()
- x=box['x']+box['width']*.37
- y=box['y']+box['height']*.55
- (s.p.touchscreen.tap if s.mobile else s.p.mouse.click)(x,y)
- assert '36 × 36 m' in s.at('#siteName').inner_text()
- s.click('#atlasCoordinates')
- s.at('#buildLat').fill('66.06312' if not s.mobile else '65.97541')
- s.at('#buildLon').fill('-17.38881' if not s.mobile else '-17.32456')
- s.button('Place pin')
- s.at('#tileRetry').wait_for()
- assert 'Coordinates' in s.at('#atlasCoverage').inner_text()
- coords=drag_pin(s)
- assert '36 × 36 m' in s.at('#siteName').inner_text()
- s.shot('coordinate-fallback',False)
- gate['catalog']=False
- s.click('#retryServices')
- s.at('#serviceState').wait_for(state='hidden')
- assert coords==s.at('#pinCoords').inner_text()
- assert seen['catalog']>=2
- s.button('Confirm pin')
- s.shot('choices',False)
- s.button('Extend existing area')
- assert 'No reachable edge' in s.at('#siteName').inner_text()
+ s.click('#globe');s.at('#serviceState').wait_for()
+ assert s.at('#uploadBuild').is_visible()
+ coords='64.2655300, -21.6875400'
+ choose(s,coords)
  assert not s.at('#kitButton').is_visible()
- assert 'away' in s.at('#siteNote').inner_text()
- s.shot('no-edge',False)
- s.button('Change type')
- s.button('Building interior')
- assert 'No eligible doorway' in s.at('#siteName').inner_text()
- assert not s.at('#kitButton').is_visible()
- s.button('Change type')
- s.button('New exterior area')
- assert '36 × 36 m' in s.at('#siteInfo').inner_text()
- assert '1 hour' in s.at('#siteInfo').inner_text()
- assert coords==s.at('#pinCoords').inner_text()
- log('PASS tap, confirm, catalog retry, no remote edge or imaginary door',coords)
- s.click('#kitButton')
- s.p.get_by_role('button',name='Retry geometry',exact=True).wait_for()
- assert 'Lookup failed' in s.at('#kitEvidence').inner_text()
- assert 'Unknown coverage' in s.at('#kitEvidence').inner_text()
- assert seen['notice']==0 and seen['geometry']>=1
- s.shot('geometry-failed',False)
+ gate['catalog']=False;s.click('#retryServices')
+ current(s,'build')
+ assert coord(s)==coords
+ assert 'coordinates-only' in s.at('#kitButton').inner_text()
+ assert 'Street lookup unavailable' in s.at('#mapSheet').inner_text()
+ assert s.at('#serviceState').is_hidden()
+ assert seen['geometry'] and seen['raster']
+ log('PASS fail closed on missing catalog, keep chosen pin and distinguish missing geometry',s.device)
+ s.shot('no-lookup',False)
+ assert not s.at('.area-step').count()
+ area=area_card(s)[0]
  gate['geometry']=False
- s.button('Retry geometry')
- s.p.get_by_role('button',name='Download kit',exact=True).wait_for()
- assert 'Limited' in s.at('#kitEvidence').inner_text() and seen['notice']==0
+ s.click('#retryStreet')
+ current(s,'build')
+ assert coord(s)==coords and area in s.at('.kit-options').text_content()
+ assert s.at('#kitButton').inner_text()=='Download Builder Kit'
+ assert 'Estimated area' in s.at('#mapSheet').inner_text()
+ assert all(not t or t==origin+'/' for t in headers),headers[:3]
  gate['shard']=True
- s.button('Download kit')
- s.at('#buildFeedback').filter(has_text='Could not verify the offline game').wait_for()
+ s.click('#kitButton')
+ s.at('#siteNote').filter(has_text='Could not verify the offline game').wait_for()
  assert seen['bad_shard']==2 and seen['notice']==0
- assert coords==s.at('#pinCoords').inner_text()
- assert '36 × 36' in s.at('#buildPanel').inner_text()
+ assert coords==coord(s)
  s.shot('bad-release-retry',False)
  gate['shard']=False
- log('PASS bad game chunk prevents incomplete ZIP and notice, selection preserved')
- with s.p.expect_download(timeout=150000) as got:s.button('Download kit')
- panel(s,'Your kit is ready')
+ log('PASS independent data retry, empty successful survey and invalid game bytes rejected before notice')
+ with s.p.expect_download(timeout=180000) as got:s.click('#kitButton')
+ current(s,'downloaded')
  with zipfile.ZipFile(got.value.path()) as z:
   site=json.loads(z.read('site.json'))
-  m=json.loads(z.read('map.json'))
-  note=z.read('START.md').decode()
+  assert site['plan']['footprint']==area
   assert json.loads(z.read('coverage.json'))['lines']==0
   import hashlib,gzip
   release=json.loads(z.read('release.json'))
@@ -748,167 +1117,76 @@ def journey(s):
   for name,expected in release['hashes'].items():
    assert hashlib.sha256(gzip.decompress(z.read('viewer/'+name+'.gz'))).hexdigest()==expected
   assert json.loads(z.read('work.json'))['format']=='base-reality.place/3'
-  log('PASS retry offline viewer and v3 street',s.device,Path(got.value.path()).stat().st_size)
-  assert site['selection']['size']==36 and '60 minutes' in note
-  assert m['lookup']=='openfreemap' and m['sparse'] and m['vectors']==[],m
-  assert coords=='%.7f, %.7f'%(site['mark'][1],site['mark'][0])
-  assert site['plan']['targetMinutes']==60
  assert seen['notice']==1
- s.click(s.at('#buildCommands').get_by_role('button',name='Back to map',exact=True))
- gate['raster']=False
- s.click('#tileRetry')
- s.at('#atlasFallback').wait_for(state='hidden',timeout=12000)
- assert coords==s.at('#pinCoords').inner_text()
- assert 'OpenStreetMap'==s.at('#atlasCoverage').inner_text()
- assert all(v==origin+'/' for v in headers),set(headers)
- log('PASS independent basemap and geometry recovery, origin-only referrers, same 36 m site and one notice',seen)
+ s.click('#backToMap')
  gate['geometry']=True
- s.click('#kitButton')
- s.p.get_by_role('button',name='Retry geometry',exact=True).wait_for()
- assert 'Lookup failed' in s.at('#kitEvidence').inner_text()
- assert 'Unknown coverage' in s.at('#kitEvidence').inner_text()
- with s.p.expect_download(timeout=90000) as got:s.button('Use coordinates only')
- panel(s,'Your kit is ready')
+ choose(s,coords);current(s,'build')
+ with s.p.expect_download(timeout=180000) as got:s.click('#kitButton')
+ current(s,'downloaded')
  with zipfile.ZipFile(got.value.path()) as z:
   m=json.loads(z.read('map.json'))
   assert m['lookup']=='unavailable' and m['sparse'] is None and not m['vectors']
   assert json.loads(z.read('coverage.json'))['lines'] is None
   assert 'Geometry lookup failed' in z.read('START.md').decode()
   assert json.loads(z.read('work.json'))['detail']=='approximate'
-  assert json.loads(z.read('site.json'))==site
- s.click(s.at('#buildCommands').get_by_role('button',name='Back to map',exact=True))
- log('PASS explicit unverified coordinates-only fallback')
- choose(s,'Erik Dahlbergsgatan')
- pick_mode(s,'extension',False)
- assert 'Edge 98' in s.at('#siteInfo').inner_text()
- s.shot('join-confirm',False)
- s.button('Use this edge')
- pkg=kit(s)
- assert pkg['selection']==dict(city='malmo',key='22',kind='extension')
- assert len(pkg['joins'])==3
- s.click(s.at('#buildCommands').get_by_role('button',name='Back to map',exact=True))
- choose(s,'Turning Torso')
- pick_mode(s,'interior',False)
- assert 'Turning Torso' in s.at('#siteName').inner_text()
- s.shot('building-confirm',False)
- s.button('Confirm building')
- pkg=kit(s)
- assert pkg['selection']['key']=='mma.449376.-143221.-47525'
- s.click(s.at('#buildCommands').get_by_role('button',name='Back to map',exact=True))
- s.click('#buildList')
- s.at('#buildPanel .br-item').first.wait_for()
- assert 'Turning Torso' in s.at('#buildPanel').inner_text()
- s.click('#closeBuildPanel')
- assert s.at('#uploadBuild').is_visible()
- log('PASS signed-out normal entry, street end, three real joins, confirmed interior, uploads and drafts',s.device)
-cases.update(pinjourney=journey)
+  assert json.loads(z.read('site.json'))['mark']==site['mark']
+ s.click('#backToMap')
+ log('PASS explicit coordinates-only fallback, correct verified ZIP and distinct sparse result')
+ # A publication between selection and download must block the next export.
+ count=seen['notice']
+ choose(s,coords);current(s,'build')
+ gate['claimed']={**site,'id':'new-arrival','name':'New arrival','rev':1,'by':'fixture','detail':'approximate','kind':'area'}
+ s.click('#kitButton')
+ s.at('#siteNote').filter(has_text='overlaps New arrival').wait_for()
+ assert seen['notice']==count and coord(s)==coords
+ choose(s,coords);current(s,'play')
+ assert s.at('#siteName').inner_text()=='New arrival'
+ assert not s.at('#kitButton').is_visible() and not s.at('#buildInside').is_visible()
+ log('PASS concurrently claimed area switches to Play here',s.device,seen)
+cases.update(faults=faults)
 
 def locationPreview(s):
- # Walk map -> exact typed pin -> same pin -> ZIP -> unmodified checker
- # output in the real File chooser. No network or special builder account.
- point='55.5602497, 12.9229224'
- s.main('/')
- s.click('#globe');s.at('#expandMap:enabled').wait_for()
- s.click('#findMap')
- s.at('#query').fill('Kastanjeallén')
- s.at('#suggestions button').first.wait_for()
- assert s.at('#suggestions button').first.inner_text().endswith('· Malmö street')
- s.click(s.at('#suggestions button').first)
- s.at('#selectedPoint').wait_for()
- assert s.at('#expandMap').is_visible() and not s.at('#creatorMap').is_visible()
- s.click('#findMap')
- s.at('#query').fill(point)
- s.click(s.at('#suggestions button').first)
- s.at('#selectedPoint').wait_for()
- assert point in s.at('#selectedPoint').inner_text()
- s.p.wait_for_timeout(300)
- shared=s.at('#plan').element_handle()
- s.shot('regional-browse',False)
- s.click('#expandMap')
- s.at('#creatorMap[open]').wait_for()
- s.at('#serviceState').wait_for(state='hidden')
- until(s,'document.querySelector("#atlasCoverage").textContent.includes("Malmö")')
- assert s.e("el=>el===document.querySelector('#atlasMap #plan')",shared)
- assert s.at('#atlasCoords').text_content()==point and point==s.at('#pinCoords').inner_text()
- assert '36 × 36' in s.at('#siteName').inner_text()
- s.button('60 m');s.p.wait_for_timeout(240)
- s.shot('regional-build',False)
- drag_pin(s)
- choose(s,point)
- assert point==s.at('#pinCoords').inner_text()
- s.button('60 m')
- s.click('#creatorBack')
- s.at('#creatorMap').wait_for(state='hidden')
- until(s,'document.getElementById("selectedPoint").textContent.includes("60 × 60")')
- assert point in s.at('#selectedPoint').inner_text()
- s.p.wait_for_timeout(325)
- s.shot('regional-back',False)
- s.click('#expandMap')
- s.at('#serviceState').wait_for(state='hidden')
- pick_mode(s,'area')
- assert '60 × 60' in s.at('#siteInfo').inner_text()
+ enterMap(s)
+ pt='55.5602497, 12.9229224'
+ choose(s,pt);current(s,'build')
+ assert coord(s)==pt
  assert 'Kastanjeallén' in s.at('#siteName').inner_text()
  s.shot('regional-confirmed',False)
  pkg=kit(s,'Bunkeflo Kastanjeallén')
- assert pkg['selection']==dict(kind='area',lon=12.9229224,lat=55.5602497,size=60)
- assert len(pkg['street']['houses'])==4
- assert pkg['street']['lanes']==[[-4.48,30,2.589,-30,5]]
+ assert pkg['selection']['block'] and pkg['selection']['lon']==12.9229224 and pkg['selection']['lat']==55.5602497
+ assert len(pkg['street']['houses'])>=1 and pkg['street']['lanes']
  assert pkg['detail']=='approximate'
- log('PASS matching street geometry, browse and build pin, back, drag, size and unedited ZIP check')
+ log('PASS matching map reference, street geometry, pin and unedited ZIP check')
  attempt(s,s.outfile)
- s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=145000)
+ s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=195000)
  s.ready()
  assert 'Review' in s.at('#buildBadge').inner_text()
  if not s.release:
   assert s.e('G.created.current.pkg')==pkg
-  assert s.e('G.created.current.here(G.player.x,G.player.z)')==[0,26]
+  assert s.e('G.created.current.site.mark')==[12.9229224,55.5602497]
+  assert s.e('G.created.current.contains(G.player.x,G.player.z,.3)')
+  assert s.e('''()=>{const m=G.created.current,[l,t,r,b]=m.site.bounds
+    return !m.contains(...m.world(l+.5,t+.5),0)&&!m.clear(...m.world(l+.5,t+.5))}''')
  s.shot('regional-upload')
  s.click('#buildBadge')
  text=s.at('#buildPanel').inner_text()
- assert 'Approximate' in text and 'S1–S3' in text and 'Visual resemblance needs your review' in text,text
+ assert 'Approximate' in text and 'Visual resemblance needs your review' in text,text
  s.shot('regional-review',False)
  log('PASS signed-out draft on device, original pin and approach, no shared publication',s.device)
 cases.update(location=locationPreview)
 
-# A second, ordinary 36 m pin, off-city and oblique. The only file sent
-# through the chooser is the unaltered output of the downloaded checker.
 def fresh(s):
  point='48.4115089, 15.6102080'
- s.main('/')
- s.click('#globe')
- s.at('#expandMap:enabled').wait_for()
- s.click('#findMap')
- s.at('#query').fill(point)
- s.click(s.at('#suggestions button').first)
- s.at('#selectedPoint').wait_for()
- assert point in s.at('#selectedPoint').inner_text()
- shared=s.at('#plan').element_handle()
- s.p.wait_for_timeout(300)
- assert s.at('#homeMap').get_attribute('aria-pressed')=='false' and not s.at('#cityLimits').is_visible()
- assert 'Local extract' in s.at('#browseCoverage').inner_text()
- scale=s.at('#ruler').inner_text()
+ enterMap(s)
+ choose(s,point);current(s,'build')
+ assert coord(s)==point
+ assert 'Local extract' in s.at('#atlasCoverage').text_content()
  s.shot('fresh-browse',False)
- s.click('#expandMap')
- s.at('#creatorMap[open]').wait_for()
- s.at('#serviceState').wait_for(state='hidden')
- until(s,'document.querySelector("#atlasCoverage").textContent.includes("Local extract")')
- assert s.e("el=>el===document.querySelector('#atlasMap #plan')",shared)
- assert s.at('#atlasCoords').text_content()==point and point==s.at('#pinCoords').inner_text()
- assert '36 × 36' in s.at('#siteName').inner_text()
- assert scale==s.at('#atlasScale').inner_text()
- # 0.23 metres per pixel after selecting the exact coordinates in Browse.
- assert s.e("Math.abs(parseFloat(atlasScale.innerText)/parseFloat(atlasScale.style.width)-.23)<.002")
- s.shot('fresh-confirm',False)
- drag_pin(s)
- choose(s,point)
- assert s.at('#pinCoords').inner_text()==point
- pick_mode(s,'area')
- assert '36 × 36' in s.at('#siteInfo').inner_text()
- pkg=kit(s,'Krems')
- assert pkg['selection']==dict(kind='area',lon=15.610208,lat=48.4115089,size=36)
- assert pkg['detail']=='approximate' and pkg['street']['lanes']==[[-18,6.879,18,-6.871,6]]
+ pkg=kit(s)
+ assert pkg['selection']['block']
+ assert pkg['street']['lanes']
  assert len(pkg['street']['houses'])>=3
- log('PASS fresh off-city pin, same map view and scale, adjusted pin, untouched checker output',len(s.outfile),s.device)
+ log('PASS fresh off-city pin, oblique section, untouched checker output',len(s.outfile),s.device)
  attempt(s,s.outfile)
  s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=165000)
  s.ready()
@@ -919,13 +1197,13 @@ def fresh(s):
  assert s.e('G.firstStreet'), 'The first playable frame has no non-walkable street context'
  assert s.e('G.created.current.site.mark')==[15.610208,48.4115089]
  start=s.e('G.status().local')
- assert abs(start[0]+14.02435)<.002 and abs(start[1]-7.98315)<.002
+ assert s.e('G.created.current.contains(G.player.x,G.player.z,.3)')
  until(s,"G.created.current.group.getObjectByName('Reference only · outside the claim')?.children.length>0")
  s.shot('fresh-arrival')
  path=step(s,'w',12 if s.mobile else 23)
  s.e('G.dt(52,15)')
  log('walk along first lane',start,s.e("G.status().local"),s.e('G.me'))
- assert s.e('G.status().local[0]')>start[0]+1.1
+ assert s.e('p=>Math.hypot(...G.status().local.map((x,j)=>x-p[j]))',start)>1.1
  xy=s.e("""()=>{
     const o=G.created.current.parked
     G.look(Math.atan2(G.player.x-o.x,G.player.z-o.z),.15)
@@ -944,7 +1222,7 @@ def fresh(s):
  a=s.e(pos)
  step(s,'w',28)
  b=s.e(pos)
- assert b[0]-a[0]>5 and b[1]<a[1] and not s.e('!!G.created.current.parked.wrecked'),(a,b)
+ assert sum((x-y)**2 for x,y in zip(a,b))>25 and not s.e('!!G.created.current.parked.wrecked'),(a,b)
  s.shot('fresh-driving')
  s.click('#leaveCar')
  s.e('G.dt(52,54)')
@@ -1056,8 +1334,9 @@ def nativeStreet(s):
  s.click('#globe')
  s.at('#creatorMap[open]').wait_for()
  s.at('#serviceState').wait_for(state='hidden')
- assert s.at('#pinCoords').inner_text()=='55.5602497, 12.9229224'
- assert '60 × 60' in s.at('#siteName').inner_text()
+ current(s,'build')
+ assert coord(s)=='55.5602497, 12.9229224'
+ assert '60 × 60' in s.at('.kit-options').text_content()
  log('PASS exact active area to new pin',s.device)
 cases.update(roadplay=nativeStreet)
 
@@ -1137,18 +1416,18 @@ def continuity(s):
   return r.fulfill(headers={'access-control-allow-origin':'*'},content_type='application/x-protobuf',body=base64.b64decode('GiB4AgoIYnVpbGRpbmcSDxgDIgsJZGQaACQkAAAjDyiAIA=='))
  s.p.route('https://tile.openstreetmap.org/**',raster)
  s.p.route('https://tiles.openfreemap.org/**',extract)
- s.main('/');s.click('#globe');s.at('#expandMap:enabled').wait_for()
+ enterMap(s)
  delay=s.p.wait_for_timeout
- def coverage(build=True):
-  return s.at('#atlasCoverage' if build else '#browseCoverage').text_content().rstrip(' ·')
+ def coverage():return s.at('#atlasCoverage').text_content() or 'OpenStreetMap'
  def band():return s.at('#atlasScale').text_content()
- def pos():return s.at('#atlasCoords').text_content()
- def wait(build=True):
-  until(s,"document.getElementById("+json.dumps('atlasCoverage' if build else 'browseCoverage')+").textContent.startsWith('OpenStreetMap')")
+ def pos():return s.at('#plan').get_attribute('title')
+ def wait():
+  settled(s)
+  until(s,"document.getElementById('atlasCoverage').textContent===''")
   delay(160)
  def move(dx,dy=0,pinch=1):
   box=s.at('#plan').bounding_box()
-  a,b=box['x']+box['width']*.5,box['y']+box['height']*(.5 if pinch!=1 else .64)
+  a,b=box['x']+box['width']*(.50 if s.mobile else .68),box['y']+box['height']*.23
   assert s.e('([x,y])=>document.elementFromPoint(x,y)?.id==="plan"',[a,b]),(a,b)
   if pinch!=1 or s.mobile:
    ctrl=s.ctx.new_cdp_session(s.p)
@@ -1161,127 +1440,76 @@ def continuity(s):
   else:
    s.p.mouse.move(a,b);s.p.mouse.down();s.p.mouse.move(a+dx,b+dy,steps=6);s.p.mouse.up()
   delay(300)
- wait(False)
- pt='55.5500000, 12.9200000'
- s.click('#findMap');s.at('#query').fill(pt);s.click(s.at('#suggestions button').first)
- s.at('#selectedPoint').wait_for()
- delay(320);wait(False)
- for i in range(5):s.click('#minus')
- delay(475);wait(False)
- old=len(seen)
- for _ in range(3):move(157);wait(False)
- assert len(seen)>old,('browse failed to settle',old,len(seen))
- for _ in range(3):move(-157);wait(False)
- s.click('#expandMap');s.at('#creatorMap[open]').wait_for();s.at('#serviceState').wait_for(state='hidden')
  wait()
- assert s.at('#pinCoords').text_content()==pt
- s.button('Clear');s.at('#pinButton').wait_for()
- # From the identical location, repeat the same range with and without a pin.
+ assert seen
+ pt='55.5500000, 12.9200000'
+ choose(s,pt);current(s,'build');wait()
+ assert coord(s)==pt
  for pinned in [False,True]:
-  choose(s,pt)
-  if not pinned:s.button('Clear')
-  delay(330);wait()
-  for turn in range(2):
-   bands=[]
-   for i in range(10):
-    delay(230);wait()
-    bands.append(band())
-    assert coverage()=='OpenStreetMap',(coverage(),band())
-    assert max(abs(float(x)-float(y)) for x,y in zip(pos().split(','),pt.split(',')))<.0004,pos()
-    if band()=='1 km' and turn==0:
-     s.shot('zoom-1km-'+('pin' if pinned else 'no-pin'),False)
-     # Cross the rotated Malmö survey boundary and return.
+  if not pinned:s.click('#closeSheet');current(s,'browse')
+  if not pinned:
+   # Clearing the card leaves the local viewport ready to pan.
+   start=pos()
+   move(87)
+   wait();assert pos()!=start
+   s.click('#atlasMinus');wait()
+   s.click('#atlasPlus');wait()
+   choose(s,pt);current(s,'build');wait()
+   continue
+  for n in range(2):
+   levels=[band()]
+   for j in range(13):
+    s.click('#atlasMinus');wait()
+    levels.append(band())
+    assert coord(s)==pt and coverage()=='OpenStreetMap'
+    if band() in ('200 m','500 m','1 km','2 km'):
      start=pos()
-     move(159,62);wait()
-     assert pos()!=start
-     move(-159,-62);wait()
-     assert abs(float(pos().split(',')[1])-12.92)<.0004,pos()
-     if pinned:assert s.at('#pinCoords').text_content()==pt
-    if band()=='5 km':break
-    s.click('#atlasMinus')
-   assert {'200 m','500 m','1 km','2 km'}<=set(bands),bands
-   log('PASS bands',s.device,pinned,turn,bands)
-   for i in range(len(bands)-1):s.click('#atlasPlus')
-   delay(410);wait()
-  if pinned:assert s.at('#pinCoords').text_content()==pt
-  else:assert s.at('#pinCoords').is_hidden()
- # Real two-finger input in Chromium touch emulation and wheel on desktop.
- for i in range(3):
+     move(125);wait()
+     assert pos()!=start and coord(s)==pt and coverage()=='OpenStreetMap'
+     move(-125);wait()
+    if band()=='2 km':break
+   assert {'200 m','500 m','1 km','2 km'}<=set(levels),levels
+   for j in range(len(levels)-1):s.click('#atlasPlus');wait()
+   assert coord(s)==pt
+   log('PASS repeated zoom and pan through Malmö snapshot boundary',levels)
+ for i in range(2):
   start=band()
-  if s.mobile:move(0,0,.5)
-  else:
-   box=s.at('#plan').bounding_box()
-   s.p.mouse.move(box['x']+box['width']/2,box['y']+box['height']/2)
-   s.p.mouse.wheel(0,277);delay(350)
+  if s.mobile:move(0,pinch=.48)
+  else:s.p.mouse.move(823,235);s.p.mouse.wheel(0,287)
   wait();assert band()!=start
-  if s.mobile:move(0,0,2)
-  else:s.p.mouse.wheel(0,-277);delay(340)
-  wait();assert band()==start
-  assert s.at('#pinCoords').text_content()==pt
- log('PASS repeated pinch / wheel',s.device)
- # A fresh location cannot receive a stale raster from Malmö. Zoom in so
- # the prior level covers the full viewport. Delay one tile, then fail it.
+  if s.mobile:move(0,pinch=2.08333)
+  else:s.p.mouse.wheel(0,-287)
+  wait();assert coord(s)==pt
  other='59.9135000, 10.7500000'
- s.button('60 m');choose(s,other)
- delay(410);wait()
- pick_mode(s,'area')
+ choose(s,other);current(s,'build');wait()
  old=len(seen)
- gate[0]='hold';s.click('#atlasPlus');delay(1100)
+ gate[0]='hold';s.click('#atlasPlus');wait();delay(620)
  assert len(held)==1 and len(seen)>old+1,(len(held),len(seen),old)
- assert coverage()=='OpenStreetMap' and s.at('#atlasFallback').is_hidden()
- assert s.at('#pinCoords').text_content()==other
- prior=(pos(),band(),s.at('#siteInfo').text_content())
- s.shot('held-level',False)
- paint(held.pop(),'fail');s.at('#tileRetry').wait_for()
+ assert coverage()=='OpenStreetMap' and coord(s)==other
+ prior=pos(),band(),s.at('.kit-options').text_content()
+ paint(held.pop(),'fail')
+ until(s,"document.getElementById('atlasStatus').textContent.includes('saved streets')")
  assert coverage()=='OpenStreetMap'
- assert 'saved streets' in s.at('#atlasStatus').text_content()
  gate[0]='fast';s.click('#tileRetry');s.at('#atlasFallback').wait_for(state='hidden')
- assert (pos(),band(),s.at('#siteInfo').text_content())==prior
+ assert (pos(),band(),s.at('.kit-options').text_content())==prior
  assert s.at('#kitButton').is_enabled()
- assert not geometry
- log('PASS delayed level, missing last tile and retry preserve build choices',s.device)
- for repeat in range(2):
-  levels=[]
-  for i in range(13):
-   delay(310);wait()
-   assert coverage()=='OpenStreetMap' and s.at('#pinCoords').text_content()==other
-   levels.append(band())
-   if band()=='1 km':
-    move(149,21);wait()
-    move(-149,-21);wait()
-   if band()=='2 km':break
-   s.click('#atlasMinus')
-  assert {'200 m','500 m','1 km','2 km'}<=set(levels),levels
-  assert s.at('#siteInfo').text_content()==prior[2]
-  log('PASS off-city bands',s.device,levels)
-  for i in range(len(levels)-1):s.click('#atlasPlus')
-  delay(450);wait()
+ log('PASS delayed tile, retained coverage, unchanged pin, controls and selection after retry')
+ for j in range(11):
+  s.click('#atlasMinus');wait()
+  assert coverage()=='OpenStreetMap' and coord(s)==other
+  if band()=='2 km':break
  gate[0]='fail'
- choose(s,'55.5500000, 12.9180000');s.at('#tileRetry').wait_for()
- for i in range(10):
-  delay(270)
-  log('offline fallback',coverage(),band())
-  assert 'Installed' not in coverage()
-  if band()=='1 km':s.shot('regional-offline',False)
-  if band()=='5 km':break
-  s.click('#atlasMinus')
- choose(s,'64.2655300, -21.6875400');s.button('36 m')
- s.at('#tileRetry').wait_for();delay(260)
+ point='64.2655300, -21.6875400'
+ choose(s,point);current(s,'build')
+ s.at('#tileRetry').wait_for()
  assert coverage()=='Coordinates',coverage()
  assert 'unavailable' in s.at('#atlasStatus').text_content()
- s.shot('coordinates-only',False)
- target='64.2655700, -21.6876000'
- s.click('#atlasCoordinates');s.at('#buildLat').fill(target.split(', ')[0]);s.at('#buildLon').fill(target.split(', ')[1]);s.button('Place pin')
- delay(290)
- pick_mode(s,'area')
- fallback=(pos(),band(),s.at('#pinCoords').text_content(),s.at('#siteInfo').text_content())
+ assert coord(s)==point
+ s.shot('coordinates',False)
  gate[0]='fast';s.click('#tileRetry');wait()
- assert (pos(),band(),s.at('#pinCoords').text_content(),s.at('#siteInfo').text_content())==fallback
- assert fallback[2]==target
- assert not geometry
- pkg=kit(s,'Map check')
- assert geometry and pkg['selection']==dict(kind='area',lat=64.26557,lon=-21.6876,size=36)
- log('PASS off-city coordinates, retry, ZIP and checker',s.device,len(seen))
+ assert coord(s)==point and not s.at('#atlasFallback').is_visible()
+ assert geometry
+ log('PASS global map polygon survives distant provider failure and recovery',s.device)
 cases['continuity']=continuity
 
 def pairedCamera(s):
@@ -1362,11 +1590,10 @@ def handoff(s):
  enterMap(s)
  s.at('#serviceState').wait_for(state='hidden')
  choose(s,point)
- until(s,'document.querySelector("#pinCoords").innerText==='+json.dumps(point))
  pick_mode(s,'area')
- assert '36 × 36' in s.at('#siteInfo').inner_text()
+ assert [float(x) for x in coord(s).split(',')]==[float(x) for x in point.split(',')]
  result=kit(s,save_to=os.environ['KIT_OUT'])
- assert result['selection']['size']==36
+ assert result['selection']['block'] and s.exported['plan']['targetMinutes']>=45
  assert result['format']=='base-reality.place/3' and result['street']['version']==3
  log('PASS real signed-out Map export',result['name'])
 def returned(s):

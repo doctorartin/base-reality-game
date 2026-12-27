@@ -156,7 +156,7 @@ export class Batch{
       m.castShadow=cast&&key==='ink'
       m.receiveShadow=receive&&key==='ink'
       if(limit)m.userData.range=limit
-      if(key==='glass')m.renderOrder=3
+      if(key==='glass'){m.renderOrder=3;m.userData.windowPane=true}
       if(key==='label')m.renderOrder=1
       parent.add(m)
     }

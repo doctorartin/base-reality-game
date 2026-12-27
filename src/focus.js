@@ -1,3 +1,4 @@
+import {followSurface} from './human/surface.js'
 import * as T from 'three'
 import { eligible, reach, dist } from './motion.js'
 
@@ -132,7 +133,7 @@ export function outline(scene,renderer,hostile=false){
       let marked=materials.get(o.material)
       if(marked&&part?.map)marked.map=part.map
       if(!marked){
-        marked=o.material.clone()
+        marked=followSurface(o.material.clone(),o.material)
         marked.stencilWrite=true;marked.stencilRef=1;marked.stencilZPass=T.ReplaceStencilOp
         materials.set(o.material,marked)
       }

@@ -13,6 +13,10 @@ assert files == sorted(set(files))
 district = {'src/playable.js'} | {str(p) for p in Path('src/malmo').iterdir()
     if p.suffix in ('.js','.gz','.json') and not p.name.startswith('push5')}
 assert not (district-set(files)), f'Missing Malmö source: {sorted(district-set(files))}'
+people = {str(p) for p in Path('src/human').glob('*.js')}
+assert people and not (people-set(files)), f'Missing character source: {sorted(people-set(files))}'
+rooms = {str(p) for p in Path('src/rooms').glob('*.js')}
+assert rooms and not (rooms-set(files)), f'Missing interior source: {sorted(rooms-set(files))}'
 creator = {'worker/creator.js','drizzle/0002_creator.sql'} | {str(p) for p in Path('src/creator').iterdir() if p.suffix in ('.js','.gz')}
 assert not (creator-set(files)), f'Missing creator source: {sorted(creator-set(files))}'
 forbidden = re.compile(r'(^|/)(\.|dist/|covers/|node_modules/|owner\.sha256|photo-review\.json)')
