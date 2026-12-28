@@ -1,3 +1,4 @@
+import { southReturn } from './junction.js'
 import { play } from "./play-options.js"
 import { streetCarLook, undercarriage } from './street-car-look.js'
 // Scenery, all dimensions in the same local metres as the V4 block. Road
@@ -140,6 +141,55 @@ function plates(texture) {
   }
 }
 
+// Sweep the granite, setts and paint along a single line. Both segments
+// use the same mitred section at a bend, even at the sharp junction tip.
+function finishReturn(g,points,{mesh,granite,paint},setts){
+  const normals=[]
+  let distance=0
+  for(let i=1;i<points.length;i++){
+    const dx=points[i][0]-points[i-1][0],dz=points[i][1]-points[i-1][1]
+    const len=Math.hypot(dx,dz)
+    normals.push([-dz/len,dx/len,len])
+  }
+  const sections=points.map(([x,z],i)=>{
+    const a=normals[i-1]||normals[0],b=normals[i]||a
+    const divisor=1+a[0]*b[0]+a[1]*b[1]
+    if(i)distance+=a[2]
+    return {x,z,distance,nx:(a[0]+b[0])/divisor,nz:(a[1]+b[1])/divisor}
+  })
+  function band(material,scale,profile){
+    const vertices=[],uv=[],indices=[]
+    for(let k=1;k<profile.length;k++){
+      const [u,h]=profile[k-1],[v,y]=profile[k]
+      const width=Math.hypot(v-u,y-h)
+      for(const [i,{x,z,distance,nx,nz}] of sections.entries()){
+        const j=vertices.length/3
+        vertices.push(x+nx*u,h,z+nz*u,x+nx*v,y,z+nz*v)
+        uv.push(distance/scale,0,distance/scale,width/scale)
+        if(i)indices.push(j-2,j-1,j,j,j-1,j+1)
+      }
+    }
+    if(material===granite){
+      // Exposed end face at the flush crossing. The west end abuts the
+      // existing junction kerb, which shares this same centre point.
+      const {x,z}=sections.at(-1),j=vertices.length/3
+      vertices.push(x,-.01,z-half,x,.1,z-half,x,.1,z+half,x,-.01,z+half)
+      uv.push(0,0,0,.11/scale,2*half/scale,.11/scale,2*half/scale,0)
+      indices.push(j,j+1,j+2,j,j+2,j+3)
+    }
+    const geo=new T.BufferGeometry()
+    geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3))
+    geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+    geo.setIndex(indices)
+    geo.computeVertexNormals()
+    mesh(g,geo,material,0,0,0)
+  }
+  const half=.223/2
+  band(granite,3,[[-half,-.01],[-half,.1],[half,.1],[half,-.01]])
+  if(setts)band(setts,1.16,[[half,.017],[.55,.017]])
+  band(paint,1,[[-.208-.0445,.029],[-.208+.0445,.029]])
+}
+
 export function frontage(g, wall, kit) {
   const { mesh, group, box, post, texture, age, granite, asphalt, paint, arrow, pavement } = kit
   const plate = plates(texture)
@@ -249,8 +299,9 @@ export function frontage(g, wall, kit) {
   ribbon(path, asphalt, 0.012, 7.2)
   for (let x = -53; x < 102; x += 5)
     age.lane(x + 2.5, axis(x + 2.5), 5, -Math.atan2(axis(x + 5) - axis(x), 5))
+  let setts
   if(play.stationDetail){
-    const setts=texture(384,384,c=>{
+    setts=texture(384,384,c=>{
       c.fillStyle='#635e54';c.fillRect(0,0,384,384)
       let seed=812
       const rand=()=>((seed=seed*16807%2147483647)/2147483647)
@@ -267,11 +318,17 @@ export function frontage(g, wall, kit) {
       }
     })
     for(const side of [-1,1]){
-      const curb=path.filter(([x])=>x>=-25&&x<=30).map(([x,lo,hi])=>
+      const curb=path.filter(([x])=>x>=(side<0?-25:-19)&&x<=30).map(([x,lo,hi])=>
         side<0?[x,lo-.55,lo-.112]:[x,hi+.112,hi+.55])
       ribbon(curb,setts,.017,1.16)
     }
   }
+  // The sidewalk follows the outside of the fork up to the first zebra.
+  // Keep the split open to traffic and the crossing flush for walkers.
+  const sidewalk=southReturn()
+  const tip=sidewalk.at(-1)[0]
+  for(const [x,,hi] of path)if(x>tip&&x<=-19)sidewalk.push([x,hi])
+  finishReturn(g,sidewalk,kit,setts)
   for (const side of [-1, 1]) {
     for (let i = 0; i < path.length - 1; i++) {
       const x = i - 53
@@ -279,7 +336,7 @@ export function frontage(g, wall, kit) {
         next = edge(x + 1, side)
       if (side < 0 && x >= 38 && x < 61) continue
       const cross = Math.abs(x + 0.5 + 17) < 2 || Math.abs(x + 0.5 - 29) < 2 || Math.abs(x + 0.5 - 64) < 2
-      if (!cross && !(side > 0 && x >= -32 && x < -25)) {
+      if (!cross && !(side > 0 && x >= -33 && x < -19)) {
         line(x, z, x + 1, next, 0.223, granite, 0.045, 0.11)
         line(x, z - side * 0.208, x + 1, next - side * 0.208, 0.089)
       }
@@ -360,7 +417,7 @@ export function frontage(g, wall, kit) {
   sign(13.2, edge(13.2, -1) - 0.39, pi / 2, 1)
   // Stone band, kerb drains and entry pads on the exchange side.
   const course=[]
-  for(let x=-26;x<=58;x++) {
+  for(let x=-25;x<=58;x++) {
     const lip=edge(x,1)
     course.push([x,lip+.19,lip+.59])
     if(x%9===0 && Math.abs(x-29)>2 && Math.abs(x+17)>2) {

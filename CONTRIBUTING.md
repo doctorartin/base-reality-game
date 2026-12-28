@@ -1,6 +1,10 @@
 # Contribute to Base Reality
 
-[Play](https://playbasereality.com/) · [V50 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+[Play](https://playbasereality.com/) · [V51 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+
+## Shared pedestrian pickups
+
+Use the standard walker in a community street. The game supplies its pickup and handles collection. Check the interaction on foot and keep space beside the walker for the drop.
 
 ## Add a place
 

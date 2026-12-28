@@ -203,6 +203,6 @@ export function progression({api,balance,props,notify,update,practice=false,invi
     call('moved?id='+invited.share,{distance:Math.min(160,distance)}).catch(()=>{moved=false})
   }
   if(!practice)window.addEventListener('online',schedule)
-  return {load,reset,enroll,start,done,share,arrive,best:r=>bests.get(courseKey(r))?.score??null,
+  return {load,reset,enroll,start,done,share,arrive,collected:key=>!practice&&collected.has(key),best:r=>bests.get(courseKey(r))?.score??null,
     flush:()=>serial(flush),get saved(){return !!profile&&!conflict&&!blocked},get invite(){return invited}}
 }

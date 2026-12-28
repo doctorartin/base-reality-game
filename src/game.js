@@ -170,7 +170,8 @@ async function start() {
   let restoreSun = false
   const balance = wallet(play.wallet)
   const rewards=prizes(outside,player,balance,notify,updateStats)
-  const props=play.wallet && keepsakes(outside.scene,player,balance,outside.people,outside.boxes)
+  const props=play.wallet && keepsakes(outside.scene,player,balance,outside.people,outside.boxes,
+    safeStep,key=>activity.collected(key))
   const params=new URLSearchParams(location.search)
   const privatePlay=document.body.dataset.creatorPreview!==undefined
   // A clean private start with temporary gear cannot earn, share or
@@ -483,12 +484,12 @@ async function start() {
     }
     // A wallet next to the key ring competes for the same tap.
     const droppedKeys=moment?.endsWith('-punch')
-    if(!hug&&props&&!droppedKeys&&!person.armsDealer){
+    const punch=!!origin&&!special&&!player.pry
+    if(!hug&&props&&!moment&&(!person.armsDealer||punch)){
       const trick=special&&ranged(balance.equipped)
       if(trick)toys.impact(balance.equipped,person)
-      const item=props.drop(person,special&&!trick)
+      const item=props.drop(person,special&&!trick,punch)
       if(item?.id==='pop')notify('Sund pistol dropped · Look by their feet',1200)
-      else if(!item&&props.carrier(person))notify('No space to drop here',950)
     }
     updateStats()
     // Let witnesses react before they rush the single pickup lane.

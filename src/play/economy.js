@@ -65,7 +65,7 @@ export function advance(before,ops,claimed=[],proofs={}){
       case 'token':credit('token',1);break
       case 'claim':
         if(slot)next[slot]=id
-        else if(id==='wallet'&&typeof c.source==='string'&&/^owner:[1-9]\d{0,3}$/.test(c.source))credit(c.source,5)
+        else if(id==='wallet'&&typeof c.source==='string'&&/^owner:(?:[1-9]\d{0,3}|street:\d{1,10})$/.test(c.source))credit(c.source,5)
         else if(id==='coins'&&typeof c.source==='string'&&/^shrub:-?\d{1,8}:-?\d{1,8}$/.test(c.source))credit(c.source,15)
         else if(!['armor','kit'].includes(id))return null
         if(c.taken===true)next.karma--

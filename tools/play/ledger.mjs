@@ -133,6 +133,12 @@ assert.equal(walletAfterReload.cash,12*R)
 assert.equal(journal,null)
 await ok(post('later',1,batch))
 assert.equal((await get('later')).state.wallet.cash,12*R)
+await ok(send('profile','walker',{handle:'Walker',color:'mint'}))
+await get('walker')
+const walletDrop={type:'claim',id:'wallet',source:'owner:street:4123456789',taken:true}
+await ok(post('walker',0,[walletDrop,walletDrop]))
+assert.equal((await get('walker')).state.wallet.cash,5)
+assert.equal((await post('walker',1,[{...walletDrop,source:'owner:street:invalid'}]))[0],400)
 const w={cash:1000000,karma:0,small:'pop',big:'crowbar'}
 assert.deepEqual(advance(w,[{type:'case'},{type:'case'}],['legacy-case']).wallet,w)
 console.log('PASS profile CAS, reload, guest isolation, slots, purchase, one-shot rewards, start and version, verifier, first / repeat / PB, shared score, movement and cohort maturity')

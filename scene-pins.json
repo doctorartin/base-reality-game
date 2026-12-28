@@ -2,9 +2,9 @@
   "streetRevision": "07b638a9114fb7c337f57a3101014d046bacb6ad889b6763df1c02981bed988e",
   "runtime": {
     "junction.json": "7ebd516ecc30f7565ee56f88c852ad431e445728486f66fd0d1f0c1d5cbaf9bb",
-    "junction.js": "b81a6250dbcda7ddc4162d2fe317b4fc3f7a4bec354e8f72b9d6c16bd595daf4",
+    "junction.js": "e7e5a71dbbac8f66391b7144cc6dc57ca29d2eb5b98dcba9b35221501a54ad13",
     "street.js": "7fe97add9683920b2b7ee1ed7babe9e672ff4e1a98e568edb803f58f8f8fc9b3",
-    "frontage.js": "151148246eb85489bcffcb8ef343d5e1d82ef2965a94a89683a5ded4e9e1807f",
+    "frontage.js": "b557c848e368bedcd70053d1e687b182aacc23f91c1309f2822569c3aa42fcc0",
     "blocks.js": "16fe1b0293250de3d6ef14f58a3b207c58afb7836b1fa62cd6883c98edb8d7e8",
     "world.js": "634ba66336c99195c6e50a28b284e64f47b2c21ebcab3e78c387e5afe5eb2258",
     "street-car-look.js": "efe20531fbda5aa52aadc090514b5ba0c4176c18a369773f036ff2bee3e86595",

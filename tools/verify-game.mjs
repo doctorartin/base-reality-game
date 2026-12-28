@@ -99,7 +99,7 @@ let source="import {offerSubmission} from './community.js';import {world as qaWo
 const openingRun=process.env.VERIFY_OPENING==='1'
 if(openingRun){
   location.search=''
-  source=source.replace('globalThis.qa={','globalThis.qa={T,tour,')
+  source=source.replace('globalThis.qa={','globalThis.qa={T,tour,actor,')
 }
 const stationRun=process.env.VERIFY_STATION==='1'
 if(stationRun){
@@ -195,6 +195,25 @@ if(openingRun){
  el('reset').click();tick(3)
  assert.deepEqual([player.x,player.z],start)
  assert(!qa.interaction&&tour.car.locked&&!tour.keys.base.visible)
+ const pedestrian=qa.actor(qa.outside.scene,4,player.x+1,player.z,Math.PI)
+ pedestrian.additional=true
+ qa.outside.people.push(pedestrian)
+ assert(qa.reactions.start(pedestrian,false))
+ tick(3)
+ assert(!qa.props.items.some(i=>i.owner===pedestrian))
+ tick(15)
+ const loose=qa.props.items.filter(i=>i.owner===pedestrian)
+ assert.equal(loose.length,1)
+ assert.equal(loose[0].state,'ground')
+ assert(loose[0].mesh.visible)
+ assert.equal(qa.pickup,loose[0])
+ assert.equal(qa.interaction.primary.id,'take')
+ const prior=qa.balance.cash
+ touch(qa.pickup,.12);await new Promise(r=>setTimeout(r,300));tick(18)
+ assert.equal(loose[0].state,loose[0].id==='wallet'?'spent':'taken')
+ if(loose[0].id==='wallet')assert.equal(qa.balance.cash,prior+5)
+ else assert.equal(qa.balance.equipped,loose[0].id)
+ console.log('PASS late arrival, real punch contact and tap to take',loose[0].id)
  console.log('PASS Malmö sidewalk, empty start, guest and pole, second guest, keys, drive and reset')
  process.exit(0)
 }

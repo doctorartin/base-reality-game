@@ -2,6 +2,26 @@ import * as T from 'three'
 import data from './junction.json' with { type: 'json' }
 import { attachment } from './blocks.js'
 
+// The slip road joins Skeppsbron between metre samples. Trace its exposed
+// south edge from the western seam to the exact tip of the asphalt patch.
+export function southReturn(){
+  const boundary=new Map()
+  for(const tri of data.repair)for(let i=0;i<3;i++){
+    const a=tri[i],b=tri[(i+1)%3]
+    if(!boundary.delete(b+' '+a))boundary.set(a+' '+b,[a,b])
+  }
+  const east=new Map(),west=attachment.bounds[2]
+  let start
+  for(const [a,b] of boundary.values()){
+    if(b[0]<=a[0])continue
+    east.set(String(a),b)
+    if(a[0]===west&&(!start||a[1]>start[1]))start=a
+  }
+  const path=[]
+  for(let p=start;p;p=east.get(String(p)))path.push(p)
+  return path
+}
+
 // Same height, weather pass, UV phase and material as the neighbouring deck.
 export function extension(
   g,

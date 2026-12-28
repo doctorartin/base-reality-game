@@ -96,6 +96,58 @@ const drop={x:.77,z:0,level:0}
   console.log('PASS model budgets, slot ownership, swap rollback and recovery, gold stall, receipt guard, lesson')
 }
 
+{
+  const scene=new T.Scene(),player=actor(scene,0,0,0,0),balance=wallet(true)
+  const original=[{x:0,z:1},{x:1,z:0},{x:0,z:-1}]
+  const people=original.slice(),paid=new Set()
+  let clear=true
+  const props=keepsakes(scene,player,balance,people,[],()=>clear,key=>paid.has(key))
+  const initial=props.items.length
+  const punch=p=>props.drop(p,false,true)
+  const take=(item,kind='claim')=>{
+    assert(balance.start(kind,item));assert(balance.tick(.7))
+    props.update(.1,true,false)
+  }
+  assert.deepEqual(original.map(p=>punch(p).id),['pop','bat','wallet'])
+  balance.reset();props.reset()
+  assert.equal(props.items.length,initial)
+  const guest={x:0,z:1,home:[101,12,0],placeActor:{}}
+  people.push(guest)
+  assert(!props.drop(guest,false),'other impacts do not generate new street loot')
+  const seen=new Set(),counts={wallet:0,bottle:0,bat:0}
+  for(let i=0;i<200;i++){
+    guest.home=[101+i,12,0]
+    const first=punch(guest)
+    assert(first&&!punch(guest))
+    assert(!seen.has(first.ownerId));seen.add(first.ownerId)
+    counts[first.id]++
+    props.update(.4,true,false)
+    assert(first.mesh.visible&&props.closest()===first)
+    if(first.id==='wallet'){
+      const before=balance.cash
+      take(first)
+      assert.equal(balance.cash,before+5)
+      paid.add('owner:'+first.ownerId)
+    }else take(first,'return')
+    assert.equal(props.items.length,initial)
+  }
+  assert(counts.wallet>=155&&counts.bottle>0&&counts.bat>0)
+  clear=false
+  const clerk=punch({x:1,z:0,home:[10,0],armsDealer:true})
+  assert.equal(clerk.id,'wallet')
+  assert.deepEqual([clerk.x,clerk.z],[player.x,player.z])
+  const patrol={x:0,z:1,armed:{},fixture:{x:7,z:44}}
+  const gun=punch(patrol)
+  take(gun)
+  assert.equal(balance.equipped,'pop')
+  assert(!punch(patrol))
+  balance.reset();props.reset()
+  assert.equal(props.items.length,initial)
+  guest.home=[101,12,0]
+  assert.notEqual(punch(guest).id,'wallet','no empty saved wallet')
+  console.log('PASS first punch, streamed routes, tight spaces, clerk, armed patrol, receipt, return and reset',counts)
+}
+
 function fixture(){
   const scene=new T.Scene(),player=actor(scene,0,0,0,0)
   pose(player)

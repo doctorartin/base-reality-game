@@ -183,3 +183,52 @@ console.log('PASS wheel-aligned skid and smoke budgets, cleanup, camera obstruct
   delete globalThis.AudioContext
   console.log('PASS quiet idle street, footstep and impact gains, mute')
 }
+
+// Sample the actual render surfaces along the southern approach. A straight
+// continuation of the main road curb here would run across the slip road.
+{
+  const {frontage}=await import('../src/frontage.js')
+  const {southReturn}=await import('../src/junction.js')
+  const scene=new T.Group(),granite=new T.MeshBasicMaterial(),paint=granite.clone()
+  let setts
+  function mesh(g,geo,material,x,y,z){
+    const obj=new T.Mesh(geo,material?.isMaterial?material:new T.MeshBasicMaterial())
+    obj.position.set(x,y,z);g.add(obj);return obj
+  }
+  const kit={granite,paint,mesh,asphalt:new T.Texture(),age:{lane(){}},post(){},
+    group:g=>{const a=new T.Group();g.add(a);return a},
+    box:(g,m,x,y,z,w,h,d)=>mesh(g,new T.BoxGeometry(w,h,d),m,x,y,z),
+    texture:w=>w===384?(setts=granite.clone()):new T.Texture()}
+  const {edge}=frontage(scene,()=>null,kit)
+  scene.updateMatrixWorld()
+  const path=southReturn()
+  assert.equal(path[0][0],-53.5)
+  assert(Math.abs(path.at(-1)[0]+25.912)<.001)
+  for(let x=-25;x<=-19;x++)path.push([x,edge(x,1)])
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0))
+  const objects=scene.children.filter(m=>[granite,paint,setts].includes(m.material))
+  function sample(x,z){
+    ray.ray.origin.set(x,.16,z)
+    return ray.intersectObjects(objects,false)[0]?.object.material
+  }
+  for(let i=1;i<path.length;i++){
+    const [x,z]=path[i-1],[u,v]=path[i],dx=u-x,dz=v-z,len=Math.hypot(dx,dz)
+    for(let d=.001;d<len;d+=.05){
+      // Check the bend itself on the bisector rather than extending a
+      // segment normal through the other side of a mitred corner.
+      const k=d/len
+      for(const [offset,m] of [[0,granite],[.32,setts],[-.208,paint]]){
+        if(offset&&Math.min(d,len-d)<.18)continue
+        const hit=sample(x+k*dx-offset*dz/len,z+k*dz+offset*dx/len)
+        assert(hit===m,'edge at '+[x+k*dx,z+k*dz,offset])
+      }
+    }
+  }
+  const [tipX,tipZ]=path.at(3)
+  for(const [offset,m] of [[0,granite],[.32,setts],[-.208,paint]]){
+    assert(sample(tipX,tipZ+offset)===m,'connected corner at '+offset)
+  }
+  assert(!sample(-29,edge(-29,1)),'open slip road')
+  assert(sample(-17,edge(-17,1))!==granite,'flush pedestrian crossing')
+  console.log('PASS continuous Skeppsbron granite, setts and edge paint, open fork and crossing')
+}

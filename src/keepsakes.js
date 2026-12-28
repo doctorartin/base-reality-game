@@ -221,15 +221,37 @@ export function equipmentModel(id){
   mesh.material=mesh.material.clone()
   return mesh
 }
-export function keepsakes(scene,player,balance,people,boxes){
-  const wallets=art('wallet')
-  const items=people.map((owner,i)=>{
-    const id=i===0?'pop':i===1?'bat':'wallet'
-    const mesh=id==='wallet'?wallets.clone():equipmentModel(id)
-    mesh.visible=false
-    scene.add(mesh)
-    return {id,owner,ownerId:i+1,mesh,state:'owned',label:mesh.name}
-  })
+// A streamed walker can lend its rig to several routes. Use the home of
+// the current route (or patrol fixture), never the order streets loaded in.
+function pocketSeed(p){
+  const at=p.fixture||p.home||p
+  const x=at.x??at[0],z=at.z??at[1]
+  let seed=Math.imul(Math.round(x*100),73856093)+Math.imul(Math.round(z*100),19349663)
+  seed=Math.imul(seed^(seed>>>16),0x45d9f3b)
+  return (seed^(seed>>>16))>>>0
+}
+export function keepsakes(scene,player,balance,people,boxes,walkable=()=>true,paid=()=>false){
+  const wallets=art('wallet'),items=[],receipts=new Set()
+  let emptied=new WeakSet()
+  // Keep the original numbered receipts and the two authored equipment drops.
+  const legacy=new Map(people.map((p,i)=>[p,i+1]))
+  const identity=p=>p.southRoute||p.stockRoute||p.fixture||(legacy.has(p)?p:p.home||p)
+  function pocket(owner,punch){
+    const number=legacy.get(owner)
+    if(!number&&!punch)return
+    const seed=pocketSeed(owner),ownerId=number||'street:'+seed
+    if(emptied.has(identity(owner)))return
+    const roll=seed%100
+    let id=number===1?'pop':number===2?'bat':'wallet'
+    if(!number&&!owner.armsDealer){
+      if(owner.armed)id='pop'
+      else if(roll<10)id='bottle'
+      else if(roll<14)id='bat'
+    }
+    // Returning profiles should never get an empty wallet or a second payout.
+    if(id==='wallet'&&(receipts.has(ownerId)||paid('owner:'+ownerId)))id='bottle'
+    return {id,owner,ownerId}
+  }
   for(const [id,x,z] of finds){
     const mesh=equipmentModel(id)
     mesh.visible=false
@@ -312,7 +334,7 @@ export function keepsakes(scene,player,balance,people,boxes){
   burst.visible=false
   let flash,time=0
   function reset(){
-    claimed.clear()
+    claimed.clear();receipts.clear();emptied=new WeakSet()
     for(let i=items.length-1;i>=0;i--)if(items[i].issued||items[i].branch)discard(items[i])
     leaves.reset()
     time=0;burst.visible=hand.visible=tears.visible=false
@@ -323,22 +345,32 @@ export function keepsakes(scene,player,balance,people,boxes){
       Object.assign(item,{state:item.market?'stock':item.find?'ground':'owned',claimed:false,age:2,reveal:0})
     }
   }
-  function drop(owner,held){
+  function drop(owner,held,punch=false){
     if(held){flash=owner;time=.26}
-    const item=items.find(a=>a.owner===owner)
-    if(!item||item.state!=='owned')return
+    const item=pocket(owner,punch)
+    if(!item)return
     const a=Math.atan2(player.x-owner.x,player.z-owner.z)
-    // Drop toward the player and off the owner's centreline. Do not
-    // send a returnable item through a wall or under a parked vehicle.
+    const land=(x,z,level=owner.level||0)=>{
+      const mesh=item.id==='wallet'?wallets.clone():equipmentModel(item.id)
+      if(item.id==='wallet')mesh.material=mesh.material.clone()
+      mesh.visible=false
+      scene.add(mesh)
+      Object.assign(item,{x,z,level,mesh,label:mesh.name,state:'ground',age:0,issued:true,pocket:true})
+      items.push(item)
+      emptied.add(identity(owner))
+      if(item.id==='wallet')receipts.add(item.ownerId)
+      return item
+    }
+    // Prefer a clear spot toward the player. A punch already established a
+    // reachable contact lane, even when every side is boxed in at a counter.
     for(const side of [.82,-.82,0,1.48,-1.48,2.16,-2.16,Math.PI]){
       const x=owner.x+Math.sin(a+side)*.68,z=owner.z+Math.cos(a+side)*.68
       if(boxes.some(b=>!b.broken&&Math.abs(b.x-x)<b.w/2+.23&&Math.abs(b.z-z)<b.d/2+.23))continue
-      // A thin barrier can sit between an owner and an otherwise empty
-      // landing. Keep the drop on the owner's side even beside a railing.
-      if(item.id==='wallet'&&!unobstructed(owner,{x,z},boxes))continue
-      Object.assign(item,{x,z,state:'ground',age:0,level:owner.level||0})
-      return item
+      if(!unobstructed(owner,{x,z},boxes))continue
+      if(punch&&(!walkable(x,z)||!unobstructed(player,{x,z},boxes)))continue
+      return land(x,z)
     }
+    if(punch)return land(player.x,player.z,player.level||0)
   }
   function closest(project=()=>0,previous,precise=false){
     let best=null,score=Infinity
@@ -375,8 +407,14 @@ export function keepsakes(scene,player,balance,people,boxes){
       hand.material.color.setHex(partner.skin)
     }
     const t=balance.progress,bend=Math.sin(t*Math.PI)
-    for(const item of items){
-      const {mesh,id,x,z}=item
+    for(let i=items.length-1;i>=0;i--){
+      const item=items[i],{mesh,id,x,z}=item
+      // Retire finished and abandoned pickups without replenishing the owner.
+      if(item.pocket&&item!==balance.item&&(item.state==='returned'||item.state==='spent'||
+        item.state==='taken'&&id==='wallet'||item.state==='ground'&&!item.claimed&&item.age>60&&
+        Math.hypot(player.x-x,player.z-z)>90)){
+        discard(item);continue
+      }
       if(item.state==='flight')continue // owned by the throw simulation
       const carried=item===balance.equipment||item===balance.small||item===balance.big&&!balance.loan
       const held=carried&&item===balance.equipment&&carry&&!['hug','plead'].includes(player.action)
@@ -413,7 +451,7 @@ export function keepsakes(scene,player,balance,people,boxes){
       item.age+=dt
       const taking=balance.item===item
       const lift=taking?T.MathUtils.smoothstep(t,.19,.9):0
-      const h=id==='wallet'?.07:id==='bat'?.078:.1
+      const h=id==='wallet'?.07:id==='bat'?.078:id==='bottle'?.14:.1
       mesh.scale.setScalar(1-lift*.63)
       mesh.rotation.set(0,-.62,id==='pop'?Math.PI/2:0,'XYZ')
       mesh.position.set(x+(player.x-x)*lift,item.level+h+.73*(1-Math.min(1,item.age/.34)**2)+lift*.95,z+(player.z-z)*lift)
@@ -445,5 +483,5 @@ export function keepsakes(scene,player,balance,people,boxes){
       burst.scale.setScalar(1+(.26-time)*4)
     }
   }
-  return {make,discard,place,branch,leaves,items,marketItem,drop,update,closest,reset,carrier:p=>items[0]?.owner===p&&items[0]?.state==='owned'}
+  return {make,discard,place,branch,leaves,items,marketItem,drop,update,closest,reset}
 }

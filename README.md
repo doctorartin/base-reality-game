@@ -1,10 +1,14 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V50 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V51 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V50 · First walk and Tesla recovery
+## Production V51 · Street pickups and sidewalk detail
+
+Punching a pedestrian for the first time drops a wallet, equipment or a prop. Take or return the item by their feet. The special cash case and Tesla keys keep their own interactions. At the bend on Skeppsbron, the curb stones, setts and white line follow the outside of the fork.
+
+## First walk and Tesla recovery
 
 Walk along the Malmö pavement to meet the first guest. Tap either action button once, or tap the play area once or twice quickly. Continue to Jensen for the keys. The Tesla checks for a safe landing ahead, then tries to boost backwards. A blocked flight leaves the ordinary crash rules in effect.
 
