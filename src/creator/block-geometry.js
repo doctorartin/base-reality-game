@@ -40,8 +40,8 @@ export function buffer(rings,pad,open=false){
   c.Execute(out,Math.round(pad*100))
   return outer(out)
 }
-// Closed courtyards belong to the same site. Gaps open to the next street
-// stay out of the claim. Use a short closing only for narrow slivers.
+// Close survey slivers before testing whole roofs. The final frontage
+// pass can then bridge empty inlets without crossing protected ground.
 export function joinEdges(parts){
   const together=unite(parts)
   if(!together.length)return []

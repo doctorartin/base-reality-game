@@ -21,9 +21,17 @@ export function speedRuler($,prefs){
   }
   btn.onclick=()=>{visible=!visible;prefs?.save(visible);update()}
   update()
-  return {get visible(){return visible},draw(left,m,power){
-    scale.hidden=!visible||!left
+  return {get visible(){return visible},draw(left,m,power,atRest=false){
+    scale.hidden=!visible||!(left||atRest)
     if(scale.hidden)return
+    // At rest CSS anchors the dial to the home pad, including after a
+    // rotation. Never request speed or move the needle for a demo.
+    if(!left){
+      scale.style.left=scale.style.top=scale.style.width=''
+      needle.setAttribute('transform','rotate(-80.0)')
+      target.textContent=''
+      return
+    }
     const reach=m.tune.pedalReach,rev=reach*.65,up=left.sy-left.y
     const angle=up>brakeEdge?-80+200*Math.min(1,(up-brakeEdge)/(reach-brakeEdge)):
       up< -reverseEdge?-80-40*Math.min(1,(-up-reverseEdge)/(rev-reverseEdge)):-80

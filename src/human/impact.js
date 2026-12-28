@@ -53,7 +53,7 @@ function gather(r,boxes){
  walls.length=0
  const distance=b=>max(abs(x-b.x)-b.w*.5,abs(z-b.z)-b.d*.5)
  for(const b of boxes){
-   if(b.broken||b.covered||b.vehicle&&b.vehicle===r.hit?.car||
+   if(b.broken||b.covered||r.hit?.car&&(b.vehicle===r.hit.car||b.responseUnit===r.hit.car)||
       !(b.w>0&&b.d>0)||distance(b)>4.4)continue
    const bottom=(b.floor??0)-r.oy
    if(bottom>2.65||bottom+(b.h??2.3)<.03)continue

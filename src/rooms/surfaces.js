@@ -32,9 +32,9 @@ function occupied(p,actor,people){
   if(touching(actor))return true
   return people?.some(a=>a.g?.visible&&Math.abs(a.x-p.x)<3&&Math.abs(a.z-p.z)<3&&touching(a))
 }
-function blocked(p,x,z,y,r,h){
+function blocked(p,x,z,y,r,h,stepOver){
   const q=p.rubble
-  if(q&&y<q.y+q.h&&y+h>q.y&&(x-q.x)**2+(z-q.z)**2<(r+q.r)**2)return true
+  if(q&&!(stepOver&&q.y+q.h<=y+.226)&&y<q.y+q.h&&y+h>q.y&&(x-q.x)**2+(z-q.z)**2<(r+q.r)**2)return true
   if(y>=p.bottom+p.height||y+h<=p.bottom)return false
   if(p.kind==='door')return !p.broken&&doorContact(p,x,z,r)
   // The world owns the exterior ring. The same p.open passages feed its
@@ -74,7 +74,7 @@ export function surfaces(scene){
   const state=new Map(),plates=new Map(),mounted=new Set(),shells=openings(scene)
   const materials=palette(),fx=fragments(scene)
   function mount(b,group,people){
-    const list=[],moving=new Set(),solids=new Set(),root=new T.Group()
+    const list=[],breaches=[],moving=new Set(),solids=new Set(),root=new T.Group()
     root.name='Rooms · surfaces'
     group.add(root)
     const release=b.shell&&shells.include(b.shell)
@@ -286,7 +286,11 @@ export function surfaces(scene){
     }
     function flush(){
       if(dirty||cutsDirty){
-        if(dirty)connectGaps(list)
+        if(dirty){
+          connectGaps(list)
+          breaches.length=0
+          for(const p of list)if((p.gaps||p.broken&&p.kind==='window')&&!p.backed&&!p.locked)breaches.push(p)
+        }
         const cuts=roof.concat(slabs)
         for(const p of list){
           p.glazed=p.kind==='window'&&!p.gaps&&!!(p.damage||!p.exterior||windows&&(p.ground||p.storey===upper))
@@ -344,12 +348,12 @@ export function surfaces(scene){
       shells.update(root,[]);shells.flush()
       release?.()
     }
-    const api={b,list,add,remove,toggle,hit,flush,update,reset,dispose,viewLevels,breakSlab,track,untrack,slabs,
+    const api={b,list,breaches,add,remove,toggle,hit,flush,update,reset,dispose,viewLevels,breakSlab,track,untrack,slabs,
       hole:(k,x,z,r)=>throughSlab(slabs,k,x,z,r),
       transfer:next=>fx.transfer(api,next),
       roofCuts(cuts){roof=cuts;cutsDirty=true},
-      blocked(x,z,y,r=.31,h=1.8){
-        for(const p of solids)if(blocked(p,x,z,y,r,h))return true
+      blocked(x,z,y,r=.31,h=1.8,stepOver=false){
+        for(const p of solids)if(blocked(p,x,z,y,r,h,stepOver))return true
         return false
       }}
     mounted.add(api)

@@ -5,6 +5,7 @@ const skills = ['walk','look','walkPair','drive','steer','drivePair','zoom','aim
 const fresh = () => Object.fromEntries(skills.map(k=>[k,0]))
 const complete = 3
 const learningTime = 120
+const pass = 8 // Seven seconds of demonstration and one second at rest.
 
 export function lessons(storage) {
   let uses=fresh(),seconds={walk:0,drive:0},keep=false
@@ -19,6 +20,8 @@ export function lessons(storage) {
   }
 
   let time=0,mode='',until=0,next=0,reminder='',eligibleSince=0
+  const demos={walk:{},drive:{}}
+  let preview=null
   let zoomDue=60,aimDue=60,lastPinch=0,invited=false
   const side=()=>mode==='drive'?'steer':'look'
   function showSticks(duration) {
@@ -35,6 +38,9 @@ export function lessons(storage) {
     else { reminder='';next=time+10 }
   }
   function restore(){
+    preview=null
+    demos.walk={}
+    demos.drive={}
     uses=fresh()
     seconds={walk:0,drive:0}
     save()
@@ -62,10 +68,31 @@ export function lessons(storage) {
     }
   }
 
+  // Only a successful release retires that hand. Keep the animation clock
+  // separate from the capped practice timers so it can run past two minutes.
+  function demonstrate(dt,{held,left,right,pinching}) {
+    if(pinching||right||held&&!left)return
+    // A sustained left drag leaves the right hand free to try the other
+    // control. Cancellation restores the left preview without earning credit.
+    const wanted=(!held&&!uses[mode]?1:0)|(!uses[side()]?2:0)
+    if(!wanted||wanted===2&&seconds[mode]<3)return
+    const demo=demos[mode]
+    if(demo.wanted!==wanted){
+      demo.wanted=wanted
+      demo.elapsed=0
+    }
+    demo.elapsed=(demo.elapsed+dt)%(2*pass)
+    const phase=demo.elapsed%pass
+    if(phase>=pass-1)return
+    const solo=wanted===1||wanted===3&&demo.elapsed<pass
+    preview={hand:solo?'solo':'steer',fraction:phase/(pass-1)}
+  }
+
   function tick(dt,context) {
     const {drive,touch,ready,held,left,right}=context
     const zoom=context.zoom&&uses.zoom<complete
     const aim=context.aim&&uses.aim<complete
+    preview=null
     time+=dt
     if(!touch){mode='';return 0}
     const current=drive?'drive':'walk'
@@ -81,7 +108,9 @@ export function lessons(storage) {
     const mastered=uses[mode+'Pair']>=complete
     const leftEligible=keep||!mastered&&uses[mode]<complete
     const first=context.first&&uses[mode]===0
-    const rightEligible=(keep||!mastered&&uses[side()]<complete)&&(uses[mode]>0||first||invited)
+    const moving=uses[mode]>0||first
+    const introduced=seconds[mode]>=pass&&(keep||right)
+    const rightEligible=(keep||!mastered&&uses[side()]<complete)&&(moving||invited||introduced)
     if(!ready&&!held)return 0
     // Do not rotate or time out a visual lesson under a finger.
     if(!held){
@@ -97,10 +126,11 @@ export function lessons(storage) {
         }else if(time>=next&&(leftEligible||rightEligible))showSticks(5)
       }
     }
+    if(ready&&!mastered&&(time>=until||reminder!=='aim'&&reminder!=='zoom'))demonstrate(dt,context)
     const prompt=keep||reminder==='sticks'
-    return (leftEligible&&(prompt||left)?1:0) |
-      (rightEligible&&(prompt||first||right)?2:0) |
+    return (preview?.hand==='solo'||leftEligible&&(prompt||left)?1:0) |
+      (preview?.hand==='steer'||rightEligible&&(prompt||first||right)?2:0) |
       (zoom&&reminder==='zoom'?4:0) | (aim&&reminder==='aim'?8:0)
   }
-  return {activate,used,restore,tick,save,get progress(){return uses},get seconds(){return time}}
+  return {activate,used,restore,tick,save,get turnReady(){return seconds.drive>=3},get preview(){return preview},get progress(){return uses},get seconds(){return time}}
 }

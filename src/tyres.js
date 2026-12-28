@@ -22,16 +22,24 @@ function rims(m){
  }
  return parts
 }
-export function rollWheels(m){
+export function rollWheels(m,dt=0){
  if(m.bike||m.bus||m.boat||m.forklift)return
- const distance=(m.x-m.mesh.position.x)*Math.cos(m.angle)-(m.z-m.mesh.position.z)*Math.sin(m.angle)
- if(!distance||abs(distance)>2||m.wrecked)return
+ const dx=m.x-m.mesh.position.x,dz=m.z-m.mesh.position.z
+ // Spinning tyres keep winding forward while the chassis sweeps sideways.
+ const distance=m.spinout?hypot(dx,dz)*1.24:dx*Math.cos(m.angle)-dz*Math.sin(m.angle)
+ const slip=(m.wheelSlip||0)*dt
+ if(!distance&&!slip||abs(distance)>2||m.wrecked)return
+ // Preserve the phase difference after grip returns. The front axle
+ // follows road travel even while the rear tyres spin at a standstill.
+ m.rearAngle=((m.rearAngle??m.wheelAngle??0)-(distance+slip)/.328)%(2*Math.PI)
  m.wheelAngle=((m.wheelAngle||0)-distance/.328)%(2*Math.PI)
- const c=Math.cos(m.wheelAngle),s=Math.sin(m.wheelAngle)
+ const fc=Math.cos(m.wheelAngle),fs=Math.sin(m.wheelAngle)
+ const rc=Math.cos(m.rearAngle),rs=Math.sin(m.rearAngle)
  for(const {node,vertices:v} of m.rims??=rims(m)){
   const {position,normal}=node.geometry.attributes
   for(let j=0;j<v.length;j+=6){
    const slot=(v[j+1]>0?2:0)+(position.getZ(v[j])>0?1:0)
+   const c=slot>=2?fc:rc,s=slot>=2?fs:rs
    const bent=m.wear?.axles&(1<<slot)
    const u=c*v[j+2]-s*v[j+3],w=s*v[j+2]+c*v[j+3]
    // A hit wheel sits skewed in its own arch. Opposite wheels stay true.

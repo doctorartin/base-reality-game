@@ -96,10 +96,28 @@ globalThis.FakeRenderer=class{
  setAnimationLoop(f){globalThis.frame=f}
 }
 let source="import {offerSubmission} from './community.js';import {world as qaWorld} from './shared.js'\n"+fs.readFileSync('src/game.js','utf8').replace('new T.WebGLRenderer','new FakeRenderer').replace('renderer.setAnimationLoop((now)',"globalThis.qa={get interaction(){return interaction},pavements,get north(){return north},get stockActive(){return stockActive},camera,stockholmFloor,arriveStockholm,leaveStockholm,offerSubmission,qaWorld,dodge,input,gaze,aim(a){pitch=a},get armor(){return armor},mount(x,z){const level=groundMesh.roofAt(x,z,24)+.055;high={x,z,level,yaw:0,supports:(u,v)=>groundMesh.tread(u,v,level)!=null};player.rooftop=true;Object.assign(player,{x,z,level});hook.mount(high);displayYaw=yaw=0},lowerStep,get vista(){return hatchGear.item},seat,gesture,objects,get prop(){return selectedProp},drains,groundMesh,dog,dogWalker,get pet(){return pet},streetFX,get pipe(){return pipe},safeStep,keys,vault,reticle,hook,props,toys,vistaFX,reactions,balance,get near(){return near},get inspect(){return inspect},get lens(){return lens},player,outside,map,doors,vehicle,get roof(){return high},get trip(){return trip},get plan(){return sitePlan},get hp(){return hp},get member(){return editing},get inside(){return inside},get room(){return room},warp(x,z,angle){Object.assign(player,{x,z,angle:angle+Math.PI});displayYaw=yaw=angle},get pickup(){return pickup},get route(){return routeFocus},get target(){return doorway}};renderer.setAnimationLoop((now)").replace('await contributions({resolve:', 'await contributions(globalThis.publishHooks={resolve:').replace('start().catch','globalThis.started=start().catch')
-const responseRun=process.env.VERIFY_RESPONSE==='1'
-if(responseRun){
+const burnout=process.env.VERIFY_BURNOUT==='1'
+const wallRun=burnout||process.env.VERIFY_TRAVERSAL==='1'
+if(wallRun){
   document.body.dataset.creatorPreview=''
-  location.search='?try=driver'
+  location.search='?drive=wall'
+  source=source.replace('globalThis.qa={','globalThis.qa={homes,get board(){return board},')
+    .replace('sound.update(dt,{player','sound.update(dt,globalThis.surfaceMix={player')
+}
+const ledgeRun=process.env.VERIFY_LEDGE==='1'
+const turnRun=process.env.VERIFY_TURN==='1'
+const rearRun=process.env.VERIFY_REAR==='1'
+if(ledgeRun||rearRun||turnRun){
+  document.body.dataset.creatorPreview=''
+  location.search=turnRun?'?drive=turn':rearRun?'?drive=rear':'?drive=ledge'
+  source=source.replace('globalThis.qa={','globalThis.qa={get board(){return board},')
+}
+const takeoverRun=process.env.VERIFY_TAKEOVER==='1'
+const responseRun=process.env.VERIFY_RESPONSE==='1'
+const chaseRun=process.env.VERIFY_CHASE==='1'
+if(responseRun||chaseRun||takeoverRun){
+  document.body.dataset.creatorPreview=''
+  location.search=takeoverRun?'?try=takeover':chaseRun?'?try=chase':'?try=driver'
   source=source.replace('globalThis.qa={','globalThis.qa={T,dispatch,targets,reset,get board(){return board},')
 }
 const openingRun=process.env.VERIFY_OPENING==='1'
@@ -136,6 +154,270 @@ await globalThis.started
 let now=performance.now()
 function tick(n=2){for(let i=0;i<n;i++){now+=70;frames.splice(0).forEach(f=>f(now));frame(now)}}
 tick()
+if(wallRun){
+  const {vehicle,player,keys,homes}=qa
+  tick(10)
+  const car=qa.board
+  assert.equal(car?.id,'car-13')
+  assert(vehicle.enter());tick(40)
+  if(burnout){
+    const view=el('view'),heading=car.angle
+    const thumb=clientY=>({pointerId:6,pointerType:'touch',clientX:89,clientY,timeStamp:performance.now()})
+    view.onpointerdown(thumb(624));view.onpointermove(thumb(525))
+    let spin=false,smoke=0,sparks=0
+    for(let i=0;i<64;i++){
+      tick(1)
+      spin||=car.wheelSlip>2&&Math.abs(car.speed)<.05
+      smoke=Math.max(smoke,vehicle.stats.smoke)
+      sparks=Math.max(sparks,vehicle.stats.sparks)
+    }
+    view.onpointerup(thumb(525))
+    assert(spin&&smoke>=6&&sparks>0&&car.wear?.zones.front)
+    assert(!car.wallDrive&&!car.wheelSlip&&vehicle.driving&&!car.totaled&&car.speed>8)
+    assert(Math.abs(Math.cos(car.angle-heading))<.1)
+    console.log('PASS Malmö, hold one thumb through frontal stop, wheelspin, smoke, parallel scrape and powered exit')
+    process.exit(0)
+  }
+  // Release on impact. Holding power against the wall now drives out of the gap.
+  keys.add('KeyW')
+  for(let i=0;i<60&&!car.wear;i++)tick(1)
+  keys.clear()
+  vehicle.exit();tick(52)
+  assert(!vehicle.active)
+  assert.equal(globalThis.surfaceMix.surface,null)
+  const building=homes.active.get('malmo:552874')
+  assert(building?.panels.breaches.length,'driver made a real hole')
+  const yaw=car.angle-Math.PI/2
+  function enter(x,z,over){
+    // Position at takeoff. From here use only normal forward input.
+    qa.warp(x,z,yaw)
+    tick(4)
+    assert(!homes.inside)
+    keys.add('KeyW')
+    let up=false,low=false
+    for(let i=0;i<68;i++){
+      tick(1)
+      up||=qa.roof?.car===car
+      low||=player.crouch>.93
+      if(homes.inside&&!player.crouch)break
+    }
+    keys.clear()
+    assert.equal(globalThis.surfaceMix.surface,'indoor')
+    assert.equal(up,over)
+    assert(low&&homes.inside===building&&!qa.roof&&!player.crouch,'stand up on the far side')
+  }
+  enter(player.x,player.z,false)
+  player.level=0
+  enter(car.x-2.95*Math.cos(car.angle),car.z+2.95*Math.sin(car.angle),true)
+  console.log('PASS Malmö drive, crash, exit, duck beside the car and climb over it into the same building')
+  process.exit(0)
+}
+if(ledgeRun||rearRun||turnRun){
+  const {vehicle,camera}=qa
+  tick(8)
+  const car=qa.board
+  assert.equal(qa.interaction?.primary.id,'board')
+  if(ledgeRun)assert.equal(car?.kind,'compact')
+  else assert.equal(car?.id,'car-13')
+  assert(qa.input.button(qa.interaction,false))
+  tick(44);assert(vehicle.driving)
+  const view=el('view')
+  const thumb=clientY=>({pointerId:6,pointerType:'touch',clientX:83,clientY,timeStamp:performance.now()})
+  if(turnRun){
+    view.onpointerdown(thumb(570));view.onpointermove(thumb(633));tick(23)
+    assert(car.speed< -6)
+    view.onpointermove({...thumb(633),clientX:140});tick(5)
+    assert(car.jTurn&&car.slide)
+    view.onpointermove(thumb(495));tick(13)
+    assert(vehicle.stats.marks>10)
+    assert(!car.jTurn&&car.speed>5&&car.vx< -5&&Math.abs(car.angle-Math.PI)<.1)
+    view.onpointerup(thumb(495))
+    console.log('PASS Malmö reverse, hard right flick, immediate forward input and powered 180° exit')
+    process.exit(0)
+  }
+  view.onpointerdown(thumb(624));view.onpointermove(thumb(525))
+  if(rearRun){
+    const parked=qa.outside.fleet.find(m=>m.id==='car-12')
+    for(let i=0;i<200&&!parked.wear;i++)tick(1)
+    view.onpointerup(thumb(525))
+    assert(car.wear?.zones.front&&parked.wear?.zones.rear)
+    assert(parked.vx>car.vx)
+    console.log('PASS private Malmö rear-end start, touch acceleration, both panels dented and cars separating')
+    process.exit(0)
+  }
+  let angle=car.angle,rotation=0,spun=false
+  for(let i=0;i<200;i++){
+    tick(1)
+    const da=car.angle-angle
+    rotation+=Math.atan2(Math.sin(da),Math.cos(da))
+    angle=car.angle
+    if(car.spinout){
+      spun=true
+      assert(el('leaveCar').hidden,'do not advertise an unavailable exit')
+      assert(camera.position.z>car.z,'the camera follows the road through the spin')
+    }
+    else if(spun)break
+  }
+  assert(spun&&!car.spinout&&rotation<-1.9*Math.PI&&rotation>-2.1*Math.PI)
+  assert(car.x<130&&vehicle.speed>5&&!car.totaled)
+  const landed=car.z
+  tick(10)
+  assert(car.z<landed-2&&vehicle.driving&&!el('leaveCar').hidden)
+  view.onpointerup(thumb(525))
+  console.log('PASS parked compact, touch drive into Malmö projection, one clockwise turn, steady camera, continued drive')
+  process.exit(0)
+}
+if(takeoverRun){
+  tick(6)
+  assert(qa.board?.kind==='patrol'&&qa.dispatch.heat.stars===2&&qa.interaction?.primary.id==='board')
+  assert(qa.input.button(qa.interaction,false))
+  tick(65)
+  assert(qa.vehicle.driving&&qa.vehicle.occupied.takenPatrol)
+  console.log('PASS takeover preview starts beside a boardable police car')
+  process.exit(0)
+}
+if(chaseRun){
+  const {balance,camera,dispatch,player,props,keys,input}=qa
+  const view=el('view')
+  const reset=()=>{el('reset').click();tick(6)}
+  el('sense').value=100
+  const send=(kind,id,x,y)=>view['onpointer'+kind]({pointerId:id,clientX:x,clientY:y,
+    pointerType:'touch',timeStamp:now})
+  // Sweep the view through a half-turn while arcing the movement thumb
+  // the other way. At the end, pulling down runs toward the camera.
+  function counterSteer(i){
+    const a=Math.PI*i/16
+    send('move',2,218+143*i/16,643)
+    send('move',1,77-40*Math.sin(a),650-40*Math.cos(a))
+  }
+  assert.equal(balance.equipped,'pop')
+  assert.equal(dispatch.heat.stars,3)
+  tick(54)
+  const startX=player.x,startZ=player.z
+  send('down',1,77,650);send('move',1,77,610);tick(2)
+  send('down',2,209,643)
+  for(let i=1;i<=16;i++){
+    counterSteer(i)
+    tick(1)
+  }
+  send('up',2,361,643);tick(2)
+  assert(player.x>startX+5&&Math.abs(player.z-startZ)<.08&&camera.position.x>player.x)
+  assert(dispatch.units.some(u=>u.p&&u.p.x<player.x)&&input.orbiting)
+  // Keep the new forward push still for the next half-turn. The real
+  // character must change course with the view without another left event.
+  const endX=player.x
+  send('down',2,209,643)
+  send('move',1,77,610);tick(3)
+  const towardX=player.x
+  assert(towardX<endX-.7)
+  send('move',2,361,643);tick(3)
+  assert(player.x>towardX+.7&&camera.position.x<player.x)
+  send('up',2,361,643);send('up',1,77,610)
+  console.log('PASS live pursuit, counter-steered straight run, held forward curves with the view')
+  reset()
+  qa.warp(-6,10,0)
+  tick(5)
+  dispatch.stage(2);tick(1)
+  const patrol=dispatch.units.find(u=>u.kind==='patrol')
+  assert(patrol)
+  Object.assign(patrol,{x:player.x-3.1,z:player.z,angle:0,speed:14})
+  let hit=false,down=false
+  for(let i=0;i<78;i++){
+    tick(1)
+    if(player.action!=='knockdown'){if(hit)break;continue}
+    hit=true
+    down||=!!player.ragdoll?.driven
+    assert.equal(qa.hp,10)
+    assert(dispatch.recovering)
+  }
+  assert(hit&&down&&!player.action&&!player.ragdoll&&qa.hp===10&&dispatch.recovering)
+  const rose={x:player.x,z:player.z}
+  keys.add('KeyW');tick(5);keys.clear()
+  assert(Math.hypot(player.x-rose.x,player.z-rose.z)>.4&&qa.hp===10)
+  console.log('PASS patrol hit, full player fall and recovery at ten health, immediate movement')
+  for(const interrupt of [true,false]){
+    reset()
+    qa.warp(-6,11.8,0)
+    dispatch.stage(2);tick(1)
+    const car=dispatch.units.find(u=>u.kind==='patrol')
+    const body=car.mesh,parts=car.sections
+    Object.assign(car,{x:player.x,z:player.z-1.85,angle:0,speed:0,path:null})
+    tick(3)
+    const {vehicle,outside}=qa
+    assert(qa.board===car&&qa.interaction.primary.id==='board')
+    assert(input.button(qa.interaction,false))
+    tick(16)
+    const driver=car.pilot
+    assert(driver?.responseGuard&&driver.g.visible)
+    assert(vehicle.occupied===car&&car.mesh===body&&!outside.responseVehicles.includes(car))
+    assert(!parts.some(b=>outside.boxes.includes(b)))
+    if(!interrupt){
+      tick(54)
+      assert(vehicle.driving&&vehicle.occupied===car&&!car.pilot)
+      assert(dispatch.heat.stars>=2&&dispatch.units.some(u=>u.p===driver))
+      assert.equal(outside.people.filter(p=>p===driver).length,1)
+      const x=car.x
+      keys.add('KeyW');tick(22);keys.clear()
+      assert(car.x>x+.5&&car.mesh===body&&car.kind==='police')
+      assert(vehicle.exit())
+      tick(43)
+      assert(!vehicle.active)
+    }
+    reset()
+    assert(!outside.fleet.includes(car)&&!outside.people.includes(driver)&&!driver.g.visible)
+    assert(!outside.boxes.some(b=>b.vehicle===car||b.responseUnit===car))
+  }
+  console.log('PASS armed patrol takeover, ejected officer, retained pursuit, driving, exit and mid-entry reset')
+  reset()
+  qa.warp(-6,11.8,0)
+  assert(balance.restore({small:'pop',cash:0,karma:0},props.make))
+  dispatch.stage(3);tick(29)
+  const officers=dispatch.units.filter(u=>u.p).map(u=>u.p)
+  assert(officers.length>=2)
+  const [a,b]=officers
+  send('down',1,77,650);send('move',1,77,610);tick(2)
+  const runZ=player.z
+  send('down',2,209,643)
+  for(let i=1;i<=16;i++){
+    counterSteer(i)
+    if(i%2===0)tick(1)
+  }
+  assert(qa.camera.position.z<player.z&&player.z<runZ-2&&Math.cos(player.g.rotation.y)<-.98)
+  // Place two real responders down a clear aisle. Look at the farther
+  // one, then move the view just five pixels to the nearer one.
+  // A civilian crosses this exact sight line at a variable time. Stage
+  // a clear aisle for the two-officer test, then put the walkers back.
+  const people=qa.outside.people,crossing=[]
+  for(let i=people.length-1;i>=0;i--){
+    const p=people[i]
+    if(!p.responseGuard&&Math.abs(p.x-player.x)<3&&p.z>player.z&&p.z<player.z+18){
+      crossing.push([i,p])
+      people.splice(i,1)
+    }
+  }
+  // Move both the actor and its route origin. Otherwise a responder
+  // can keep following a detour or searching at its old spawn position.
+  for(const [p,dx,dz] of [[a,0,7.7],[b,.94,5.6]]){
+    const u=dispatch.units.find(u=>u.p===p)
+    Object.assign(p,{x:player.x+dx,z:player.z+dz})
+    Object.assign(u,{x:p.x,z:p.z,path:null,stuck:0,sight:true})
+  }
+  tick(2)
+  assert(qa.near===a,'first pursuing officer is centred')
+  send('move',2,356,643);send('move',1,72.6,689.8);tick(2)
+  assert(qa.near===b,'small camera adjustment picks the second officer')
+  send('up',2,356,643);tick()
+  assert(qa.interaction.target===b&&input.orbiting)
+  const fireZ=player.z
+  assert(input.button(qa.interaction,false));tick(4)
+  assert(b.action==='fall'&&!a.action,'the selected officer alone was hit')
+  assert(player.z<fireZ-.7&&player.pulse>0)
+  send('up',1,72.6,689.8)
+  for(const [i,p] of crossing.reverse())people.splice(i,0,p)
+  console.log('PASS run toward camera, refine pursuit target and fire while still running')
+  reset()
+  process.exit(0)
+}
 if(responseRun){
   const {dispatch,vehicle,outside,player,input,props,balance,keys,T}=qa
   const settle=()=>new Promise(r=>setTimeout(r,290))

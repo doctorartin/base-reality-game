@@ -46,7 +46,7 @@ export async function api(url,body){
     throw Error('This playtest keeps changes in this tab.')
   }
   if(location.protocol==="file:")throw Error("Community features require the hosted game")
-  const res=await fetch('/api/'+url,{keepalive:url==='play/commit',headers:{...headers,'Content-Type':body instanceof Uint8Array?'application/zip':'application/json'},method:body?'POST':'GET',body:body instanceof Uint8Array?body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(body instanceof Uint8Array?35000:8000)})
+  const res=await fetch('/api/'+url,{keepalive:url==='play/commit',headers:{...headers,'Content-Type':body instanceof Uint8Array?'application/zip':'application/json'},method:body?'POST':'GET',body:body instanceof Uint8Array?body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(/^creator\/(publish-city|renew)/.test(url)?60000:body instanceof Uint8Array?35000:8000)})
   if(!res.headers.get('content-type')?.includes('application/json'))throw Error('Community service offline')
   const data=await res.json()
   if(!res.ok)throw Object.assign(Error(data.error||'Try again later.'),{status:res.status})

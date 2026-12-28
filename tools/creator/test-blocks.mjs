@@ -88,6 +88,28 @@ console.log('PASS mapped, angled, connected, reversible blocks, protected land, 
 // visible through a gap, and a different block across another mapped path.
 const road=(points,width=6,tags)=>({geometry:'street centreline',points,width,tags})
 const roof=points=>({geometry:'building outline',points})
+
+// Two narrow shopfronts and a long open gap between them. The gap
+// is useful ground except where the map records a real obstacle.
+{
+  const shops=[roof(rectLoop([-19,-61,-11,-34])),roof(rectLoop([10,-61,18,-34]))]
+  const square=road([[-25,-25],[25,-25],[25,25],[-25,25],[-25,-25]])
+  const site=(rows=[],places=[])=>streetPlan(atlas,pin,{vectors:[square,...shops,...rows]},places).initial.site
+  const gap=[0,-49],plain=site()
+  assert(edgeDistance(plain.outline,...gap)>9)
+  assert.deepEqual(at(JSON.parse(JSON.stringify(plain.selection))).outline,plain.outline)
+  const inset=rectLoop([-5,-58,5,-47])
+  const prior={kind:'area',ring:inset.map(p=>project(plain.geo,p))}
+  assert(intersectsPlace(plain,prior))
+  const protectedSite=site([],[prior])
+  assert(!intersectsPlace(protectedSite,prior))
+  for(const s of [protectedSite,site([roof(inset)]),site([{geometry:'park',points:inset}]),
+    site([{geometry:'waterway',points:[[0,-66],[0,-39]]}])]){
+    assert(edgeDistance(s.outline,...gap)<0)
+    for(const shop of shops)assert(shop.points.every(p=>edgeDistance(s.outline,...p)>.1))
+  }
+}
+console.log('PASS straight shop row, reversible block encoding, protected water, park, rear house and existing claim')
 const roofRows=[
   roof(rectLoop([-9,2,7,10])),
   roof([[-27,-35],[-13,-34],[-12,-41],[-15,-47],[-23,-48],[-26,-45],[-28,-40]]),

@@ -28,7 +28,7 @@ function described(points){
   if(ring.length<3||areaOf(ring)<.12)return
   return {ring,edges:edges(ring),box:bounds2(ring),area:areaOf(ring),distance:edgeDistance(ring,0,0)}
 }
-function gather(map,geo){
+export function gather(map,geo){
   const roads=[],lots=[],land=[],dividers=[],roadsByName=[]
   // A tiled survey may have less coverage near a pole. Ignore tile seams
   // as dividers and keep the last metres for checking nearby buildings.

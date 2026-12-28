@@ -23,7 +23,8 @@ function pad(node) {
     const length=Math.hypot(x,y)
     const reach=21/Math.max(1,length)
     const dx=Math.round(x*reach),dy=Math.round(y*reach)
-    const pose='translate3d('+dx+'px,'+dy+'px,0) rotate3d('+(-dy)+','+dx+',0,'+Math.round(Math.min(1,length)*28)+'deg)'
+    const shift='translate3d('+dx+'px,'+dy+'px,0)'
+    const pose=mode==='walk'?shift:shift+' rotate3d('+(-dy)+','+dx+',0,'+Math.round(Math.min(1,length)*28)+'deg)'
     if(pose!==previous){
       style.setProperty?.('--pad-pose',pose)
       previous=pose
@@ -35,7 +36,10 @@ function pad(node) {
 // push, then arc gently to both sides while maintaining forward pressure.
 const solo=[[0,0,0],[.45,0,0],[1.22,0,-.92],[1.55,0,-.92],[2.25,.58,-.8],[3.36,-.58,-.8],[4,0,-.9],[4.62,0,0]]
 const steering=[[0,0,0],[.32,0,0],[1,-.95,0],[1.25,-.95,0],[2.46,.95,0],[2.71,.95,0],[3.38,0,0]]
-function sample(path,t) {
+function sample(path,preview) {
+  // The game stretches each full path over its lesson. The standalone
+  // practice track still passes its original time in seconds.
+  const t=preview.time??preview.fraction*path.at(-1)[0]
   for(let i=1;i<path.length;i++){
     const [start,x,y]=path[i-1],[end,u,v]=path[i]
     if(t>end)continue
@@ -57,31 +61,40 @@ export function drivingSticks(leftElement,rightElement) {
   }
   reset()
 
-  // Malmö supplies its existing lesson eligibility. The practice track
-  // starts fresh on reset and needs no storage or synthetic game inputs.
-  function update(dt,gesture,steer,power,speed,pedalReach=60,flags=3,progress={}){
+  // The main game provides its saved practice clock. Real touches own
+  // both the origin and cap, including a stationary finger or a pinch.
+  function show(gesture,mode,preview,pedalReach=60){
+    const {left,right,wheel}=gesture
+    const walking=mode==='walk'
+    const push=preview?.hand==='solo'&&!left&&!right
+    const turn=preview?.hand==='steer'&&!right
+    // Walking uses the original .58 px per pixel, capped at 21 px.
+    const walk=p=>[(p.x-p.sx)*.58/21,(p.y-p.sy)*.58/21]
+    const [x,y]=left
+      ? walking?walk(left):[mode==='split'?0:axis(left.x-(left.steerX??left.sx),44),axis(left.y-left.sy,pedalReach)]
+      : push&&!reduced?.matches?sample(solo,preview):[0,0]
+    const [u,v]=right
+      ? walking?walk(right):[wheel?clamp(axis(right.x-right.sx,44)):0,0]
+      : turn&&!reduced?.matches?sample(steering,preview):[0,0]
+    primary(left,x,y,mode,push?'solo':'')
+    secondary(right,u,v,mode,turn?'steer':'')
+  }
+
+  // The practice track starts fresh on reset without persisted lessons.
+  function update(dt,gesture,steer,power,speed,pedalReach){
     const {left,right,wheel}=gesture
     const split=!!(wheel||left?.throttleOnly)
-    const mode=split?'split':'drive'
-    if(split||progress.steer)paired=true
+    if(split)paired=true
     const driving=gesture.first||Math.abs(speed)>.15
-    if(driving||progress.drive)travel+=dt
+    if(driving)travel+=dt
     const invited=paired||travel>=3
-    if(left||right||driving||power||steer||progress.drive)intro=11
-    if(flags&1)intro+=dt
-    const showSolo=intro<10&&intro%5<4.62&&!paired
-    if(invited&&!right&&(flags&2))invitation+=dt
-    const showTurn=invited&&!paired&&!right&&invitation<8&&invitation%4<3.38
-    const [x,y]=left
-      ? [split?0:axis(left.x-(left.steerX??left.sx),44),axis(left.y-left.sy,pedalReach)]
-      : showSolo&&!reduced?.matches?sample(solo,intro%5):[0,0]
-    const turn=right
-      ? wheel?clamp(axis(right.x-right.sx,44)):0
-      : showTurn&&!reduced?.matches?sample(steering,invitation%4)[0]:0
-    primary(left,x,y,mode,showSolo?'solo':'')
-    secondary(right,turn,0,mode,showTurn?'steer':'')
-    // Input is always live, even before the optional second lesson.
-    return (flags&~2)|(invited?flags&2:0)|(left?1:0)|(right?2:0)
+    if(left||right||driving||power||steer)intro=11
+    intro+=dt
+    if(invited&&!right)invitation+=dt
+    const preview=intro<10&&intro%5<4.62&&!paired?{hand:'solo',time:intro%5}:
+      invited&&!paired&&!right&&invitation<8&&invitation%4<3.38?{hand:'steer',time:invitation%4}:null
+    show(gesture,split?'split':'drive',preview,pedalReach)
+    return invited||right?3:1
   }
-  return {update,reset}
+  return {show,update,reset}
 }

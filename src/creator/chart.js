@@ -1,6 +1,7 @@
 // One map for play, building selection, street extensions and kit handoff.
+import {density} from './city-index.js'
 import {playSymbols} from '../play/symbols.js'
-import {blockHandles} from './area-controls.js'
+import {blockHandles,cityHandle} from './area-controls.js'
 import {streetTiles} from './street-tiles.js'
 import {regionalScene,regionAt,regionalMatches,exactCoordinates} from './reference.js'
 import {regionalLayer} from '../map-layers.js'
@@ -409,7 +410,7 @@ export function chart(canvas,model,pick){
       const shift=labelMark?Math.max(wide+5,Math.min(w-wide-5,x))-x:0
       // Landmarks can share a corner with a real street end. Place the
       // caption on the free side, keeping both geographic anchors exact.
-      const below=labelMark&&model.stage==='browse'&&y<area.h-70&&model.marks?.extension.some(row=>{
+      const below=labelMark&&!action.globalCity&&model.stage==='browse'&&y<area.h-70&&model.marks?.extension.some(row=>{
         const [u,s]=v.project(row.ll)
         return s>25&&s<y-28&&s>y-68&&Math.abs(u-x-shift)<wide+23
       })
@@ -423,6 +424,7 @@ export function chart(canvas,model,pick){
       let button=buttons.get(id)
       if(!button){button=mapButton(kind);marks.append(button);buttons.set(id,button)}
       if(kind==='label'&&button.firstChild.textContent!==text)button.firstChild.textContent=text
+      if(action.globalCity)button.dataset.status=action.globalCity.status
       if(kind==='door'){
         if(id==='door')button.setAttribute('aria-current','location')
         button.lastChild.hidden=!text
@@ -440,14 +442,23 @@ export function chart(canvas,model,pick){
       return true
     }
     if(!model.drag&&!model.busy){
-      if(model.stage==='build'&&model.areaPlan?.directional){
+      if(model.stage==='city'&&model.cityStep==='preview'){
+        cityHandle(area,v,model,marks,buttons,drawn,pick)
+      }else if(model.stage==='build'&&model.areaPlan?.directional){
         blockHandles(area,v,model,marks,buttons,drawn,pick)
       }else if((model.site?.entry||model.room)&&!model.published){
         put('door','door',model.point,model.doorLabel,{door:model.door},model.stage==='entrances'?'':model.doorLabel,true)
         if(model.stage==='entrances')for(const [i,d] of model.doors.entries())
           if(d!==model.door)put('door'+i,'door',d.ll,d.caption,{door:d})
       }else if(model.stage==='browse'&&v.metres>55){
-        for(const [city,a] of Object.entries(model.atlas.cities))put(city,'label',a.geo[0],cityNames[city],{city},cityNames[city])
+        if(!model.cityLabels?.length){
+          for(const [city,a] of Object.entries(model.atlas.cities))put(city,'label',a.geo[0],cityNames[city],{city},cityNames[city])
+        }else for(const globalCity of model.cityLabels){
+          if(globalCity.status==='Unfounded'&&!density(globalCity,v.metres))continue
+          const {name,country,id,ll,status}=globalCity
+          const action=globalCity.founder?'Play':globalCity.built.length?'Play or build':'Build'
+          put('city-'+id,'label',ll,name+', '+country+' · '+action,{globalCity},name)
+        }
       }else if(model.stage==='browse'){
         let count=0
         for(const q of model.landmarks){
@@ -523,7 +534,24 @@ export function chart(canvas,model,pick){
     if(v.metres<30)for(const p of live)if(p.kind!=='interior'&&p.ring?.length)
       border(c,p.ring,v,'#29bd8061','#007b5f',1.9)
     if(!model.drag)highlight(c,v,model)
-    const point=model.drag||model.point
+    if(model.stage==='city'&&model.proposal){
+      // A kit must still be inspectable when street tiles are unavailable.
+      if(!tile){
+        const drawn=new Set()
+        for(const map of model.proposal.maps)for(const feature of map.vectors){
+          if(drawn.has(feature.lonLat))continue
+          drawn.add(feature.lonLat)
+          const line=feature.geometry==='street centreline'
+          const fill=({'building outline':'#d7cfc2','water edge':'#94d4e5',park:'#b8dfbe'})[feature.geometry]
+          if(line||fill)shape(c,feature.lonLat.map(p=>v.project(p)),fill,line?'#fff':'#ada99c',line?2:.7,line)
+        }
+      }
+      // A single outline describes the player's selection. Internal kit
+      // divisions are not roads and belong in the download only.
+      for(const site of model.proposal.sites)border(c,site.ring,v,'#ffcb264a',null,0)
+      if(model.proposal.ring?.length)border(c,model.proposal.ring,v,null,'#e1a100',2.6)
+    }
+    const point=model.proposal||model.cityStep==='custom'?null:model.drag||model.point
     if(point&&(!model.site?.entry&&!model.room||model.published)){
       const [x,y]=v.project(point)
       if(inside(x,y,w,h,50))locationPin(c,x,y,model.drag||stage==='pending'?'#485a55':stage==='play'?'#006a50':'#e6b000')

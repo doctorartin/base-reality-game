@@ -11,7 +11,7 @@ const aliases={
 const loops=new Set(['motor','electric','diesel','convoy','siren','rolling','skid','fire','air','winch'])
 // Surface response: weight, edge, grit, low resonance (Hz), room return.
 const soles={
-  stone:   [1,   1,   .34,  156, .035],
+  stone:   [1,   1,   .34,  156, .105],
   asphalt: [.96, .58, 1,    101, 0],
   roof:    [1.1, .34, .21,   87, 0],
   stairs:  [.89, 1.2, .19,  192, .105],
@@ -34,32 +34,44 @@ function paving({x,z}){
   return 'stone'
 }
 
-// Follow the pose rather than an independent timer. One unit of phase is
-// one foot plant. Fast map travel can advance the visual stride several
-// times per frame, so limit the *accumulated* cadence, never queue a burst.
+// fieldPose owns cadence, setoff, shortening steps on stairs and the
+// airborne phase of a run. Consume each change of support once, even if a
+// slow frame covered several poses. Never play stale contacts on resume.
 function planted(s,p,dt,mode,walking){
+  const q=p.nwPose&&p.nwSteps
+  s.contactGap=(s.contactGap??1)+dt
+  let side
+  if(q){
+    const changed=q===s.gait&&q.events>s.events
+    s.gait=q;s.events=q.events;s.walkMode=null
+    if(!changed||!q.active)return false
+    const foot=q.feet[0].side===q.support?q.feet[0]:q.feet[1]
+    if(!foot.planted)return false
+    side=foot.side
+  }else{
+    s.gait=null
+    side=phaseContact(s,p,mode)
+  }
+  if(!walking||!side||!(dt>0)||dt>.18||s.contactGap<.1)return false
+  s.side=side;s.contactGap=0
+  return true
+}
+// Other poses (e.g. walking in sights) still animate a cyclic stride.
+// Use its actual crossings. A separate rate-limited clock drifts on turns.
+function phaseContact(s,p,mode){
   let phase=(p.stride||0)/PI
   if(mode==='commuter')phase=(p.stride||0)/(3.25*1.19*.5)
+  if(mode==='traveller')phase=p.stride/(3.25*1.55*.5)
   if(mode==='station')phase=(5.54-p.z)/.36
   if(mode==='flight')phase=p.level/.172
+  if(mode==='canal')phase=p.level/.18
   if(mode==='swim')phase*=.5
-  const reset=s.walkMode!==mode
-  const travel=reset?0:phase-s.walkPhase
+  const before=s.walkMode===mode?s.walkPhase:phase
   s.walkPhase=phase;s.walkMode=mode
-  if(reset||!walking||!(dt>0)||abs(travel)>2||!Number.isFinite(s.beatPhase)){
-    s.beatPhase=phase
-    return false
-  }
-  if(!travel)return false
-  const before=s.beatPhase,limit=dt*(mode==='swim'?1.72:3.6)
-  // Ease back into phase after a sprint without an extra step on slowing.
-  const offset=phase-before-travel
-  const shift=offset-Math.round(offset)
-  const nudge=Math.sign(shift)*min(abs(shift),abs(travel)*.14)
-  s.beatPhase+=max(-limit,min(limit,travel+nudge))
-  if(floor(before)===floor(s.beatPhase))return false
-  s.side=(floor(s.beatPhase)&1)?1:-1
-  return true
+  const stairs=mode==='station'||mode==='flight'||mode==='canal'
+  if(floor(before)===floor(phase)||!(abs(phase-before)<2)||!stairs&&phase<before)return 0
+  const side=(floor(phase)&1)?-1:1
+  return stairs?-side:side
 }
 export function engineNote(v,speed,accel){
   if(!v||v.bike&&v.kind!=='motorcycle'&&v.kind!=='scooter'||v.wrecked||v.inverted||v.tumble)return null
@@ -85,7 +97,7 @@ export function engineNote(v,speed,accel){
 export function bake(context,kind){
   const [base,surface='stone',gait]=kind.split(':')
   const loop=loops.has(kind)
-  const length=base==='step'?.46:loop?2:kind==='explosion'?2.4:kind==='burst'?1.1:1.55
+  const length=base==='step'?.46:kind==='siren'?.8:loop?2:kind==='explosion'?2.4:kind==='burst'?1.1:1.55
   const samples=new Float32Array(Math.ceil((length+(loop?.08:0))*rate))
   let end=0
   // Exponential percussion tails and a short resonant pitch envelope. For
@@ -243,26 +255,32 @@ export function bake(context,kind){
       if(kind==='land')noise(.041,.44,.27,630,3480)
       break
     case 'step':{
-      // Separate heel compression, weight transfer through the sole, then
-      // fine grit sliding at the toe. Running shortens the transfer.
+      // One weight-bearing impact. Blend the rubber contact into the
+      // rolling sole instead of making a second, equally loud toe knock.
       const [weight,edge,grit,resonance,room]=soles[surface]||soles.stone
       const fast=gait==='run',soft=surface==='grass'
-      const toe=(fast?.026:.058)+random()*(fast?.016:.024)
-      const body=weight*(.88+.20*random()),heel=fast?.8:1
-      const sole=fast?1:.68
-      noise(0,.106,.106*body*heel,52,364,.003)
-      noise(.002,.059,.069*edge*heel,285,1970,.0013)
-      noise(.004,.023,.024*edge,1050,4980,.001)
-      // Subdue the pitched component under the broadband thump.
-      tone(.005,.096,.043*body,resonance*1.14,resonance*.77,.005,6)
-      noise(.009,.149,.052*weight,29,181,.011,4)
-      noise(toe,.125,.129*body*sole,43,360,.005)
-      noise(toe+.003,.061,.071*edge*sole,210,1490,.002)
-      noise(toe+.012,.112,.032*edge,565,4350,.009)
-      noise(toe+.019,.128,.018+.022*grit,soft?800:430,soft?5100:3070,.024,3.8)
-      for(let i=0;i<3+floor(grit*10);i++){
-        const start=toe*.72+random()*.103
-        noise(start,.012+.028*random(),grit*(.008+.024*random()),840,3100+random()*4100,.0015)
+      const roll=(fast?.024:.042)+random()*(fast?.01:.024)
+      const body=weight*(fast?1.11:.95),texture=.78+.44*random()
+      const pressure=.74+.48*random(),drag=fast?.09:.131
+      // The heel loads the sole first. Its short descending resonance
+      // is followed by a quieter and less pitched ball-of-foot contact.
+      const bend=(.87+.28*random())*(fast?1.12:1)
+      const f=(73+resonance*.32)*bend
+      tone(0,.084,.064*body,1.62*f,.71*f,.0031,5.4)
+      tone(.001,.043,.012*edge,f*3.23,f*2.35,.002,4.7)
+      noise(0,.065,.015*edge,420,2100*texture,.0015,5)
+      noise(.001,.048,.0075*edge,1520,5480*texture,.002,5.4)
+      noise(0,.13,.048*body,49,resonance+95,.003,4.5)
+      noise(.003,.101,.02*body,163,722*texture,.005,5)
+      noise(.01,.142,.043*body,38,151,.012,4)
+      noise(roll,.105,.033*body,73,438,.006,4.4)
+      noise(roll+.001,.053,.017*edge,260,1410*texture,.003,4.5)
+      // Rubber tread grips and releases in small uneven clusters.
+      const rub=(.013+.016*grit)*pressure*(soft?.72:1)
+      noise(.009,drag+.07,rub,soft?610:510,soft?5100:3280,.031,2.4)
+      for(let i=0;i<6+floor(grit*9);i++){
+        const start=random()**1.35*drag
+        noise(start,.009+.04*random(),rub*(.21+.64*random()),1250,2380+random()*4220,.0013,3.8)
       }
       // A few very quiet, diffuse early reflections on harder floors.
       if(room){
@@ -346,16 +364,32 @@ export function bake(context,kind){
         tone(0,2.08,v,f,f,.001,0)
       noise(0,2.08,.055,236,1900,.001,0)
       break
-    case 'siren':
-      // One short high-low call with a rest. Only the closest active
-      // patrol owns it, so multiple cars do not produce a wall of sound.
-      for(let j=0;j<2;j++){
-        const f=j?493:655,t=.095+.33*j
-        tone(t,.346,.43,f*1.04,f,.019,.45)
-        tone(t,.34,.086,f*2.03,f*2,.021,.78)
-        noise(t,.13,.025,197,1356,.023)
+    case 'siren':{
+      // Continuous Nordic-style two-tone horn, one call per loop.
+      // Keep phase through the short pitch changes. The upper partials
+      // of the compression driver are the first to fade with distance.
+      const period=length*rate,half=period/2,dry=new Float32Array(period)
+      let phase=0,rough=0
+      for(let i=0;i<period;i++){
+        const k=clamp((i%half)/(.064*rate)),glide=k*k*(3-2*k)
+        const high=i<half?glide:1-glide
+        phase+=tau/rate*(640+240*high)
+        // A second slightly detuned driver, low body resonance and the
+        // rough upper edge of an overdriven horn. Integer cycles meet at
+        // the loop seam, including a very slight drift in the carrier.
+        const u=tau*i/period,a=phase+.32*sin(4*u)+.12*sin(7*u)
+        const horn=.244*sin(a)+.122*sin(2*a+.54)+.143*sin(3*a-.21)+.078*sin(5*a+.39)+.041*sin(7*a+.18)
+        const body=.061*sin(.5*a)+.043*sin(a+3*u)+.033*sin(3*a-8*u+.67)
+        rough+=.63*(random()-.5-rough)
+        dry[i]=(horn+body+.045*rough)*(1-.075*high-.12*4*k*(1-k))
+      }
+      // Short street returns carry the previous tone through each turn.
+      for(let i=0;i<samples.length;i++){
+        const n=i+period
+        samples[i]=dry[i%period]+.16*dry[(n-552)%period]+.107*dry[(n-1320)%period]+.054*dry[(n-2232)%period]
       }
       break
+    }
     case 'convoy':
     case 'diesel':
       for(const [f,v] of [[18,.45],[36,.53],[54,.36],[90,.23],[108,.21],[144,.11],[198,.07]])
@@ -457,6 +491,7 @@ function mixer(){
   }
   function fadeOut(){
     hush()
+    previous.gait=null;previous.walkMode=null;previous.patrol=null
     if(!ctx)return
     level.gain.setTargetAtTime(0,ctx.currentTime,.009)
     for(const {node} of beds.values())node.stop(ctx.currentTime+.05)
@@ -482,7 +517,7 @@ function mixer(){
     const dx=at.x-listener.x,dz=at.z-listener.z
     const height=Number.isFinite(at.level)?at.level:at.y||0
     const distance=hypot(dx,dz,height-(listener.level||0))
-    return {gain:1/sqrt(1+(distance/reach)**2),pan:.92*(dx*Math.cos(heading)-dz*Math.sin(heading))/max(1,distance)}
+    return {distance,gain:1/sqrt(1+(distance/reach)**2),pan:.92*(dx*Math.cos(heading)-dz*Math.sin(heading))/max(1,distance)}
   }
   function play(name,at,volume=1,pitch=1,delay=0,stereoBias=0){
     if(!enabled||paused||!ctx||ctx.state!=='running'||!name)return
@@ -495,7 +530,7 @@ function mixer(){
     if(loud||kind==='puff'||kind==='burst'||kind==='vista'){cooldown=max(9,cooldown);hush()}
     const node=ctx.createBufferSource(),amp=ctx.createGain()
     node.buffer=sample(kind)
-    node.playbackRate.value=pitch*(.947+.106*random())
+    node.playbackRate.value=pitch*(1+(random()-.5)*(kind.startsWith('step:')?.052:.106))
     amp.gain.value=volume*gain
     node.connect(amp)
     if(pan&&ctx.createStereoPanner){
@@ -506,7 +541,8 @@ function mixer(){
     node.start(ctx.currentTime+delay)
   }
   function footfall(p,s,material,volume,fast){
-    const surface=Object.hasOwn(soles,material)?material:paving(p)
+    const shoe=s.gait?.feet.find(f=>f.side===s.side)
+    const surface=Object.hasOwn(soles,material)?material:paving(shoe||p)
     // Keep six different variations per surface and gait, avoiding adjacent
     // repeats or reuse of the last sound played by this foot.
     let take=floor(random()*6)
@@ -514,23 +550,27 @@ function mixer(){
     s.otherTake=s.lastTake;s.lastTake=take
     const side=s.side||1
     const name='step:'+surface+':'+(fast?'run':'walk')+':'+take
-    const weight=(.91+.16*random())*(1+.035*side)
-    const pitch=(fast?1.035:.975)+.019*side
+    const weight=(.94+.12*random())*(1+.018*side)
+    const pitch=(fast?1.025:.985)+.009*side
     const local=p===listener
     const bias=local?.092*side*Math.cos((p.angle||0)-heading):0
-    play(name,local?null:p,volume*weight*(local?.44:.35),pitch,random()*.009,bias)
+    play(name,local?null:p,volume*weight*(local?.41:.33),pitch,0,bias)
   }
-  function bed(kind,volume,pitch,pan=0){
+  function bed(kind,volume,pitch,pan=0,cutoff){
     let voice=beds.get(kind)
     if(volume<.001&&!voice)return
     if(!voice){
       const node=ctx.createBufferSource(),amp=ctx.createGain(),stereo=ctx.createStereoPanner?.()
       node.buffer=sample(kind);node.loop=true
       node.playbackRate.value=pitch;amp.gain.value=0
-      node.connect(amp)
+      const filter=cutoff&&ctx.createBiquadFilter?.()
+      if(filter){
+        filter.type='lowpass';filter.Q.value=-3;filter.frequency.value=cutoff
+        node.connect(filter);filter.connect(amp)
+      }else node.connect(amp)
       if(stereo){amp.connect(stereo);stereo.connect(bus)}
       else amp.connect(bus)
-      node.start();beds.set(kind,voice={node,amp,stereo,last:ctx.currentTime})
+      node.start();beds.set(kind,voice={node,amp,stereo,filter,last:ctx.currentTime})
     }
     const now=ctx.currentTime
     if(volume>=.001)voice.last=now
@@ -541,6 +581,8 @@ function mixer(){
     smooth(voice.amp.gain,volume,kind==='skid'?.033:.076)
     smooth(voice.node.playbackRate,pitch,.075)
     if(voice.stereo)smooth(voice.stereo.pan,pan,.077)
+    if(voice.filter&&cutoff&&abs(voice.filter.frequency.value-cutoff)>6)
+      voice.filter.frequency.setTargetAtTime(cutoff,now,.095)
   }
 
   // Never send text or identifiers to a network speech service. Speak only
@@ -577,7 +619,7 @@ function mixer(){
         play('cry',p,.66,.78+random()*.42,random()*.24)
       record.scream=p.scream
       const chase=p.angry&&p.action==='run'
-      const walk=p.g.visible&&(chase||!p.action)&&p.pace>.08
+      const walk=p.g.visible&&!p.cycle&&!p.resting&&!p.ragdoll&&!p.bump&&(chase||!p.action)&&p.pace>.08
       const style=(p.head||p.study)&&!chase?'commuter':'stride'
       if(planted(record,p,dt,style,walk)&&spatial(p,2).gain>(chase?.145:.29))
         footfall(p,record,null,chase?.58:.19,chase)
@@ -622,19 +664,33 @@ function mixer(){
       data.broken=broken;data.tyres=tyres;cars.set(car,data)
     }
     bed('fire',heat*.175,.93,spatial(fire,4).pan)
-    let signal=0,sirenPan=0,rumble=0,convoyPan=0,rpm=1
+    let patrol,signal,closest=Infinity,rumble=0,convoyPan=0,rpm=1
     if(!inside&&outside.responseVehicles?.length)for(const u of outside.responseVehicles){
-      if(u.wrecked||u.retire||u.kind==='barrier')continue
-      const patrol=u.kind==='patrol'
-      const {gain,pan}=spatial(u,patrol?22:14)
-      if(patrol){
-        if(gain>signal){signal=gain;sirenPan=pan}
-      }else if(gain>rumble){
+      if(u.active===false||u.wrecked||u.retire||u.kind==='barrier')continue
+      if(u.kind==='patrol'){
+        // Keep one voice. A small handoff margin prevents stereo chatter
+        // when two cars on opposite sides are nearly equidistant.
+        const mix=spatial(u,11),rank=mix.distance-(u===previous.patrol?2:0)
+        if(rank<closest&&mix.distance<115){closest=rank;patrol=u;signal=mix}
+        continue
+      }
+      const {gain,pan}=spatial(u,14)
+      if(gain>rumble){
         rumble=gain;convoyPan=pan
         rpm=(u.kind==='tank'?.82:1.04)+clamp(abs(u.speed)/21)*.51
       }
     }
-    bed('siren',signal*.078,1,sirenPan)
+    if(patrol){
+      const {distance,gain,pan}=signal
+      // Relative range includes movement of the listener. Reject scene
+      // jumps and unit handoffs before applying a modest Doppler shift.
+      const closing=patrol===previous.patrol&&dt>0&&dt<.2?(previous.range-distance)/dt:0
+      const radial=abs(closing)>90?0:max(-27,min(27,closing))
+      const volume=.059*gain*clamp((115-distance)/35)
+      bed('siren',volume,343/(343-radial),pan*.83,890+4550*gain*gain)
+      previous.range=distance
+    }else bed('siren',0,1)
+    previous.patrol=patrol
     bed('convoy',rumble*.074,rpm,convoyPan)
     const phase=vehicle.phase
     if(phase!==previous.phase){
@@ -660,9 +716,10 @@ function mixer(){
       if(roll>=period)play(v.bike?'click':'thud',v,v.bike?.21:.35,v.bike?1.57:1.28)
       previous.roll=roll%period
     }else previous.roll=0
-    const note=engineNote(v,speed,accel)
+    const spin=v?.wheelSlip||0
+    const note=engineNote(v,speed+spin,accel)
     const braking=!!(v&&!v.boat&&v.braking&&speed>3)
-    const slip=v&&!v.boat&&!v.bike&&speed>3?clamp((v.skid||0)+(braking?.19:0)):0
+    const slip=v&&!v.boat&&!v.bike&&(speed>3||spin)?clamp((v.skid||0)+(braking?.19:0)):0
     if(braking&&!previous.braking)play('brake',v,.37,v.bus?.79:v.bike?1.67:1.1)
     for(const kind of ['motor','electric','diesel'])
       bed(kind,note?.bed===kind?note.volume*total:0,note?.rate||1,pan)
@@ -747,7 +804,7 @@ function mixer(){
     if(previous.equipped&&!balance?.equipped)play('click',null,.68,.67,.19)
     previous.picking=picking;previous.equipped=balance?.equipped
   }
-  function update(dt,{player,outside,vehicle,gesture,hook,drains,vault,lowerStep,falling,inside,trip,balance,hp,yaw,surface}){
+  function update(dt,{player,outside,vehicle,gesture,hook,drains,vault,lowerStep,falling,inside,trip,balance,hp,yaw,surface,grounded=true}){
     listener=player;heading=yaw||0
     if(globalThis.document?.hidden)return
     if(paused){
@@ -764,23 +821,31 @@ function mixer(){
     const wet=!!player.swimming
     const station=!inside&&!player.rooftop&&abs(player.x)<4.44&&player.z>3.18&&player.z<5.54
     const flight=trip?.mode==='stairs'&&trip.t>.52
-    const material=surface||(station||flight?'stairs':inside?'indoor':player.rooftop?'roof':null)
-    const walking=!vehicle.active&&!jump&&!airborne&&!climbing&&!rope&&!lift&&!step&&player.pace>.08
-    const mode=wet?'swim':station?'station':flight?'flight':'stride'
+    const canal=!inside&&!wet&&player.level<0&&player.level> -3.24
+    const material=surface||(station||flight||canal?'stairs':inside?'indoor':player.rooftop?'roof':null)
+    const free=grounded&&!vehicle.active&&!jump&&!airborne&&!climbing&&!rope&&!lift&&!step
+    const landing=free&&!wet&&(previous.airborne||previous.jump||previous.step||previous.rope||previous.climbing)
+    const walking=free&&!landing&&hp!==0&&!player.action&&!player.dive&&player.pace>.08
+    const mode=wet?'swim':station?'station':flight?'flight':canal?'canal':player.offsetStudy>.5?'traveller':'stride'
     if(planted(previous,player,dt,mode,walking)){
       const effort=clamp(player.pace)
       if(wet)play('water',null,.17+.25*effort)
-      else footfall(player,previous,material,.45+.25*effort,effort>.79)
+      else{
+        const fast=previous.gait?previous.gait.run>.5:effort>.79
+        const volume=(.45+.25*effort)*(1-.42*clamp(player.crouch||0))
+        footfall(player,previous,material,volume,fast)
+      }
     }
     if(wet&&!previous.wet)play('water',null,1.13,.85)
     if(jump&&!previous.jump)play('swish')
     if(step&&!previous.step)play('cloth')
-    if(!airborne&&!wet){
+    if(landing){
+      previous.contactGap=0
       if(previous.airborne)play('land',null,1,.79)
-      else if(!jump&&previous.jump||!step&&previous.step)footfall(player,previous,material,1.04,true)
+      else if(previous.jump||previous.step)footfall(player,previous,material,1.04,true)
+      else footfall(player,previous,material,.91,false)
     }
     if(rope&&!previous.rope){play('metal',null,.67,1.36);play('swish',null,.8)}
-    if(!rope&&previous.rope||!climbing&&previous.climbing)footfall(player,previous,material,.91,false)
     if(climbing&&floor(ctx.currentTime*4)!==previous.beat)play('metal',null,.32,.88)
     if(lift&&!previous.lift){play('door',null,.58);play('bell',null,.36,.95)}
     if(previous.inside!==undefined&&!!inside!==previous.inside&&!lift&&!previous.lift)play('door',null,.69)

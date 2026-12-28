@@ -1,6 +1,6 @@
 # Contribute to Base Reality
 
-[Play](https://playbasereality.com/) · [V55 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+[Play](https://playbasereality.com/) · [V56 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
 
 For driving or pursuit changes run `npm run test:handling`, `npm run test:response` and `npm run test:play`. Check armed boarding, shallow wall scrapes, offscreen reinforcement arrivals and loss of sight in both cities.
 
@@ -12,11 +12,15 @@ Use the standard walker in a community street. The game supplies its pickup and 
 
 ## Add a place
 
-1. Open the minimap in [the game](https://playbasereality.com/). Search or tap. Green marks playable areas. Choose a building for an available interior, a yellow **+** for a connected expansion, or unbuilt land for a new place.
-2. Check the proposed footprint and entrances. **Adjust area** changes adjacent sections. Keep complete street blocks and both sides of a street. Check estimated edges against available evidence. The time estimate can grow with the area.
-3. Choose **Download Builder Kit**. Give the ZIP alone to Astra in Persistent Mode. For example, `Övägen Builder Kit.zip` asks for one `Övägen 3D package.br.json`. Keep a copy. Use licensed evidence and label approximations.
-4. Select **Upload finished build** or the upload icon beside **Find a place**. Upload the returned file unchanged. In the private draft, walk across each seam, check the doors, stairs and roofs, try nearby interactions and drive where appropriate. Compare street-level views with your evidence.
-5. Only **Publish** requires a profile. Review the place before sharing it. A 24-hour notice is advisory. Existing published areas and entrances stay protected.
+1. In [World](https://playbasereality.com/?create=area), select a city or find a smaller town. Check available areas and credits. Choose the centre, a district or a block. Some districts use actual named boundaries. A custom district uses the area you select.
+2. Review the outline. Use **−** and **+** to adjust the area. Keep buildings whole and keep both street faces visible at the edges. Confirm estimated boundaries against licensed local evidence. Protect water, parks and connections to existing places.
+3. **Building a full city centre can take 10+ hours of AI-agent work, depending on its size and complexity. For a faster contribution, start with a district or block.** Download the ZIP and give it to your AI builder. Guest downloads leave the area open.
+4. For a centre or district, follow START.md. Save checkpoints as you complete connected sections. Run `node city.mjs check 1` for the first section and repeat for each section. Preview each part privately, then run `node city.mjs finish` to combine them. For a block, follow its own kit instructions.
+5. Upload the returned `.br.json` unchanged using the arrow beside **Find a place**. Walk across each seam, check entrances, stairs, damage and rooftops, and test traffic and activities in your private draft. Publish only after checking against your references.
+
+### Reservations and credits
+
+Sign in with ChatGPT to publish or reserve a centre. Open the city information panel to reserve its founder submission for 72 hours. Release it if you stop. Renewal requires new validated progress. Districts and blocks remain open and are checked at publication. The first complete, validated centre to be published earns permanent City Founder credit. Your public profile lists your chosen display name, optional links and contributions.
 
 See [building rules](docs/creator-occupancy.md) and [playable activities](docs/activity-routes.md). Use the shared materials, people, vehicles and actions. Keep scripts, credentials and raw reference photos out of the returned package.
 
@@ -32,6 +36,10 @@ npm run build
 npm test
 npm run test:launch
 npm run test:creator
+npm run test:cities
+node tools/creator/centre-test.mjs --all
+npm run test:handling
+npm run test:response
 npm run test:rooms
 npm run test:play
 npm run dev

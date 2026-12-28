@@ -1,12 +1,18 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V55 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V56 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V55 · Sport driving
+## Production V56 · Creator Expansion
+
+[Open World](https://playbasereality.com/?create=area) and choose a city. Mint names mark a playable centre. A yellow city may already have playable blocks. Tap its name to see what is open, adjust the area and download a kit for a centre, district or block. Compare the options in [Helsinki](https://playbasereality.com/?create=area&city=658225). A kit is free to download as a guest. Read [how to build and get credit](CONTRIBUTING.md#add-a-place).
+
+## Driving
 
 Move up to set speed, return to the original touch point to brake and pull below it to reverse. Lift to coast. Steer with either thumb. When you lift the right thumb, a new sideways motion on the left steers again. You can turn the dial off in Help. Angled impacts fold the corner of the car and slide along the wall.
+
+Hold the accelerator at a wall to turn into a slide if there is room. For a quick change of direction, steer hard in reverse and push forward during the turn. Approach a slow patrol car to take it over.
 
 ## Driving and pursuit
 
@@ -14,9 +20,9 @@ Approach a car door and tap Enter car even with a weapon equipped. While aiming,
 
 At one star, stop peacefully for a warning. A patrol follows at two stars, armed reinforcements at three and roadblocks at four. Sustained serious damage can bring a military response at five. Break sight and leave the search area to lose stars.
 
-## Independent camera
+## Walking and looking around
 
-Hold forward with your left thumb and sweep the right thumb around to look back. Your legs keep running in the direction of travel while your shoulders and head turn. Raise the weapon or fire to line it up with the shot.
+Push down on the left to reverse immediately. With just one thumb, the camera follows after a short delay. While your right thumb controls the view, holding the left stick up makes your run curve with the camera. To run straight while looking back, steer the left thumb in the opposite direction as you pan. Use **Help → Restore teaching cues** to replay the demos.
 
 ## Walk-over pickups
 
@@ -48,7 +54,7 @@ On desktop, move with **W A S D** and drag to look. On touchscreens, drag on the
 
 ## Add a street or an interior
 
-Open [Map in the game](https://playbasereality.com/). Select a place, check the boundary or entrance and download the Builder Kit. Give the ZIP alone to Astra in Persistent Mode. Upload the returned `.br.json` unchanged to play a private draft. Sign in only to publish. [Follow the contribution guide](CONTRIBUTING.md#add-a-place).
+Open [Map in the game](https://playbasereality.com/). Select a place, check the boundary or entrance and download the Builder Kit. Give the ZIP alone to Astra in Persistent Mode. Upload the returned `.br.json` unchanged to play a private draft. Sign in to reserve a centre or publish. [Follow the contribution guide](CONTRIBUTING.md#add-a-place).
 
 The installed game resolves named materials, native building plans, residents, vehicles and actions. New street kits support formed panels, mapped building contours, linked terraces and native interactive furnishings. A kit includes reviewed read-only source and verified offline client bytes from the same release. The building assistant can use `python3 preflight.py`, `node finish.mjs` and `python3 view-draft.py --navigation` in the extracted ZIP with Playwright, Chromium and WebGL 2. Compare the rendered result to permitted sources and check movement and actions. Report missing evidence separately. The creator does not need these tools on their phone.
 
@@ -77,6 +83,8 @@ The default player and the profile preview share the creator-inspired curly-hair
 Pinch out on the right with empty hands to shade your eyes and look into the distance. Aim at the door itself to see the entrance frame. Move within reach. Left click or tap to enter. Right click or double-tap to edit the room. Nearby pedestrians keep their detailed faces while the crowd switches to lighter meshes under sustained frame pressure.
 
 ## License and credits
+
+City names and population estimates come from [GeoNames](https://www.geonames.org/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [world map guide](docs/city-index.md) describes the adapted index and public-domain Natural Earth data. The [Helsinki extract](src/creator/helsinki.js) uses © OpenStreetMap contributors under [ODbL 1.0](https://www.openstreetmap.org/copyright) and adapted district information from the City of Helsinki, City Survey Services, under CC BY 4.0.
 
 Original program code and documentation are available under the [MIT license](LICENSE). Keep the copyright and license notice with copies. OpenStreetMap-derived databases use ODbL 1.0, with sources and rebuild instructions below. Natural Earth map data is public domain. Three.js and esbuild keep their own MIT licenses. The [provider marks](src/brand/README.md), artwork, photographs, models and third-party assets are outside the code license. Respect their respective owners’ rights. Community uploads remain separate from this source distribution.
 
@@ -125,7 +133,7 @@ The local game runs in guest mode with temporary storage. Published places and a
 
 ## V17 map coverage and local testing
 
-Green opens the spawn card with the creator and verification state. Yellow opens the AI builder. The search directory contains Malmö, Stockholm and twelve additional neighbourhood maps. Earlier survey links remain resolvable. Place and street names come from historical extracts, not a live geocoder.
+Green opens the spawn card with the creator and verification state. Yellow opens the AI builder. The original neighbourhood directory includes Malmö, Stockholm and twelve additional maps. V56 also includes a worldwide city index. Earlier survey links remain resolvable. Place and street names come from historical extracts, not a live geocoder.
 
 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The additional derived data in `src/city-maps.gz` and `src/infill.gz` are under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). To rebuild, download each pinned extract in [city-inputs.json](tools/city-inputs.json) to a directory, retaining its original file name. Install Shapely 2 and osmium for Python, then run `python tools/precincts.py /path/to/extracts` from the repository root. The script checks SHA-256 digests and uses the existing Malmö inputs. The arrays have fields for city code, city name, country, longitude, latitude, URL and SHA-256.
 

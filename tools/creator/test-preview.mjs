@@ -19,8 +19,10 @@ if(process.argv[2]){
   assert.deepEqual(config,JSON.parse(fromTar('dist/.openai/hosting.json')))
   const journal='drizzle/meta/_journal.json'
   const expected=JSON.parse(file(journal))
-  if(JSON.parse(file('dist/'+journal)).entries.at(-1)?.tag==='0004_drive_trials')
-    expected.entries.push({idx:4,version:'6',when:1798333200001,tag:'0004_drive_trials',breakpoints:true})
+  if(JSON.parse(file('dist/'+journal)).entries[4]?.tag==='0004_drive_trials'){
+    expected.entries.splice(4,0,{idx:4,version:'6',when:1798333200001,tag:'0004_drive_trials',breakpoints:true})
+    expected.entries.forEach((e,i)=>e.idx=i)
+  }
   for(const prefix of ['','dist/']){
     assert.deepEqual(JSON.parse(fromTar(prefix+journal)),expected)
     for(const {tag} of expected.entries){

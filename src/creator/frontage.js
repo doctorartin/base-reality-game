@@ -1,6 +1,7 @@
 // A frontage is found only from the selected perimeter. A roof, including
 // a wing that wraps around a corner, can never seed a new street search.
-import {areaOf} from './contract.js'
+import {areaOf,blockIntervals} from './contract.js'
+import {overlaps,blockLimits} from './site.js'
 import {apart,bounds2} from './contours.js'
 import {span,cross,along} from './street-network.js'
 import {buffer,joinEdges,relation,normalize,subtract,unite} from './block-geometry.js'
@@ -144,4 +145,76 @@ export function enclose(net,parts){
     }
     if(ok)return {ring,inside}
   }
+}
+
+// Shortcuts along the outside of the selection. Join nearby tips across
+// a recess only if the removed detour is significant. The endpoints stay
+// on measured corners, including on oblique street grids. Work in metres.
+function pockets(ring,width){
+  const n=ring.length,loop=ring.concat(ring),options=[]
+  const turn=([x,z],[a,b],[u,v])=>cross(a-x,b-z,u-x,v-z)
+  const tip=ring.map((p,i)=>turn(ring.at(i-1),p,loop[i+1])>0)
+  for(let i=0;i<n;i++)if(tip[i]){
+    const a=loop[i]
+    let length=0
+    // Limit work on densely digitised blocks. Later passes can join shorter runs.
+    for(let j=i+1;j<min(i+n-1,i+128);j++){
+      const b=loop[j],gap=span(a,b)
+      length+=span(loop[j-1],b)
+      if(length>width*7||gap>width*3)break
+      if(j===i+1||!tip[j%n]||gap>width||gap<.15||length-gap<.65)continue
+      // A simple street corner is not an inlet. Allow a shallower
+      // indentation if both ends continue the same building line.
+      if(length<gap*1.48&&(length<gap*1.12||
+        abs(turn(a,b,ring.at(i-1)))>gap*span(a,ring.at(i-1))*.36||
+        abs(turn(a,b,loop[j+1]))>gap*span(b,loop[j+1])*.36))continue
+      const patch=loop.slice(i,j+1)
+      if(patch.some(p=>turn(a,b,p)<-.001))continue
+      const area=-areaOf(patch)
+      if(area>.2&&area<width*width*1.35)options.push({i,j,patch,area,saved:length-gap})
+    }
+  }
+  return options.sort((a,b)=>b.saved-a.saved||a.area-b.area)
+}
+
+// Fill only the empty pockets. A waterway, protected open space, rail
+// cut or another row of roofs wins over a straighter outline. Shared
+// edges stay in place and the new ground belongs to one adjacent chunk.
+export function boundFronts(net,rings,width=32){
+  let [rim,extra]=unite(rings)
+  if(!rim||extra)return rings
+  const fixed=net.dividers.filter(s=>s.kind==='water'||s.kind==='barrier')
+  const solid=[...net.lots,...net.land.filter(q=>q.park)]
+  let budget=areaOf(rim)*.18,answer=rings
+  // Closing a comb of small slots can expose the mouth of one larger
+  // hooked gap. Recheck the new rim, sharing one budget across passes.
+  for(let pass=0;pass<3;pass++){
+    const used=new Set(),n=rim.length
+    for(const {i,j,patch,area} of pockets(rim,width)){
+      if(area>budget||patch.some((_,k)=>i+k<j&&used.has((i+k)%n)))continue
+      const box=pad(bounds2(patch),.16)
+      if(solid.some(q=>!apart(box,q.box)&&overlaps(patch,q.ring,.15))||
+         fixed.some(s=>!apart(box,s.box)&&blockIntervals(patch,s.a,s.b).length))continue
+      // Check the actual area gained. Reject chords through another arm
+      // or ones that would silently fill an enclosed courtyard.
+      const [joined,other]=unite([rim,patch])
+      if(other||!joined||abs(areaOf(joined)-areaOf(rim)-area)>.1)continue
+      let best,owner=-1,score=0
+      for(const [k,r] of answer.entries()){
+        if(apart(box,bounds2(r))||areaOf(r)+area>blockLimits.area)continue
+        const [combined,split]=rings.length===1?[joined]:unite([r,patch])
+        if(!combined||split||abs(areaOf(combined)-areaOf(r)-area)>.1)continue
+        const shared=r.length+patch.length-combined.length
+        if(shared>score){owner=k;best=combined;score=shared}
+      }
+      if(!best)continue
+      if(answer===rings)answer=rings.slice()
+      answer[owner]=best
+      rim=joined
+      budget-=area
+      for(let k=i;k<j;k++)used.add(k%n)
+    }
+    if(!used.size)break
+  }
+  return answer
 }

@@ -20,8 +20,10 @@ const intersects=(path,rect)=>{
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
 const between=(a,b,t)=>a.map((v,j)=>roundMetric(v+(b[j]-v)*t))
 const sources={
-  unavailable:'Street lookup failed',
+  unavailable:'Street details unavailable',
+  outline:'Approximate area · check streets and buildings',
   installed:'Installed game geometry',
+  helsinki:'Helsinki · OpenStreetMap snapshot',
   regional:'Malmö · OpenStreetMap snapshot',
   local:'Bundled OpenStreetMap extract',
   openfreemap:'OpenFreeMap · OpenMapTiles / OSM'

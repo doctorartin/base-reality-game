@@ -89,3 +89,52 @@ export function blockHandles(area,v,model,marks,buttons,drawn,pick){
     drawn.add(id)
   }
 }
+
+export function cityArea(area){
+  if(area<10000)return Math.round(area).toLocaleString('en')+' m²'
+  return (area/1e6).toFixed(area<250000?3:2)+' km²'
+}
+
+// A single, stable control for a city or a custom district. Attaching
+// the measured area to the buttons distinguishes resizing from map zoom.
+export function cityHandle(area,v,model,marks,buttons,drawn,pick){
+  const p=model.proposal
+  const [min,max]=model.cityRange
+  if(min===max||area.h<102)return
+  const [l,t,r,b]=bounds2(p.sites.flatMap(s=>s.ring.map(ll=>v.project(ll))))
+  if(r<area.left||l>area.left+area.w||t>area.h||b<0||Math.max(r-l,b-t)<30)return
+  const id='city-size'
+  let group=buttons.get(id)
+  if(!group){
+    group=document.createElement('div')
+    group.className='area-step city-size'
+    group.setAttribute('role','group')
+    group.setAttribute('aria-label','Build area')
+    const output=document.createElement('output')
+    output.setAttribute('aria-live','polite')
+    group.append(document.createElement('button'),output,document.createElement('button'))
+    marks.append(group);buttons.set(id,group)
+  }
+  const [less,output,more]=group.children
+  const label=(p.estimated?'≈':'')+cityArea(p.stats.area)
+  if(output.textContent!==label)output.textContent=label
+  const x=clamp((l+r)/2,area.left+90,area.left+area.w-90)
+  const top=document.getElementById('atlasFallback').hidden?26:64
+  const y=clamp((t+b)/2,Math.min(top,area.h/2),area.h-56)
+  group.style.left=Math.max(area.left+90,Math.min(x,area.left+area.w-(y>=area.h-160?151:90)))+'px'
+  group.style.top=y+'px'
+  for(const [button,delta] of [[less,-1],[more,1]]){
+    const remove=delta<0
+    const name=p.plan.scale==='centre'?'city centre':'district'
+    button.type='button'
+    button.textContent=remove?'−':'+'
+    button.disabled=model.adjusting||model.cityOptions.adjust===(remove?min:max)
+    button.title=(remove?'Shrink ':'Expand ')+name
+    button.setAttribute('aria-label',button.title)
+    button.onclick=e=>{
+      e.preventDefault();e.stopPropagation()
+      if(!button.disabled&&model.proposal===p&&model.cityStep==='preview')pick({resize:delta})
+    }
+  }
+  drawn.add(id)
+}

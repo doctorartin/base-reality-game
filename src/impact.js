@@ -1,6 +1,6 @@
 // Normal points from the approaching body into the obstacle. Solve in the
 // ground plane, then use the lost normal velocity to excite suspension/roll.
-const {abs,min,max,cos,sin,sign,PI,exp}=Math
+const {abs,min,max,cos,sin,sign,PI,exp,hypot}=Math
 const clip=(x,l)=>max(-l,min(l,x))
 const projection=(c,s,h,d,x,z)=>abs(c*x-s*z)*h+abs(s*x+c*z)*d
 // A bus, open frame or hull can lose control and bend without spawning
@@ -42,6 +42,18 @@ export function boxContact(m,x,z,a,hit){
   }
   if(!axis(cb,-sb)||!axis(sb,cb)||!axis(ca,-sa)||!axis(sa,ca))return null
   const q=contact(m,nx,nz,dx,dz,projection(cb,sb,l,d,-nz,nx))
+  if(b&&!openFrame(m)&&!openFrame(b)){
+    // Flat bumpers share the centre of their overlap. A centre-line
+    // impulse on an offset rear hit used to leave the striking car straight.
+    const tangent=dz*nx-dx*nz
+    const parallel=abs(sin(a-b.angle))<.08
+    if(parallel){
+      const ra=projection(ca,sa,h,w,-nz,nx),rb=projection(cb,sb,l,d,-nz,nx)
+      const mid=(max(-ra,tangent-rb)+min(ra,tangent+rb))*.5
+      const shift=mid-((q.z-m.z)*nx-(q.x-m.x)*nz)
+      q.x-=nz*shift;q.z+=nx*shift
+    }
+  }
   q.depth=best
   return q
 }
@@ -79,29 +91,45 @@ export function approach(a,b,{nx,nz}){
 }
 // A fixed wall absorbs the normal component. It cannot kick the car back
 // or spin it as a moving vehicle can. Use velocity, not steering lock, to
-// distinguish a sliding corner from a square stop (within ~16° of normal).
+// distinguish a sliding corner from a square stop (within ~7° of normal).
+export const wallGlide=({closing,tangent})=>abs(tangent)>max(.02,closing*.125)
 export function wallImpact(m,q,motion=approach(m,null,q)){
   const {closing,tangent}=motion
   if(closing<=.002)return null
-  const along=abs(tangent),glide=along>=1.3&&along>closing*.29
+  const along=abs(tangent),glide=wallGlide(motion)
   const soft=closing<max(2.6,min(7.5,along*.37))
   const kind=glide?(soft?along>=3?'scrape':'brush':'angled'):closing<1.6?'brush':'direct'
   const total=kind==='direct'&&closing>=27
-  const carry=glide?tangent-sign(tangent)*min(.045*along,closing*(soft?.012:.035)):0
+  // Redirect some of the speed lost to compression along the wall.
+  // Fade this out for a gentle rub and just before a square stop.
+  const blend=min(1,max(0,along/max(.01,closing)-.125)*13)
+  const redirect=soft||closing<6?0:(hypot(closing,tangent)-along)*.56*blend
+  const carry=glide?sign(tangent)*(along-min(.045*along,closing*(soft?.012:.035))+redirect):0
   m.vx=-q.nz*carry;m.vz=q.nx*carry
   m.turn=m.hitYaw=m.yawRate=m.slip=m.brakeSlide=m.skid=0
   m.slide=false
   // Give the tyres a moment to follow the rotating body. The normal
   // chassis side-slip cap would discard tangent speed at large angles.
-  if(kind==='angled'&&!m.wallEase)m.wallEase=.48
+  if(kind==='angled'){
+    if(!m.wallEase){
+      m.wallEase=.48
+      m.wallNormal=closing>along*1.6?{nx:q.nx,nz:q.nz,radius:q.radius}:null
+    }
+  }
   if(!glide)m.wallEase=0
-  m.wallSlide=m.skate=glide?(m.wallEase?.20:.12):0
+  m.wallSlide=m.skate=glide?(m.wallEase?m.wallNormal?m.wallEase:.20:.12):0
   if(!soft){
     m.rate=-min(1.38,closing*.066)
     m.bank=(q.nx*sin(m.angle)+q.nz*cos(m.angle))*min(1.2,closing*.065)
   }
   return {wall:true,glide,closing,tangent,kind,total,
     first:{m,loss:closing,torque:0}}
+}
+// Mapped streets use rounded vehicle ends. Box contacts and creator
+// buildings use the support distance of the oriented rectangle.
+export function wallReach(m,{nx,nz,radius},a){
+  return radius?(m.length*.5-radius)*abs(cos(a)*nx-sin(a)*nz)+radius:
+    projection(cos(a),sin(a),m.length*.5,m.width*.5,nx,nz)
 }
 // Pivot about the outside corner. Move the centre only by the change
 // in projected half-width. The caller still checks the resulting pose
@@ -113,21 +141,23 @@ export function alignWall(m,q,attempt,h){
   // Ease the nose onto the wall without changing collision clearance.
   const rate=m.wallEase?min(4.6,2.4+(.48-m.wallEase)*27):6
   const angle=m.angle+clip(delta*(1-exp(-h*(m.wallEase?12:18))),h*rate)
-  const reach=a=>q.radius?(m.length*.5-q.radius)*abs(cos(a)*nx-sin(a)*nz):
-    projection(cos(a),sin(a),m.length*.5,m.width*.5,nx,nz)
-  return {angle,offset:reach(attempt)-reach(angle)}
+  return {angle,offset:wallReach(m,q,attempt)-wallReach(m,q,angle)}
 }
 // Coordinate the kinematic lane pilot only after an actual collision.
 // Restitution applies to the relative normal speed, never to the tangent.
 export function resolveImpact(a,b,q,rigid=true,motion=approach(a,b,q)){
-  const {nx,nz,x,z}=q,{closing,tangent,kind}=motion
+  const {nx,nz,x,z}=q,{closing,tangent}=motion
+  const cars=b&&!openFrame(a)&&!openFrame(b)
+  const kind=cars&&closing>=3.2&&motion.kind==='scrape'?'angled':motion.kind
   if(closing<=.002)return null
   if(b)trafficVelocity(b)
   const grazing=kind==='brush'||kind==='scrape'
   const ma=a.spec.mass,mb=b?b.spec.mass:Infinity
   const pair=b&&!b.bus&&!a.bus
   const total=rigid&&!a.bike&&!b?.bike&&!a.boat&&!a.forklift&&!b?.forklift&&(pair?closing>=32:closing>=27)
-  const restitution=total?.39:grazing?0:rigid?.205:.12
+  // Separate shells at a fraction of their closing speed, retaining
+  // shared forward motion. A sideswipe still slides along the other car.
+  const restitution=total?.39:grazing?0:cars?min(.55,.28+closing*.024):rigid?.205:.12
   const impulse=(1+restitution)*closing/(1/ma+1/mb)
   const brush=clip(tangent/(1/ma+1/mb),impulse*(total?.24:grazing?.012:.08))
   const jx=nx*impulse-nz*brush,jz=nz*impulse+nx*brush
@@ -145,7 +175,7 @@ export function resolveImpact(a,b,q,rigid=true,motion=approach(a,b,q)){
       const delta=dir*recoil-(m.vx*nx+m.vz*nz)
       m.vx+=nx*delta;m.vz+=nz*delta
     }
-    const torque=grazing?0:clip(dir*arm*loss*5.2/(m.length**2+m.width**2),total?4.6:2.55)
+    const torque=grazing?0:clip(dir*arm*loss*(cars?7.4:5.2)/(m.length**2+m.width**2),total?4.6:cars?3.4:2.55)
     return {m,loss,torque,arm,lateral:dir*lateral,dir}
   }
   const first=apply(a,-1,ma),second=b&&apply(b,1,mb)

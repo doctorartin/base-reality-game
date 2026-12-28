@@ -2,6 +2,44 @@ import assert from 'node:assert/strict'
 import {controls} from '../src/controls.js'
 import {chassis,startMotion} from '../src/chassis.js'
 import {tuneFor} from '../src/drive-feel.js'
+import {speedRuler} from '../src/drive-ruler.js'
+import {readFileSync} from 'node:fs'
+
+{
+  const elements={}
+  const node=id=>elements[id]??={style:{},setAttribute(key,value){this[key]=value}}
+  let pref=true
+  const dial=speedRuler(node,{enabled:pref,save:value=>pref=value})
+  const {scale,target,needle,ticks,drivingDial}=elements
+  const m={tune:tuneFor('sport'),spec:{top:50,reverse:10},pedalHeld:true}
+  assert.equal(ticks.innerHTML.match(/<path/g).length,49)
+  // The game's SVG icon rule used to collapse the dial to a 24 px strip.
+  const css=readFileSync(new URL('../web/style.css',import.meta.url),'utf8')
+  assert.match(css,/#scale svg\{[^}]*width:100%;height:auto/)
+  dial.draw(null,m,0,true)
+  assert(!scale.hidden&&drivingDial.checked)
+  assert.equal(target.textContent,'')
+  const point={sx:90,sy:640,y:580}
+  dial.draw(point,m,1)
+  assert.equal(scale.style.left,'90px')
+  assert.equal(scale.style.top,'640px')
+  assert(parseFloat(scale.style.width)>150)
+  assert.equal(needle.transform,'rotate(120.0)')
+  assert.equal(target.textContent,'180 km/h')
+  dial.draw({...point,y:680},m,-1)
+  assert.equal(needle.transform,'rotate(-120.0)')
+  assert.equal(target.textContent,'-36 km/h')
+  dial.draw(null,m,0,true)
+  assert.equal(scale.style.left+scale.style.top+scale.style.width+target.textContent,'')
+  assert.equal(needle.transform,'rotate(-80.0)')
+  dial.draw(null,m,0)
+  assert(scale.hidden)
+  drivingDial.onclick()
+  dial.draw(point,m,1)
+  assert(scale.hidden&&!pref&&!drivingDial.checked)
+  console.log('PASS full-size dial, idle home, contact anchor, forward and reverse requests and Help preference')
+}
+
 globalThis.innerWidth=390
 function rig(tune='sport',speed=0,kind='sport'){
   const m={kind,angle:0,tune:tuneFor(tune)}
@@ -19,6 +57,29 @@ function rig(tune='sport',speed=0,kind='sport'){
     return axes
   }
   return {m,tap,frame}
+}
+// A partial pedal is a target speed, including after a change of target.
+{
+  const {m}=rig('sport',0,'compact')
+  m.pedalHeld=true
+  function secondsTo(kmh){
+    const target=kmh/3.6
+    let n=0
+    while(m.speed<target-1e-6&&n<900){
+      chassis(m,0,target/m.spec.top,1/90);n++
+    }
+    assert(Math.abs(m.speed-target)<1e-5&&!m.braking)
+    return n/90
+  }
+  const parking=secondsTo(10)
+  assert(parking>1.24&&parking<1.32)
+  startMotion(m);m.pedalHeld=true
+  const pickup=secondsTo(50)
+  assert(pickup>4.2&&pickup<4.5)
+  m.speed=m.vx=30/3.6
+  const rolling=secondsTo(60)
+  assert(rolling>2.42&&rolling<2.74)
+  console.log('PASS compact, low-speed control retained, brisker partial-throttle launch and 30–60 pickup')
 }
 const variants=['short','sport','long']
 for(const variant of variants){
@@ -128,3 +189,38 @@ for(const name of variants){
   }
 }
 console.log('PASS gradual and aggressive turns, left/right balance, recovery and acceleration')
+
+// Real single and dual pointer paths, both steering directions. Move the
+// pedal straight from reverse to forward before the body is facing ahead.
+for(const kind of ['compact','ev','sport','police','van'])for(const side of [-1,1])for(const dual of [false,true]){
+  const {m,tap,frame}=rig('sport',0,kind)
+  tap('down',1,84,522);tap('move',1,84,573)
+  frame(130)
+  assert(m.speed< -6,[kind,m.speed].join())
+  if(dual){
+    tap('down',2,289,544);tap('move',2,289+side*54,544)
+  }else tap('move',1,84+side*50,573)
+  frame(22)
+  assert(m.jTurn&&m.slide&&side*m.turn>3)
+  if(dual)tap('up',2,289+side*54,544)
+  tap('move',1,84,450)
+  let min=Infinity
+  for(let i=0;i<95;i++){
+    frame()
+    min=Math.min(min,Math.hypot(m.vx,m.vz))
+  }
+  assert(min>4&&!m.jTurn&&!m.shiftTime&&m.speed>5)
+  assert(Math.abs(side*m.angle-Math.PI)<.08&&m.vx< -5)
+  const speed=m.speed
+  frame(15)
+  assert(m.speed>speed)
+}
+{
+  const {m,tap,frame}=rig('sport',0,'compact')
+  tap('down',1,84,522);tap('move',1,84,574);frame(120)
+  tap('move',1,96,574);frame(14)
+  assert(!m.slide&&!m.jTurn&&m.speed< -6)
+  tap('move',1,84,440);frame(34)
+  assert(m.speed>0&&!m.shiftTime)
+}
+console.log('PASS reverse launch, light parking corrections, both 180° slides and direct forward pickup')

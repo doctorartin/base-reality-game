@@ -1,6 +1,8 @@
 import * as T from 'three'
 import {actor,pose,resetActor} from '../people.js'
-import {advance,dist,face} from '../motion.js'
+import {advance,dist,face,getUpGrace} from '../motion.js'
+import {bumpPath} from '../contacts.js'
+import {carDistance} from '../traversal.js'
 import {sound} from '../soundscape.js'
 import {wanted} from './wanted.js'
 import {responseVehicle,uniform} from './response-art.js'
@@ -24,8 +26,9 @@ export function cityResponse(config){
   const {outside,player,vehicle,barriers,ground,hurt,ready=()=>true}=config
   const scene=outside.scene,road=responseRoad(config),heat=wanted()
   const traffic=outside.responseVehicles=[],units=[],reserves=[],traces=[]
+  const boarding=new Map()
   let retry=0,serial=0,grace=0,hitLock=0,prior=0,searchTime=0,quiet=0,clock=0,scan=0
-  let image=0,nextSlot=0
+  let image=0,nextSlot=0,recovery=0
   const v=new T.Vector3(),axis=new T.Vector3(0,1,0)
   function report(kind,subject){
     if(!ready())return false
@@ -65,6 +68,7 @@ export function cityResponse(config){
     }else{
       const model=responseVehicle(kind)
       u={...model,kind,response:true,sections:[]}
+      if(kind==='patrol')u.spec={mass:1.71}
       u.mesh.visible=false
       scene.add(u.mesh)
       const n=ceil(max(u.length,u.width)/min(u.length,u.width))
@@ -85,7 +89,7 @@ export function cityResponse(config){
         if(closing>5&&u.stun<=0){
           u.stun=min(1,closing/24)
           if(closing>10)u.take('collision')
-          u.speed*=.23
+          if(kind!=='patrol')u.speed*=.23
         }
       }
     }
@@ -104,27 +108,35 @@ export function cityResponse(config){
       b.h=u.height+u.level;b.floor=u.level
     }
   }
+  function prepare(u,start,slot=u.kind){
+    Object.assign(u,{x:start.x,z:start.z,angle:start.angle,slot,
+      active:true,wrecked:false,damage:0,age:0,stun:0,flash:0,wait:2.33,volley:0,
+      speed:0,vx:0,vz:0,yawRate:0,recoilTime:0,followSpeed:0,reverse:0,yieldTime:0,yieldCar:null,lastCar:null,
+      side:++serial%2?1:-1,path:null,pathTime:0,stuck:0,detour:0,
+      sight:false,retire:false,goneFor:0,bearing:0,pitch:0,lost:0,pause:0})
+    if(u.p){
+      const p=u.p
+      p.home=[u.x,u.z,PI/2+u.angle]
+      resetActor(p)
+      p.level=u.level=ground(u.x,u.z)||0
+      p.armed.gun.visible=p.armed.spark.visible=false
+      p.additional=false
+      if(p.distant)p.distant.visible=false
+      p.bump=0;p.guided=false;p.ragdoll=null
+      if(p.head)p.head.visible=true
+      for(const l of p.limbs)l.arm.visible=l.hip.visible=true
+      pose(p)
+    }
+  }
   function deploy(kind){
     const u=pool(kind),driver=vehicle?.occupied
     const angle=driver&&vehicle.speed>2?driver.angle:player.angle-PI/2
     const start=road.entry(kind,u.p?null:u,heat.last,angle)
     if(!start)return false
-    Object.assign(u,start,{active:true,wrecked:false,damage:0,age:0,stun:0,flash:0,wait:2.33,volley:0,
-      speed:0,vx:0,vz:0,reverse:0,side:++serial%2?1:-1,path:null,pathTime:0,stuck:0,detour:0,
-      sight:false,retire:false,goneFor:0,bearing:0,pitch:0,lost:0,pause:0})
+    prepare(u,start)
     u.mesh.visible=true
     if(u.p){
-      const p=u.p
-      p.home=[u.x,u.z,PI/2+u.angle]
-      resetActor(p)
-      p.level=ground(u.x,u.z)||0
-      p.armed.gun.visible=p.armed.spark.visible=false
-      p.g.visible=true
-      if(p.distant)p.distant.visible=false
-      p.bump=0;p.guided=false;p.ragdoll=null
-      if(p.head)p.head.visible=true
-      for(const l of p.limbs)l.arm.visible=l.hip.visible=true
-      outside.people.push(p);pose(p)
+      outside.people.push(u.p)
     }else{
       u.step(0,0,0,0);u.aim(0,0);place(u)
       for(const list of barriers)list.push(...u.sections)
@@ -132,6 +144,34 @@ export function cityResponse(config){
     }
     units.push(u)
     return true
+  }
+  function leaveTraffic(u){
+    u.lastCar=u.yieldCar=null
+    for(const list of barriers)for(const b of u.sections)remove(list,b)
+    remove(traffic,u)
+  }
+  // The car changes owners in place. Its mesh, wear and deformed shell
+  // now belong to the fleet. Only the driver remains part of dispatch.
+  outside.takePatrol=u=>{
+    if(u?.kind!=='patrol'||!u.active||u.wrecked||u.recoilTime>0||abs(u.speed)>3||
+       dist(u,player)>=3.4||abs((player.level||0)-u.level)>.69||!traffic.includes(u))return null
+    const officer=pool('police'),pilot=officer.p
+    prepare(officer,u,'patrol')
+    pilot.g.visible=false
+    boarding.set(officer,u)
+    remove(units,u);remove(reserves,u);leaveTraffic(u)
+    u.active=false
+    return {pilot,barriers,ejected(){
+      // The boarding animation owns the pose until traffic.eject adds
+      // the driver to people. A late callback cannot reclaim a pooled actor.
+      if(boarding.get(officer)!==u)return false
+      boarding.delete(officer)
+      officer.x=pilot.x;officer.z=pilot.z;officer.level=pilot.level
+      pilot.additional=false
+      if(!outside.people.includes(pilot))outside.people.push(pilot)
+      units.unshift(officer)
+      return true
+    }}
   }
   function retire(u){
     remove(units,u);u.active=u.mesh.visible=false
@@ -141,11 +181,25 @@ export function cityResponse(config){
       if(p.distant)p.distant.visible=false
       remove(outside.people,p)
     }else{
-      for(const list of barriers)for(const b of u.sections)remove(list,b)
-      remove(traffic,u)
+      if(u.kind==='patrol')vehicle?.resetPatrol?.(u)
+      leaveTraffic(u)
+    }
+  }
+  function releaseDrivers(all=false){
+    // A city change can remove the adopted fleet car mid-animation
+    // before dispatch receives its own reset.
+    for(const [officer,car] of boarding)if(all||!car.mesh.parent){
+      boarding.delete(officer)
+      if(car.pilot===officer.p)car.pilot=null
+      retire(officer)
     }
   }
   function reset(){
+    if(player.action==='knockdown'){
+      player.action='';player.bump=0;player.ragdoll=player.vehicleHit=null
+    }
+    recovery=0
+    releaseDrivers(true)
     for(const u of [...units])retire(u)
     for(const t of traces){t.life=0;t.mesh.visible=false}
     retry=grace=hitLock=prior=searchTime=quiet=scan=nextSlot=0
@@ -165,8 +219,9 @@ export function cityResponse(config){
   }
   function assign(){
     const need=orders[heat.stars].slice()
+    for(const officer of boarding.keys())remove(need,officer.slot)
     for(const u of units){
-      const i=need.indexOf(u.kind)
+      const i=need.indexOf(u.slot)
       u.retire=i<0||gone(u)
       if(!u.retire)need.splice(i,1)
     }
@@ -244,12 +299,44 @@ export function cityResponse(config){
     trace(muzzle,target,heavy)
     if(!auto||n%3===0)sound.play(heavy?'explosion':auto?'burst':'pop',from,heavy?.68:.5,heavy?.74:.93)
   }
-  function motor(u,goal,dt,visible){
+  function contact(u){
+    const along=(player.x-u.x)*cos(u.angle)-(player.z-u.z)*sin(u.angle)
+    // Capture the incoming velocity before braking. The pedestrian's
+    // articulated solver owns the flight, ground contacts and get-up.
+    if(u.kind==='patrol'&&abs(u.speed)>=3&&along*u.speed>=0&&!recovery&&
+       !player.ragdoll&&!player.action&&config.knockdown?.(u,10)){
+      const side=Math.sign((player.x-u.x)*sin(u.angle)+(player.z-u.z)*cos(u.angle))||u.side
+      bumpPath(player,u,side,(x,z)=>road.space(u,x,z,.32,1.77))
+      player.vehicleHit.onDeck=(x,z,r)=>config.clear(x,z,r,1.77)
+      player.action='knockdown';player.pace=player.crouch=player.t=0
+      recovery=getUpGrace;grace=max(grace,recovery)
+      sound.play('crash',u,.62,.86)
+    }
+    // Make space even on a slow nudge or a second car arriving during
+    // recovery. A reversing car has to pull forwards to clear the player.
+    u.yieldTime=Math.sign(along||u.speed||1)*max(.64,(u.length*.5+.6-abs(along))/2.15)
+    u.yieldCar=null
+    u.stun=abs(u.yieldTime)+.81;u.speed=u.vx=u.vz=u.reverse=u.stuck=0;u.path=null
+  }
+  function motor(u,goal,dt,visible,onFoot){
     const tank=u.kind==='tank',armed=!!u.muzzle
-    if(u.kind!=='barrier'&&!u.wrecked&&u.stun<=0){
+    if(u.recoilTime>0){
+      road.recoil(u,dt,onFoot)
+      place(u)
+    }else if(u.yieldTime&&!u.wrecked){
+      const from=u.yieldCar||player
+      const t=Math.sign(u.yieldTime)*min(dt,abs(u.yieldTime))
+      const x=u.x-cos(u.angle)*t*2.15,z=u.z+sin(u.angle)*t*2.15
+      if(road.fits(u,x,z,u.angle)&&hypot(x-from.x,z-from.z)>dist(u,from)&&
+         (!u.yieldCar||!onFoot||carDistance(u,player.x,player.z,x,z)>=.34)){
+        u.yieldTime-=t;u.vx=(x-u.x)/dt;u.vz=(z-u.z)/dt
+        u.x=x;u.z=z;place(u)
+      }else u.yieldTime=u.vx=u.vz=0
+      if(!u.yieldTime)u.yieldCar=null
+    }else if(u.kind!=='barrier'&&!u.wrecked&&u.stun<=0){
       const d=dist(u,goal),hold=visible?(tank?16:armed?11:vehicle?.active?5.5:6.4):3.45
       const speed=(tank?14.1:armed?22.5:27)*(u.retire?.51:heat.stars<3?.69:1)
-      road.drive(u,goal,dt,speed,hold)
+      if(road.drive(u,goal,dt,speed,hold,onFoot))contact(u)
       place(u)
       if(armed){
         const angle=atan2(u.z-goal.z,goal.x-u.x)
@@ -261,18 +348,20 @@ export function cityResponse(config){
           abs(turn(angle-u.angle-u.bearing))<.075&&abs(pitch-u.pitch)<.08)fire(u,u.muzzle)
       }
     }else u.vx=u.vz=0
-    u.step(dt,u.speed,u.flash,u.damage)
+    u.step(dt,u.yieldTime?-Math.sign(u.yieldTime)*hypot(u.vx,u.vz):u.speed,u.flash,u.damage)
   }
   function update(dt,{alive=true,hidden=false,paused=false}={}){
-    if(!alive){if(units.length||heat.stars||image)reset();return}
+    if(!alive){if(units.length||boarding.size||heat.stars||image)reset();return}
+    if(boarding.size)releaseDrivers()
     if(paused||dt<=0)return
+    if(recovery&&player.action!=='knockdown')recovery=max(0,recovery-dt)
     clock+=dt
     for(const t of traces)if(t.life>0){
       t.life-=dt;t.mesh.visible=t.life>0&&!hidden;t.mesh.material.opacity=max(0,min(.92,t.life*14))
     }
     if(!heat.stars&&!units.length&&!prior){display();return}
     road.refresh(dt)
-    grace-=dt;hitLock-=dt;retry-=dt;scan-=dt
+    grace=max(grace-dt,recovery);hitLock-=dt;retry-=dt;scan-=dt
     if(heat.stars!==prior){
       if(!prior)grace=max(grace,3.8)
       if(heat.stars===5)grace=max(grace,3)
@@ -284,13 +373,13 @@ export function cityResponse(config){
       scan=.172
       for(const u of units)u.sight=!hidden&&observe(u)
     }
-    const seen=!hidden&&units.some(u=>u.sight&&!u.retire&&!gone(u)&&(!u.p||!busy(u.p)))
-    // Only actual sight checks update the shared last-known position.
+    // The driver witnesses the takeover directly until handed to foot AI.
+    const seen=!hidden&&(boarding.size>0||units.some(u=>u.sight&&!u.retire&&!gone(u)&&(!u.p||!busy(u.p))))
     heat.update(dt,checking&&seen?player:null)
     if(!heat.stars)quiet+=dt
     else quiet=0
     searchTime=heat.searching?searchTime+dt:0
-    if(retry<=0&&heat.stars&&!hidden&&(!heat.searching||searchTime<2.8)&&units.length<9){
+    if(retry<=0&&heat.stars&&!hidden&&(!heat.searching||searchTime<2.8)&&units.length+boarding.size<9){
       const need=assign()
       const kind=need.length?need[nextSlot%need.length]:null
       if(kind&&deploy(kind)){retry=.49;nextSlot=0}
@@ -320,7 +409,7 @@ export function cityResponse(config){
         destination={x:player.x+m.vx*lead,z:player.z+m.vz*lead}
       }
       if(u.p)soldier(u,destination,dt,visible)
-      else motor(u,destination,dt,visible)
+      else motor(u,destination,dt,visible,!hidden&&!vehicle?.active)
     }
     display()
   }
@@ -338,5 +427,6 @@ export function cityResponse(config){
       ctx.fill();ctx.stroke()
     }
   }
-  return {report,update,paint,reset,heat,units,stage(stars){reset();heat.stage(stars,player);grace=7;display()}}
+  return {report,update,paint,reset,heat,units,get recovering(){return recovery>0},
+    stage(stars){reset();heat.stage(stars,player);grace=7;display()}}
 }

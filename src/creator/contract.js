@@ -348,7 +348,7 @@ export function paintFootprint(map,w,h,l,t,step,a,e,inset=false){
 // Paint conservative Minkowski-expanded obstacles, flood-fill the actual
 // walking component and require a reachable contact on each object. Check
 // each external join and room circulation independently of the starting pose.
-function walk(site,blockers,active,scan,trial){
+function walk(site,blockers,active,scan,trial,inspectEdge){
   let [l,t,r,b]=site.bounds
   const step=r-l<10?.17:.32
   if(site.outline&&r-l>120){
@@ -419,6 +419,9 @@ function walk(site,blockers,active,scan,trial){
   for(const j of site.joins)check(near(j.x+j.dx*.82/Math.abs(j.dz),-.82,.4),'No path to '+j.id+' at the city edge. Open the full approach.')
   if(site.entry)for(const [x,z] of [[0,2.22],[-1.33,-.1],[1.33,-.47]])check(near(x,z,.4),'Leave a clear route to the door, stairs and lift.')
   check(count*step*step>(site.outline?areaOf(site.outline):(r-l)*(b-t))*.18,'Too little connected walking space. Open the main route.')
+  // A city transition must be in the actual connected walking component.
+  // Expose only this short-lived point query, never the mask itself.
+  if(inspectEdge)inspectEdge(([x,z])=>near(x,z,1.05)&&!blockers.some(a=>on(a,x,z,.71)))
   return +((count*step*step).toFixed(1))
 }
 // Optional street/1 recipe. IDs outside the author mesh namespace resolve
@@ -1288,8 +1291,8 @@ function checkVehicle(car,lanes,blocks,site){
   }),'Keep at least one side of the car open to enter and exit.')
 }
 
-export function checkPackage(pkg,site,allowRepair=true){
-  return inspect(pkg,site,allowRepair)
+export function checkPackage(pkg,site,allowRepair=true,inspectEdge){
+  return inspect(pkg,site,allowRepair,null,inspectEdge)
 }
 // The generator can try alternative openings on an unchanged block.
 // The final ZIP, upload and publish each run the independent full check.
@@ -1297,7 +1300,7 @@ export function starterChecks(site,geometryOnly=false){
   const trial=site.outline||geometryOnly?{geometryOnly}:null
   return pkg=>inspect(pkg,site,false,trial)
 }
-function inspect(pkg,site,allowRepair,trial){
+function inspect(pkg,site,allowRepair,trial,inspectEdge){
   const repairs=[]
   spec(pkg,['format','selection','pin','name','detail','credit','joins','meshes','objects'],['update','street','basis','play'],'package')
   if(own(pkg,'basis')){
@@ -1450,7 +1453,7 @@ function inspect(pkg,site,allowRepair,trial){
     const confirm=auto=>{
       const {out,blocks,targets}=playPlan({pkg,site,box,entries,active,walkers,auto})
       if(car&&blocks.length!==box.length)checkVehicle(car,pkg.street.lanes,blocks,site)
-      const n=walk(site,blocks,targets,v3,trial)
+      const n=walk(site,blocks,targets,v3,trial,inspectEdge)
       out.vehicles=out.vehicles.filter(row=>{
         if(row.unreachable)out.diagnostics.push(row.id+' · No safe approach to this bank. Open a path from the arrival.')
         return !row.unreachable
@@ -1485,3 +1488,7 @@ function inspect(pkg,site,allowRepair,trial){
   }
   return {package:result,stats,repairs,...(play?{play}:{}),...(arrival?{arrival}:{})}
 }
+
+// The offline city assembler and the live server share the exact same gates.
+import {validateCityParts} from './city-safety.js'
+export const checkCityParts=(sites,parts,seams,partial=false,scale)=>validateCityParts(checkPackage,sites,parts,seams,partial,scale)

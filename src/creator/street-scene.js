@@ -434,7 +434,7 @@ export function renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surrou
   const context=view?places=>{view.context(places);panels?.refresh()}:remote?surroundings(group,mats,site,pkg,sun,surround):null
   const shield=overheadProtection(pkg.street,panels?.mesh)
   const guide=props.some(q=>q.kind==='directory')?signage(pkg,site,props,doors,blocks,(x,z)=>local(site.game,[x,z]),world):null
-  return {car,doors,mats,context,props,shield,guide,report:view?.report,bearings:view?.bearings,reset(){
+  return {car,doors,mats,context,showContext:view?.show,props,shield,guide,report:view?.report,bearings:view?.bearings,reset(){
     resetFurniture(props)
     if(guide)guide.current=null
     for(const a of actors)if(a.native){

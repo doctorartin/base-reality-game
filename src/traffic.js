@@ -4,6 +4,7 @@ import * as T from 'three'
 import {midnight} from './cameos.js'
 import {actor,resetActor} from './people.js'
 import {intersects} from './layout.js'
+import {boxContact,openFrame} from './impact.js'
 export {streetAt} from './street-parking.js'
 const {cos,sin,abs,hypot,min,max,PI}=Math
 
@@ -29,7 +30,7 @@ function course(l,t){
 }
 // Slow, one-way approaches. Traffic yields before pedestrians and other
 // vehicles. A stopped car is still occupied until it is taken or wrecked.
-export function traffic(outside,player,place,camera){
+export function traffic(outside,player,place,camera,impact){
  const view=new T.Frustum(),vp=new T.Matrix4(),sphere=new T.Sphere(new T.Vector3(),3)
  function unseen(q){
    if(distance(player,q)<18)return false
@@ -100,7 +101,7 @@ export function traffic(outside,player,place,camera){
      }
      l.elapsed=0
      const probe={}
-     function free(t){
+     function free(t,commit=false){
        const q=course(l,t),c=abs(cos(q.angle)),s=abs(sin(q.angle))
        if(l.route?.city&&outside.malmo.nav.car(m,q.x,q.z,dir.x,-dir.z))return false
        if(l.route?.stock&&outside.stockholm.blockedCar(m,q.x,q.z,dir.x,-dir.z))return false
@@ -110,6 +111,15 @@ export function traffic(outside,player,place,camera){
        if(blocks(player)||people.some(blocks))return false
        return !boxes.some(b=>{
          if(b.broken||b.vehicle===m||!intersects(probe,b))return false
+         // Braking lookahead never delivers an impulse. Only the next
+         // real pose may hand a lane driver to free body motion.
+         const car=b.vehicle||b.responseUnit
+         if(impact&&car&&!openFrame(car)&&(!b.responseUnit||car.kind==='patrol')){
+           const hit=boxContact(m,q.x,q.z,q.angle,b)
+           if(!hit)return false
+           if(commit&&l.velocity>.05)impact(m,b,hit)
+           return true
+         }
          const x=b.x-q.x,z=b.z-q.z
          return abs(x*cos(q.angle)-z*sin(q.angle))<2.26+(b.w*c+b.d*s)/2&&
                 abs(x*sin(q.angle)+z*cos(q.angle))<.975+(b.w*s+b.d*c)/2
@@ -142,7 +152,7 @@ export function traffic(outside,player,place,camera){
      m.braking=speed<l.velocity-.05||bay&&gap<.035
      l.velocity=max(0,l.velocity+max(-7*step,min(1.75*step,speed-l.velocity)))
      const t=min(limit,l.progress+l.velocity*step)
-     if(t>l.progress&&free(t)){
+     if(t>l.progress&&free(t,true)){
        l.progress=t
        Object.assign(m,course(l,t));place(m)
      }else l.velocity=0

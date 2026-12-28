@@ -52,7 +52,7 @@ export function packageBlocked(m,x,z,c,s){
   for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){
     const dx=m.length*((i+.5)/cols-.5),dz=m.width*((j+.5)/rows-.5)
     const U=u+a*dx+b*dz,V=v-b*dx+a*dz
-    if(asset.blocks.some(g=>touches(g,U,V,r)))return true
+    if(asset.citySolid?asset.citySolid(...asset.world(U,V),r):asset.blocks.some(g=>touches(g,U,V,r)))return true
   }
   return false
 }

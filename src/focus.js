@@ -14,7 +14,7 @@ export function focusAngle(point,camera,halfHeight,aim){
 
 // Only choose legal actions. Use camera alignment to let a turn select another
 // visible pursuer. Small hysteresis avoids flicker on nearly equal distances.
-export function chooseContact(people,player,previous,chasing,projection,focus,range=reach){
+export function chooseContact(people,player,previous,chasing,projection,focus,range=reach,tracking=false){
   let best=null,score=Infinity
   for(const p of people){
     if(!eligible(p,chasing))continue
@@ -24,8 +24,10 @@ export function chooseContact(people,player,previous,chasing,projection,focus,ra
     if(chasing||focus){
       const x=projection(p)
       if(x===null)continue
-      if(focus)value=distance*.0015+Math.abs(x)
-      if(focus&&p===previous)value-=.004
+      // When looking back with a weapon, a pursuer lined up with the
+      // view beats a closer one off to the side. Retain a small tie break.
+      if(focus)value=distance*(tracking?.00025:.0015)+Math.abs(x)
+      if(focus&&p===previous)value-=tracking?.002:.004
     }
     if(value<score){score=value;best=p}
   }

@@ -211,7 +211,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
       const a=samples[0]
       if(a){
         const u=e.clientX-a.x,v=a.y-e.clientY
-        if(Math.hypot(u,v)>Math.max(46,(e.timeStamp-a.t)*.67)&&flick(u,v)){
+        if(Math.hypot(u,v)>Math.max(46,(e.timeStamp-a.t)*.67)&&flick(u,v,driver.left?.stick?.axis)){
           samples.length=0;cancelTap();p.paired=true;p.roll=true
         }
       }
@@ -351,7 +351,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
       sampleRight=!!(right?.wheel&&turn)
       return [turn,power]
     }
-    driver.tick(Math.min(dt, 0.075))
+    driver.tick(Math.min(dt, 0.075),!!lens)
     sampleLeft=!!(driver.left&&driver.speed)
     sampleRight=!!driver.right
     steer?.(driver)
@@ -388,6 +388,8 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
     reset,
     get precise(){return performance.now()<carefulUntil},
     get looking(){return !!right?.drag&&!lens&&!pinch},
+    get cameraHeld(){return !!right&&!right.mouse},
+    get orbiting(){return !!(driver.manual&&driver.speed&&!pinch&&!lens)},
     get mapPinching() { return !!pinch },
     get pinching() {
       return !!(pinch||lens)

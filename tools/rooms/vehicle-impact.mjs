@@ -67,13 +67,17 @@ const poly=[quad(8,12,2,18).map(p=>es(...p))]
 const district=()=>south({houses:[],ground:{closed:[]}})
 const nav=district()
 nav.insert(poly,0,16,'house',{})
-const m=one(drive({malmo:{nav},angle:.33}),1,0)
+// Oblique strikes now scrape without cutting. Keep the existing point
+// and pre-impact speed assertions on a near-normal approach instead.
+assert.equal(drive({malmo:{nav},angle:.33}).events.length,0)
+const m=one(drive({malmo:{nav},angle:.05}),1,0)
 assert(abs(m.x-7)<.3&&m.speed>m.closing)
 const city={nav:north({buildings:[],water:[]})}
 Object.assign(city,trafficSpace(city))
 const start={x:S+250,z:S+250,stockholm:city}
 city.nav.box(258,250,2,18,0,0,22)
-const s=one(drive({...start,angle:-.27}),1,0)
+assert.equal(drive({...start,angle:-.27}).events.length,0)
+const s=one(drive({...start,angle:-.05}),1,0)
 assert(abs(s.x-(S+257))<.3)
 console.log('PASS Malmö and Stockholm wall points',m.x,s.x)
 

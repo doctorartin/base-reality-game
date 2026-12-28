@@ -6,9 +6,9 @@ import {launchRoadster,flyRoadster,seriousImpact} from './tesla-stunt.js'
 import {vehicleMargin} from './playable.js'
 import {es} from './malmo/places.js'
 import {touches} from './creator/contract.js'
-import {roadY} from './stockholm/streets.js'
+import {roadY,inside,along} from './stockholm/streets.js'
 import {S} from './stockholm/places.js'
-import {traffic} from './traffic.js'
+import {traffic,streetAt} from './traffic.js'
 import {sound} from './soundscape.js'
 import {doorwayRig,boardingPose} from './boarding.js'
 import {damagedControl,rollWheels} from './tyres.js'
@@ -16,12 +16,12 @@ import { busController, parkBus, busDoor } from './transit.js'
 import { kick,land,bank,transfer,bikeFlight } from './vehicle-air.js'
 import { glassPool, paneState, collapse, foldStop } from './glass.js'
 import { intersects } from './layout.js'
-import { startMotion,clamp } from './chassis.js'
+import { startMotion,clamp,pedal,startSpinout,spinoutStep } from './chassis.js'
 import {cast,bumpPath} from './contacts.js'
 import { channel } from './canal.js'
 import { integrate } from './backend.js'
 import {bodywork} from './bodywork.js'
-import {boxContact,contact,approach,resolveImpact,wallImpact,alignWall,destabilise,settle,openFrame,shock} from './impact.js'
+import {boxContact,contact,approach,trafficVelocity,resolveImpact,wallImpact,wallGlide,wallReach,alignWall,destabilise,settle,openFrame,shock} from './impact.js'
 import { tracks, tilt, rearLights, tailSignal } from './drive-effects.js'
 const {abs,sin,cos,hypot,PI,min,max}=Math
 const duration=.74
@@ -358,7 +358,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
   }
   function enterCanal(){
     mode='water';elapsed=0;marks.stop();v.slide=false
-    v.alt=v.airTime=v.spin=v.nose=v.rollSpeed=0
+    v.alt=v.airTime=v.spin=v.nose=v.rollSpeed=0;v.spinout=null
     notify('In the canal · Reset to return to the station',3200)
   }
   let foot=0,braced=0,fallSide=1,portal
@@ -409,14 +409,14 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       fleet.push(m)
     }
   }
-  function place(m){
+  function place(m,resetting=false,dt=0){
     if(m.boat){
       m.mesh.position.set(m.x,m.basin.y+m.lift,m.z)
       m.mesh.rotation.set(m.roll,m.angle,m.pitch,'YXZ')
       bounds(m,m.x,m.z,m.angle,m.wall)
       return
     }
-    rollWheels(m)
+    if(!resetting&&!m.takenPatrol)rollWheels(m,dt)
     tailSignal(m,m===v&&mode==='driving')
     if(m.bus)return parkBus(m)
     const k=bank(m)
@@ -444,8 +444,10 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       }
     }
   }
-  const roadUsers=traffic(outside,player,place,camera)
+  const roadUsers=traffic(outside,player,place,camera,trafficHit)
   roadUsers.add(attachFleet,boxes)
+  const patrolCars=new Set()
+  let patrolID=0
   let doorway,boarding
   function shut(){
     doorway?.close()
@@ -454,6 +456,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
   let accumulator=0
   function reset(){
     shut();roadUsers.reset();port.reset()
+    for(const m of patrolCars)remove(m)
     outside.malmo?.items?.recall?.()
     outside.malmo?.items?.reset()
     shell.reset();accumulator=impactView=offenceTime=rubTime=rubSound=0
@@ -475,7 +478,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       startMotion(m)
       m.hitTime=0;m.flight=null;m.flat=false;m.noLanding=0;m.docked=m.bike&&!m.kind;m.sync=false;m.slide=false
       m.tumble=null;m.inverted=false
-      place(m)
+      place(m,true)
     }
     for(const b of boxes)if((b.parts||b.impacted)&&b.broken){
       if(!b.members||b.impacted)tilt(b,0)
@@ -494,7 +497,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
   function clearAt(m,x,z,candidates=boxes){
     probe.x=x;probe.z=z
     return supported(x,z)&&(m.place?m.place.clear(x,z):m.stock?outside.stockholm.street(x-S,z-S):outside.malmo?.nav.safe(x,z,0,.39)!==false)&&!personAt(x,z,.66)&&
-      !candidates.some(b=>b!==m.wall&&b.vehicle!==m&&!b.broken&&intersects(probe,b))
+      !candidates.some(b=>b!==m.wall&&b.vehicle!==m&&b.responseUnit!==m&&!b.broken&&intersects(probe,b))
   }
   function route(m,x,z,from=player,candidates=boxes){
     const length=hypot(x-from.x,z-from.z)
@@ -527,7 +530,12 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     return null
   }
   function canBoard(m){
-    if(m.wrecked||m.inverted||m.tumble||m.hitTime>0||loose(m)||m.airTime)return false
+    const patrol=m.kind==='patrol'
+    if(m.wrecked||m.inverted||m.tumble||m.hitTime>0||m.airTime)return false
+    if(patrol){
+      if(!outside.takePatrol||!m.active||m.recoilTime>0||abs(m.speed)>3||
+         abs((player.level||0)-m.level)>.69||hypot(m.x-player.x,m.z-player.z)>=3.4)return false
+    }else if(loose(m))return false
     if(m.boat)return port.canBoard(m)
     if(player.swimming)return false
     if(m.bus)return !!busDoor(m,player,clearAt,route)
@@ -548,7 +556,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     const dx=player.x-m.x,dz=player.z-m.z
     const c=cos(m.angle),s=sin(m.angle)
     if(m.tesla&&(m.locked||hypot(dx,dz)>2.49))return !!demoDoor(m)
-    if(m.pilot){
+    if(m.pilot||patrol){
       const side=Math.sign(dx*s+dz*c)||1
       const x=m.x+2.24*side*s-1.38*c,z=m.z+2.24*side*c+1.38*s
       if(!clearAt(m,x,z))return false
@@ -558,7 +566,11 @@ export function ride(outside, player, notify, crash=()=>false, camera){
   }
   function choose(allowed,bikeOffset,precise=false){
     let best=null,distance=Infinity
-    if(mode==='foot'&&allowed)for(const m of fleet){
+    const response=outside.responseVehicles
+    const count=fleet.length+(response?.length||0)
+    if(mode==='foot'&&allowed)for(let i=0;i<count;i++){
+      const m=i<fleet.length?fleet[i]:response[i-fleet.length]
+      if(i>=fleet.length&&m.kind!=='patrol')continue
       const d=hypot(player.x-m.x,player.z-m.z)
       if(m.bus){
         if(d<11&&canBoard(m)){
@@ -586,9 +598,25 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     if(best!==selected){selected=best}
     return best
   }
-  function enter(bikeOffset){
+  function enter(bikeOffset,city){
     if(mode!=='foot'||!selected||!canBoard(selected)||
        (selected.bike&&bikeOffset&&bikeOffset(selected)===null))return false
+    if(selected.kind==='patrol'){
+      const m=selected,transfer=outside.takePatrol(m)
+      if(!transfer)return false
+      // Keep the pursuit model, paint, glass and accumulated dents. Only
+      // the controller and its collision slices change hands.
+      const {pilot,barriers,ejected}=transfer
+      Object.assign(m,{kind:'police',id:'taken-patrol-'+(++patrolID),response:false,
+        patrolDamage:m.damage,takenPatrol:true,pilot,ejected,spec:null,time:0,seat:.91,
+        stock:!!city?.stock,place:city?.place||null,wall:{x:m.x,z:m.z,h:m.height}})
+      m.mesh.userData.vehicle={bike:false,proxy:m.wall}
+      const parts=[]
+      attachFleet({vehicles:[m]},parts)
+      m.partLists=new Set([boxes,...barriers])
+      for(const list of m.partLists)list.push(...parts)
+      patrolCars.add(m)
+    }
     return board()
   }
   // Choose a clear path on the player's own side. A rack cannot pull
@@ -634,7 +662,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     return true
   }
   function exit(){
-    if(mode!=='driving'||v.airTime||v.stunt||v.tumble)return false
+    if(mode!=='driving'||v.airTime||v.stunt||v.tumble||v.spinout)return false
     if(v.boat){
       target=port.egress(v)
       if(!target)return false
@@ -702,7 +730,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     notify('Exit blocked · Move a little farther')
     return false
   }
-  function collision(m,x,z,a,active){
+  function collision(m,x,z,a,active,ignoreFragments=false){
     const c=cos(a),s=sin(a)
     bounds(m,x,z,a,next)
     if(m.loadItem){
@@ -719,7 +747,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       if(b.vehicle?.flight||b.vehicle?.stunt&&b.vehicle.alt>2.6||b===channel||b.channel||b===m.wall||b.vehicle===m||b.broken||!overlaps(m,next,b,c,s))continue
       if(b.fragment){
         if(active&&!m.bike)shell.kick(b,m)
-        if(active)continue
+        if(active||ignoreFragments)continue
       }
       if((b.vehicle&&!b.vehicle.bus||b.responseUnit)&&!boxContact(m,x,z,a,b))continue
       if(active&&!m.bike&&b.pane&&breakPane(b,m))continue
@@ -835,10 +863,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     }
     return null
   }
-  // Only the occupied car's confirmed hard contacts reach the scene.
-  // The receiving surface query still has to find a matching façade.
-  function buildingImpact(m,hit,q,closing,tangent){
-    if(!outside.buildingImpact||m!==v||mode!=='driving'||m.totaled||m.inverted)return
+  function facadePoint(m,hit,q){
     const {nx:dx,nz:dz}=q,asset=m.place
     let {x,z}=q
     if(hit!==true){
@@ -865,6 +890,14 @@ export function ride(outside, player, notify, crash=()=>false, camera){
         if(!b?.house&&!b?.entryHouse&&b?.type!=='station')return
       }
     }
+    return {x,z}
+  }
+  // Only the occupied car's confirmed hard contacts reach the scene.
+  function buildingImpact(m,hit,q,closing,tangent){
+    if(!outside.buildingImpact||m!==v||mode!=='driving'||m.totaled||m.inverted)return
+    const point=facadePoint(m,hit,q)
+    if(!point)return
+    const {x,z}=point,{nx:dx,nz:dz}=q,asset=m.place
     // Both components come from the pre-response velocity of the car
     // relative to this fixed solid. Recoil has already changed m.vx/vz.
     const event={x,y:ground(m,x,z)+1.15,z,dx,dz,speed:hypot(closing,tangent),closing,car:m,asset}
@@ -874,18 +907,22 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     const d=hypot(x-m.x,z-m.z)||1
     shell.mark(m,{x,z,nx:(x-m.x)/d,nz:(z-m.z)/d},min(6,abs(m.speed)*.26))
   }
-  function react(part,q,total,closing,wallKind){
+  // The heavier car loses less speed but its panel still takes the hit.
+  // Use that lower bound only for sheet metal, never for occupant HP.
+  const panelLoss=(loss,closing)=>closing>=3.2?max(loss,min(6,closing*.66)):loss
+  function react(part,q,total,closing,wallKind,peer=null){
     const {m,loss,torque}=part
     const controlled=m===v&&mode==='driving'
-    const fresh=!m.tumble&&!m.totaled&&(!m.contactTime||total||loss>m.lastLoss*1.6)
+    const fresh=!m.tumble&&!m.totaled&&(!m.contactTime||total||loss>m.lastLoss*1.6||peer&&peer!==m.lastPeer)
     m.speed=m.vx*cos(m.angle)-m.vz*sin(m.angle)
     if(!wallKind&&loss>.18){
       m.skate=.19;m.braking=true;m.brakeTime=.16
       if(controlled&&!m.tumble)m.hitYaw=clamp((m.hitYaw+torque)/2.32)*2.32
       else m.yawRate=clamp((m.yawRate+torque)/4.3)*4.3
     }
-    if(!fresh||loss<1.6)return
-    m.fixed=0;m.lastLoss=loss;m.contactTime=.52
+    const dent=peer?panelLoss(loss,closing):loss
+    if(!fresh||dent<1.6)return
+    m.fixed=0;m.lastLoss=loss;m.contactTime=.52;m.lastPeer=peer
     if(m.loadItem&&loss>2.7&&cargo.allowed(m,m.x,m.z,m.angle))cargo.release(m)
     if(openFrame(m))shock(m,part,controlled)
     m.spring=min(.72,loss*.084)
@@ -893,7 +930,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       crash(m,loss,total)
       if(loss>6)impactView=max(impactView,min(wallKind==='angled'?.32:1,loss/23))
     }
-    const damage=wallKind==='angled'?shell.corner(m,q,loss):shell.mark(m,q,loss,total)
+    const damage=wallKind==='angled'?shell.corner(m,q,loss):shell.mark(m,q,dent,total,!!peer)
     if(!wallKind&&destabilise(m,part,total,closing)){
       stats.airborne++
       if(abs(m.tumble.omega)*2*m.up/13>PI)stats.rolls++
@@ -914,23 +951,60 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     }
     marks.scrape(m,q,tangent)
   }
+  // A moving patrol can be the first body to reach contact. Always
+  // solve in the normal car's frame so both arrival orders share damage,
+  // the Roadster escape check and the same two-body impulse.
+  function patrolHit(unit,car,q){
+    if(car.stunt||car.alt>1.8)return false
+    const reverse={...q,nx:-q.nx,nz:-q.nz}
+    if(approach(unit,car,q).closing<=.002)return false
+    trafficVelocity(car)
+    return !!exchange(car,null,reverse,true,unit.wall)
+  }
+  function trafficHit(m,hit,q){
+    trafficVelocity(m)
+    exchange(m,hit.vehicle||null,q,true,hit)
+  }
+  function recoilPatrol(unit,part,q,closing,hard){
+    const first=!unit.recoilTime||closing>unit.lastClosing*1.6
+    if(first&&hard){
+      shell.mark(unit,q,panelLoss(part.loss,closing),false,true)
+      unit.lastClosing=closing
+      unit.impact(closing)
+    }
+    unit.speed=unit.vx*cos(unit.angle)-unit.vz*sin(unit.angle)
+    unit.yawRate=part.torque
+    unit.recoilTime=min(.85,.26+part.loss*.037)
+  }
   function exchange(m,other,q,rigid,hit=null){
     const unit=hit?.responseUnit
+    const patrol=unit?.kind==='patrol'&&unit.spec?.mass&&!openFrame(m)&&!unit.wrecked?unit:null
+    const peer=other||patrol
+    const pair=peer&&!openFrame(m)&&!openFrame(peer)
     const motion=approach(m,other||unit,q)
     const {closing,tangent}=motion
     const controlled=m===v&&mode==='driving'
+    const wall=controlled&&m.tune&&rigid&&hit&&!other&&!unit&&!openFrame(m)&&!m.tumble&&!m.inverted&&!m.wrecked
     // Yielding props and people have already cleared in collision().
     // Make the last-resort flight decision before transferring momentum.
     if(v?.tesla&&mode==='driving'&&(controlled||other===v)){
       if(v.stunt)return
-      if(rigid&&!m.bike&&!other?.bike&&seriousImpact(motion)&&boost(v.steering||1,closing))
+      if(rigid&&!m.bike&&!other?.bike&&(!wall||!wallGlide(motion))&&seriousImpact(motion)&&boost(v.steering||1,closing))
         return {boosted:true}
     }
     const into=m.vx*q.nx+m.vz*q.nz
-    const wall=controlled&&m.tune&&rigid&&hit&&!other&&!unit&&!openFrame(m)&&!m.tumble&&!m.inverted&&!m.wrecked
-    const force=wall?wallImpact(m,q,motion):resolveImpact(m,other,q,rigid,motion)
+    const force=wall?wallImpact(m,q,motion):resolveImpact(m,peer,q,rigid,motion)
     if(!force)return
     const {total,first,second,kind}=force
+    if(other?.spinout)other.spinout=null
+    // A hit from another vehicle takes control away from a wall pivot.
+    if(m.wallDrive){m.wallDrive=null;m.wheelSlip=0}
+    if(other?.wallDrive){other.wallDrive=null;other.wheelSlip=0}
+    if(other)other.jTurn=null
+    m.jTurn=null
+    if(pair&&m.spinout)m.spinout=null
+    const back=second&&{...q,nx:-q.nx,nz:-q.nz}
+    if(patrol)recoilPatrol(patrol,second,back,closing,closing>=3.2)
     if(kind==='brush'||kind==='scrape'){
       if(abs(tangent)<1.3){
         if(controlled&&closing>.72&&!rubSound){
@@ -941,21 +1015,21 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       else if(other&&other===v)scrape(other,{...q,nx:-q.nx,nz:-q.nz},tangent)
       return force
     }
-    const fresh=!m.contactTime&&!m.tumble
+    const fresh=(!m.contactTime||pair&&m.lastPeer!==peer)&&!m.tumble
     const hard=total||closing>=3.2
-    if(fresh&&hard&&controlled&&unit)unit.impact?.(closing)
-    if(fresh&&!other&&hit&&!m.bike&&!unit&&closing>=(kind==='angled'?7:4.5))
+    if(fresh&&hard&&controlled&&unit&&!patrol)unit.impact?.(closing)
+    if(fresh&&!other&&hit&&!m.bike&&!unit&&!wallGlide(motion)&&closing>=4.5)
       buildingImpact(m,hit,q,closing,tangent)
     if(fresh&&closing>.72){
       if(hard)stats.impacts++
       sound.play(hard?'crash':'metal',m,min(1,.17+closing*.037),max(.71,1.19-closing*.014))
       if(closing>7)sound.play('metal',m,min(.67,closing*.026),.82,.044)
     }
-    react(first,q,total,closing,wall&&kind)
+    react(first,q,total,closing,wall&&kind,pair?peer:null)
     if(wall&&kind==='angled')scrape(m,q,tangent)
-    if(second){
+    if(second&&other){
       if(other.bike&&second.loss>1.3&&(m.bike||rigid))other.docked=false
-      const damage=react(second,{...q,nx:-q.nx,nz:-q.nz},total&&!other.bus,closing)
+      const damage=react(second,back,total&&!other.bus,closing,false,pair?m:null)
       if(damage&&fresh&&hard&&!other.bike&&into>=max(2.4,.33*closing)&&second.loss>=3.2)
         reportCollision(m,hit||{vehicle:other})
     }
@@ -969,6 +1043,140 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     const q=b?{x:p.x+nx*p.w*.5,z:p.z+nz*p.d*.5,nx,nz}:mappedContact(m,p.x,p.z,m.angle)
     if(!q||m.contactTime)return
     return exchange(m,null,q,false,b)
+  }
+  // Measure the façade alone. Traffic behind the bumper and people on
+  // the pavement constrain the escape, but cannot turn a corner into a wall.
+  function cornerProfile(m,hit,q,c,s,side,passing){
+    const rings=q.radius&&!m.stock&&outside.malmo.nav.test(...es(q.probeX,q.probeZ),1.76,.12,q.radius)?.poly
+    const intersects=(ahead,away,measure=true)=>{
+      const x=m.x+c*ahead-s*side*away,z=m.z-s*ahead-c*side*away
+      if(hit!==true)return !!boxContact(m,x,z,m.angle,hit)
+      if(m.place)return packageBlocked(m,x,z,c,s)
+      const r=q.radius,d=m.length*.5-r,u=x+c*d,w=z-s*d,y=ground(m,u,w)
+      // Use the struck polygon for the tangent, including the endpoints
+      // of long edges. The actual escape still tests the live street.
+      if(measure&&rings){
+        const [e,t]=es(u,w)
+        let filled=false
+        for(const ring of rings){
+          if(inside(ring,e,t))filled=!filled
+          for(let i=0,j=ring.length-1;i<ring.length;j=i++)
+            if(along(e,t,ring[i],ring[j])<r*r)return true
+        }
+        return filled
+      }
+      return m.stock?outside.stockholm.nav.solid(u-S,w-S,y+1.79,y+.12,r):
+        outside.malmo.nav.solid(u,w,y+1.76,y+.12,r)
+    }
+    // Extrapolate the new face back to the impact. A continuous wall
+    // closes in proportion to travel, even on a diagonal approach. A
+    // projecting corner has a positive step in addition to that slope.
+    // Keep tracking the final centimetres of a confirmed lip. A new
+    // contact still needs a distinct step to rule out continuous walls.
+    const minStep=passing?0:.065
+    const near=intersects(1,minStep)?1:.42
+    if(near<1&&!intersects(near,minStep))return null
+    function overlap(along,limit){
+      if(intersects(along,limit))return Infinity
+      let lo=0
+      for(let i=0;i<8;i++){
+        const mid=(lo+limit)*.5
+        if(intersects(along,mid))lo=mid
+        else limit=mid
+      }
+      return limit
+    }
+    const a=overlap(near,2.1)
+    if(!Number.isFinite(a))return null
+    // Measure the tangent beyond the rounded corner of the leading disc.
+    const mid=overlap(2,3.2)
+    if(!Number.isFinite(mid))return null
+    const slope=max(0,overlap(3,4)-mid)
+    const lip=max(a-near*slope,mid-2*slope)
+    // At speed the last clear pose can be a fraction of a metre short.
+    // A front-facing contact followed by a shallow side face identifies
+    // the return even then. A continuous face has the same normal at both.
+    const depth=lip>-.18&&slope>.12&&q.nx*c-q.nz*s>.84?max(.08,lip):lip
+    if(depth<(passing?-.04:.056)||depth>m.width*.78||slope>.76)return null
+    const bend=slope<.025?0:side*Math.atan(slope)
+    return {side,depth:max(0,depth),bend,intersects}
+  }
+  function clippedCorner(m,hit,q,h){
+    if(m!==v||mode!=='driving'||!m.tune||m.tesla||openFrame(m)||m.wrecked||m.tumble||
+       m.inverted||m.spinout||m.speed<=.001||hit.vehicle||hit.responseUnit)return false
+    const c=cos(m.angle),s=sin(m.angle),dx=q.x-m.x,dz=q.z-m.z
+    const flank=dx*s+dz*c
+    // At a step, the mapped normal can still point squarely sideways.
+    // Use the actual leading disc to distinguish it from a door scrape.
+    const front=q.radius?(q.probeX-m.x)*c-(q.probeZ-m.z)*s+q.radius:dx*c-dz*s
+    if(front<m.length*.39||!facadePoint(m,hit,q))return false
+    // A lip correction keeps grip (unlike a wall skid). Don't trigger
+    // another impact if the driver accelerates while still rounding it.
+    const passing=m.wallSlide>0&&!m.skate
+    // A flat front contact may be centred even when only one corner is
+    // caught. Check the other side before accepting a square stop.
+    const first=Math.sign(flank)||1
+    const profile=cornerProfile(m,hit,q,c,s,first,passing)||
+      (q.nx*c-q.nz*s>.5&&cornerProfile(m,hit,q,c,s,-first,passing))
+    if(!profile)return false
+    const {side,depth,bend}=profile,speed=m.speed
+    const u=cos(m.angle+bend),w=sin(m.angle+bend)
+    // Slide across the bumper first, so a car close behind needn't back
+    // up. If the rounded nose still catches, test a slightly wider recoil.
+    function room(kickAngle){
+      const rx=sin(kickAngle)*side,rz=cos(kickAngle)*side
+      // Check the nose between the two clearance samples as well. A
+      // narrow return can occupy just part of the first metre of travel.
+      const ca=cos(kickAngle-m.angle),sa=-side*sin(kickAngle-m.angle)
+      for(let d=.025;d<depth+.35;d+=d<.25?.025:.05)if(profile.intersects(sa*d,ca*d,false))return false
+      const blocked=(along,out,turn=0)=>collision(m,m.x+u*along-rx*out,
+        m.z-w*along-rz*out,m.angle-side*turn,false)
+      for(const d of [.25,.8,1.35,1.9])if(blocked(0,d))return false
+      if(blocked(1.2,3.3,1.2)||blocked(4,4.2,2))return false
+      profile.kickAngle=kickAngle
+      return true
+    }
+    // At road speed recoil a little as well as sliding sideways. When
+    // boxed in from behind keep the straight sideways escape available.
+    const kmh=speed*3.6+1e-8 // Roundoff at an exact pedal setpoint.
+    const rebound=side*max(min(.17,speed*.006),depth<.2?abs(bend):0)
+    if(!passing&&kmh>=50&&(room(m.angle+rebound)||room(m.angle)||room(m.angle+side*max(.26,abs(bend)+.025)))){
+      profile.turns=kmh>=125?3:kmh>=85?2:1
+      startSpinout(m,side,streetAt(outside,m.x,m.z),profile)
+      const loss=min(13,speed*.45)
+      stats.impacts++
+      sound.play('crash',m,min(1,.38+loss*.042),.94)
+      const offset=side*m.width*.5
+      const corner={x:m.x+c*m.length*.5+s*offset,z:m.z-s*m.length*.5+c*offset}
+      react({m,loss,torque:0},corner,false,loss,'angled')
+    }else{
+      // Move only far enough to clear the lip. Try to make forward
+      // progress on every step, even with a light touch on the pedal.
+      const step=h*min(9,1.8+depth*2.7+speed*.45)
+      const out=side*(depth<step+.02?depth+.012:step)
+      const yaw=side*min(abs(bend),h*2.7)
+      function slip(run,turn,rx=w,rz=u){
+        const x=m.x+u*run-rx*out,z=m.z-w*run-rz*out
+        if(collision(m,x,z,m.angle+turn,false))return false
+        m.x=x;m.z=z;m.angle+=turn
+        m.hitYaw=(bend-turn)*4.3
+        return true
+      }
+      // Tight rear clearance may allow only a half step. A projecting
+      // edge across the nose can instead require a few cm of recoil.
+      if(!slip(speed*h,yaw)&&!slip(0,yaw)&&!slip(0,0,s,c)&&
+         !slip(0,0,s*.5,c*.5)&&!slip(-abs(out)*.35,0))return false
+      // A single small speed loss, then grip along the outgoing face.
+      // Carrying lateral velocity here would push the car across the lane.
+      if(!passing)m.speed*=.97
+      m.vx=cos(m.angle)*m.speed;m.vz=-sin(m.angle)*m.speed
+      // At walking pace the rounded nose can briefly lose contact.
+      m.wallSlide=max(.18,min(1.5,.45/speed))
+      m.skate=m.wallEase=m.skid=m.turn=m.slip=m.brakeSlide=0
+      m.slide=false
+    }
+    scrape(m,q,-side*speed)
+    return true
   }
   function smash(m,hit,x,z,a,h){
     const other=hit.vehicle||null
@@ -990,6 +1198,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       }else{m.vx=m.vz=m.speed=0}
       return
     }
+    if(clippedCorner(m,hit,q,h))return
     const small=!other&&!hit.responseUnit&&!hit.rail&&!hit.pier&&hit.w<1.1&&hit.d<1.1
     const force=exchange(m,other,q,!small&&!hit.parts&&!hit.pane,hit)
     if(force?.boosted)return force
@@ -1041,11 +1250,17 @@ export function ride(outside, player, notify, crash=()=>false, camera){
         else m.yawRate*=-.2
         // A kinematic responder advances in its own update. If this
         // tick's move is blocked, retain our solved speed relative to it.
-        if(!hit.responseUnit&&(!force||q.nx*m.vx+q.nz*m.vz>-.5))m.vx=m.vz=0
+        if(!hit.responseUnit&&!force?.second&&(!force||q.nx*m.vx+q.nz*m.vz>-.5))m.vx=m.vz=0
       }
     }
     m.speed=m.vx*cos(m.angle)-m.vz*sin(m.angle)
     m.skid=0;m.slide=false
+    // A frontal crash still happens once. Only a driveable car pressing
+    // its nose against a confirmed building can power out of the stop.
+    if(force?.wall&&!force.glide&&!m.totaled&&!m.wrecked&&
+       c*q.nx-s*q.nz>.94&&facadePoint(m,hit,q)){
+      m.wallDrive={nx:q.nx,nz:q.nz,radius:q.radius,surface:hit,time:0,ready:.14,dir:0,speed:0}
+    }
     return force
   }
   // With the wheels off the ground the player can't steer, brake or exit.
@@ -1110,6 +1325,76 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     if(!launchRoadster(v,landingClear,airClear,side,impact))return false
     stats.airborne++;stats.rolls++
     v.sync=false;marks.stop();place(v)
+    return true
+  }
+  // A stopped car can drive along the face while the tail swings into
+  // free space. Retain the usual throttle ramp and actual collision hull.
+  function pushWall(m,h,steer,throttle){
+    const f=m.wallDrive,{nx,nz}=f
+    const probe=(x,z,a)=>collision(m,x,z,a,false,true)
+    if(throttle<=.015||!m.tune||m.wrecked||m.spinout||
+       probe(m.x+nx*.12,m.z+nz*.12,m.angle)!==f.surface)return false
+    const side=sin(m.angle)*nx+cos(m.angle)*nz
+    const nose=cos(m.angle)*nx-sin(m.angle)*nz
+    const tilt=Math.atan2(side,nose),reach=wallReach(m,f,m.angle)
+    const power=Math.sqrt(throttle)*(1-(m.wear?.power||0))
+    f.time+=h
+    const torque=min(1,f.time*8)*power
+    const acceleration=pedal(m,throttle,h)
+    m.skid=torque*min(1,max(0,nose*2.7))
+    m.wheelSlip=13*m.skid
+    m.slide=m.skid>.15
+    m.turn=m.steering=m.hitYaw=m.wallEase=m.wallSlide=m.skate=0
+    m.rate+=h*((-.018*torque-m.pitch)*65-m.rate*11)
+    m.pitch+=h*m.rate
+    m.bank+=h*(-m.roll*84-m.bank*12)
+    m.roll+=h*m.bank
+    // A brief wheelspin leaves time to choose a direction. Prefer a
+    // deliberate steer, then the natural approach angle and the clearer side.
+    if(f.time<f.ready)return true
+    if(!f.dir){
+      const preferred=abs(steer)>.1?-Math.sign(steer):abs(side)>.022?Math.sign(side):-1
+      function clear(dir){
+        for(const t of [.24,.54,.82,1]){
+          const a=m.angle+(dir*PI/2-tilt)*t,d=reach-wallReach(m,f,a)-.06
+          const travel=dir*t*(3.72-t*1.4)
+          if(probe(m.x+nx*d+nz*travel,m.z+nz*d-nx*travel,a))return false
+        }
+        return true
+      }
+      if(clear(preferred))f.dir=preferred
+      else if(clear(-preferred))f.dir=-preferred
+      else{f.ready=f.time+.13;return true}
+    }
+    const gap=PI/2-f.dir*tilt
+    if(gap<.019)return false
+    const rate=(1+1.6*power)*min(1,(f.time-f.ready)*5,gap*4)
+    const a=m.angle+f.dir*min(gap,h*rate)
+    f.speed=min(m.requested,f.speed+h*max(0,acceleration)*(.25+.75*abs(side)))
+    const travel=f.dir*h*f.speed
+    // Carry only the tangent. Adjust by millimetres as the map normal
+    // changes. Never force a pose into another solid.
+    let d=reach-wallReach(m,f,a)
+    if(!probe(m.x+nx*.026,m.z+nz*.026,m.angle))d+=min(.009,h*.64)
+    let x=m.x+nz*travel,z=m.z-nx*travel
+    if(probe(x+nx*d,z+nz*d,a)){
+      d-=.012
+      if(probe(x+nx*d,z+nz*d,a)){
+        // A second wall may limit the tail swing. Roll the pivot along
+        // the first wall just enough to clear, testing every small step.
+        const slide=f.dir*min(5.5*h,abs(a-m.angle)*m.length*.55)
+        x+=nz*slide;z-=nx*slide
+        if(probe(x+nx*d,z+nz*d,a)){
+          m.speed=m.vx=m.vz=f.speed=0
+          f.dir=0;f.ready=f.time+.13
+          return true
+        }
+      }
+    }
+    m.x=x+nx*d;m.z=z+nz*d;m.angle=a
+    m.vx=nz*f.speed*f.dir;m.vz=-nx*f.speed*f.dir
+    m.speed=m.vx*cos(a)-m.vz*sin(a)
+    if(f.speed>1.3)scrape(m,contact(m,nx,nz),-f.dir*f.speed)
     return true
   }
   function step(h,steer,throttle){
@@ -1183,7 +1468,13 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     const old=v.angle,was=v.slide
     const road=v.place||v.stock||outside.malmo||asphalt(v,v.x,v.z)
     ;[steer,throttle]=damagedControl(v,steer,throttle)
-    integrate(v,steer,throttle,h,road?1:.68)
+    if(v.wallDrive){
+      if(pushWall(v,h,steer,throttle))return finishStep(h,was)
+      v.wallDrive=null;v.wheelSlip=0
+    }
+    const spinning=v.spinout
+    if(spinning)spinoutStep(v,h)
+    else integrate(v,steer,throttle,h,road?1:.68)
     const x=v.x+v.vx*h,z=v.z+v.vz*h
     // A geographic cutoff is never a stunt ramp, fatal crash, or broken
     // object. Brake here before running any destructive contact test.
@@ -1194,9 +1485,10 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     const hit=sweep(v,x,z,v.angle,old)||collision(v,x,z,v.angle,true)
     if(hit){
       const speed=abs(v.speed),direction=Math.sign(v.speed),attempt=v.angle
-      v.angle=old;v.sync=false
+      v.angle=old;v.sync=false;v.jTurn=null
       const person=v.bike&&!hit.w&&hit!==true
       const force=person?null:smash(v,hit,x,z,attempt,h)
+      if(spinning)v.spinout=null
       if(force?.boosted)return
       marks.stop()
       if(v.bike){
@@ -1223,13 +1515,33 @@ export function ride(outside, player, notify, crash=()=>false, camera){
           return
         }
       }
-    }else{v.x=x;v.z=z}
+    }else{
+      v.x=x;v.z=z
+      // A steep scrape can leave a few millimetres of daylight while
+      // the nose is still pointing into the wall. Finish the turn under
+      // the existing momentum, checking clearance on every physics step.
+      if(v.wallEase>0&&v.wallNormal&&abs(steer)<.15&&!spinning){
+        const q=v.wallNormal,{angle,offset}=alignWall(v,q,v.angle,h)
+        const u=x+q.nx*offset,w=z+q.nz*offset
+        if(abs(angle-v.angle)>.0001&&!collision(v,u,w,angle,false)){
+          v.angle=angle;v.x=u;v.z=w
+          v.speed=v.vx*cos(angle)-v.vz*sin(angle)
+          const b=collision(v,u+q.nx*.03,w+q.nz*.03,angle,false)
+          if(b&&!b.vehicle&&!b.responseUnit) {
+            scrape(v,contact(v,q.nx,q.nz),v.vz*q.nx-v.vx*q.nz)
+          }
+        }
+      }
+    }
+    finishStep(h,was)
+  }
+  function finishStep(h,was){
     if(inWater(v.x,v.z))enterCanal()
     if(v.bike)player.stride+=v.speed*h*1.35
     const height=grade(v,v.x,v.z)
     v.spring+=h*((height-v.lift)*150-16*v.spring)
     v.lift+=v.spring*h
-    place(v)
+    place(v,false,h)
     if(!was&&v.slide)stats.slides++
     marks.add(v)
     stats.marks=marks.count;stats.wheels=v.wheels||0
@@ -1323,6 +1635,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
   }
   function update(dt,steer,throttle){
     roadUsers.update(dt,v,selected)
+    for(const m of patrolCars)m.step(dt,m.speed,0,m.wrecked?1:m.patrolDamage,m.wheelSlip)
     // The usual 90 Hz clock. Subdivide only fast motion, including the
     // other body when the driver has bailed or either car is in flight.
     const h=1/90
@@ -1435,6 +1748,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
         shut();player.pace=0
         if(entering){
           roadUsers.eject(v)
+          if(v.ejected){v.ejected();v.ejected=null}
           mode='driving';place(v);player.x=v.x;player.z=v.z;player.g.visible=false
         }else{mode='foot';v=null;player.g.visible=true}
       }
@@ -1528,6 +1842,12 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       m.lights.geometry.dispose();m.lights.material.dispose();m.lights.dispose()
     }
     for(const rim of m.rims||[])rim.node.geometry.dispose()
+    if(patrolCars.delete(m)){
+      m.pilot=m.ejected=null
+      // Geometry, shade and beacon materials are shared by all patrols.
+      m.mesh.getObjectByName('patrol body').material.dispose()
+      for(const node of m.mesh.children)if(node.isInstancedMesh&&node!==m.lights)node.dispose()
+    }
     m.mesh.removeFromParent()
     return true
   }
@@ -1590,6 +1910,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       }else return
       refreshShadow()
     },
+    patrolHit,resetPatrol:unit=>shell.restore(unit),
     onApron:(x,z)=>!!apron?.(x,z),
     rollPast(p,roll,side){
       // Same traced landing and airborne pose as a car contact. Cancel
@@ -1617,7 +1938,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     get active(){return mode!=='foot'},get driving(){return mode==='driving'},
     get speed(){return v?hypot(v.vx,v.vz):0},
     get impact(){return impactView},
-    get coasting(){return !!(v?.tumble||v?.totaled||v?.inverted||v?.stunt)},
+    get coasting(){return !!(v?.tumble||v?.totaled||v?.inverted||v?.stunt||v?.spinout)},
     get level(){return mode==='water'?v.lift:v?.alt||0},get phase(){return mode},get riderFall(){return mode==='tumble'?elapsed/1.32:null},get bike(){return v?.bike},get blend(){return blend},
     get yaw(){
       if(v?.tesla&&v.locked){
@@ -1627,8 +1948,9 @@ export function ride(outside, player, notify, crash=()=>false, camera){
         return v.angle+(arrival.side<0?PI:0)+(v.stock?1.19:clearPost?1.22:1.04)
       }
       if(v.tumble)return v.tumble.impactYaw-PI/2+look
+      if(v.spinout)return v.spinout.angle-PI/2+look
       const lateral=v.vx*sin(v.angle)+v.vz*cos(v.angle)
-      const lag=v.speed>3?Math.atan2(lateral,v.speed)*.67:0
+      const lag=!v.jTurn&&v.speed>3?Math.atan2(lateral,v.speed)*.67:0
       return v.angle-lag-PI/2+look
     },get pitch(){return pitch},
     look(dx,dy){look-=dx*.018;pitch=clamp((pitch-dy*.005)/.34)*.34;hold=1.2},

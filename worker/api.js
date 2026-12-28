@@ -47,7 +47,7 @@ export async function api(request,env,{owner,areas,stock,cover,atlas}){
  const list=async()=>rows(listed+" ORDER BY p.created DESC")
  const data=async()=>JSON.parse(new TextDecoder().decode(await bounded(request.body,2048)))
  if(path.startsWith('play/'))return playApi(request,{assets:atlas,q,rows,uid,profile,visitor,now,event,id,write,path,digest})
- if(path.startsWith('creator/'))return creatorApi(request,{assets:atlas,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path})
+ if(path.startsWith('creator/'))return creatorApi(request,{batch:items=>env.DB.batch(items),digest,assets:atlas,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path})
  if(path==='world'&&!write)return json({signed:!!uid,account:uid?request.headers.get('oai-authenticated-user-email')||'Account '+uid.slice(0,8):null,admin,profile:await profile(),places:await rows(listed+" WHERE p.status!='removed' ORDER BY p.created DESC"),stockDisabled:!!(await q('SELECT id FROM places WHERE id=?',post).first())})
  if(path==='file'&&!write){
    const place=await q("SELECT file FROM places WHERE id=? AND status!='removed'",id).first()

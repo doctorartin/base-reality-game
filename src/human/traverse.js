@@ -3,6 +3,7 @@
 // path, duration, cancellation and landing. Never move a collision proxy.
 import {MathUtils as M,Vector3} from 'three'
 import {hold} from './contact.js'
+import {solveLeg} from '../pedestrian-study.js'
 const {abs,min,max,cos,sin,PI,hypot}=Math
 const {lerp:mix,smoothstep:fade}=M
 const wrist=new Vector3()
@@ -88,5 +89,34 @@ export function ascend(p,t,down,anchor){
    l.knee.rotation.x+=(1.1-.27*stride*l.s)*load
    if(l.foot)l.foot.rotation.x-=.41*load
    if(upper)l.elbow.localToWorld(anchor.set(0,-.309,.025))
+ }
+}
+
+// Keep the stride and ankle contacts of the roaming rig as the hips sink.
+// A tighter arm swing and forward fold tuck the shoulders under the rim.
+export function crouchPose(p,transfer=0){
+ const k=fade(p.crouch,0,1),q=p.nwSteps,sc=p.body.scale.y
+ const brace=sin(PI*transfer)
+ const phase=sin(p.stride*1.63)*p.pace+sin(2*PI*transfer)*brace
+ const drop=.422+.017*abs(phase)
+ p.nwPose=true
+ p.body.position.y=mix(p.body.position.y,-drop,k)
+ p.body.position.z-=.18*k
+ p.trunk.rotation.x=mix(p.trunk.rotation.x,.81+.037*phase,k)
+ p.trunk.rotation.y*=1-.56*k
+ for(let i=0;i<p.limbs.length;i++){
+   const l=p.limbs[i],f=q?.feet[i],beat=phase*l.s
+   const weight=f?1:k
+   const ahead=f?f.ahead+.18*k:beat*.19+.18
+   const lift=f?.sole??.074+brace*(.07+.056*beat)
+   const leg=solveLeg(ahead,.91-((f?-p.body.position.y:drop)+lift)/sc,f?.banking||0)
+   l.hip.rotation.set(mix(l.hip.rotation.x,leg.hip,weight),l.hip.rotation.y*(1-k),mix(l.hip.rotation.z,l.s*.09,k))
+   l.knee.rotation.x=mix(l.knee.rotation.x,leg.knee,weight)
+   if(l.foot)l.foot.rotation.x=mix(l.foot.rotation.x,leg.ankle,weight)
+   if(!p.heldArcade){
+     l.arm.rotation.x=mix(l.arm.rotation.x,.79+.2*beat-.68*brace,k)
+     l.arm.rotation.z=mix(l.arm.rotation.z,l.s*.075,k)
+     l.elbow.rotation.x=mix(l.elbow.rotation.x,-1.23-.13*beat,k)
+   }
  }
 }

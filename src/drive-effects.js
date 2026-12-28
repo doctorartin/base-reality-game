@@ -46,27 +46,37 @@ export function tracks(scene,ground){
       if(!m.slide||m.bike||m.tumble||m.airTime||m.inverted||m.wrecked)return stop()
       const c=cos(m.angle),s=sin(m.angle),x=m.x-c*1.39,z=m.z+s*1.39,y=ground(m,x,z)
       if(lastX!==undefined){
-        if(Math.hypot(x-lastX,z-lastZ)<.32)return
-        const emit=t-lastSmoke>.103-.071*m.skid
+        // A spinning car can pivot about the rear axle. The two tyres
+        // are still tracing arcs while their midpoint barely moves.
+        const arc=m.spinout?1.58*abs(sin((m.angle-lastYaw)*.5)):0
+        // A powered rear axle can smoke without travelling far enough
+        // for another skid mark. Limit births by time even at 90 Hz.
+        const trace=Math.hypot(x-lastX,z-lastZ)+arc>=.32
+        const emit=t-lastSmoke>(m.wheelSlip?.055:.103-.071*m.skid)
+        if(!trace&&!(m.wheelSlip&&emit))return
         if(emit)lastSmoke=t
         for(const side of [-.79,.79]){
+          if(m.tyres?.has(side>0?1:0))continue
           const x0=lastX+side*sin(lastYaw),z0=lastZ+side*cos(lastYaw)
           const u=x+side*s,v=z+side*c,dx=u-x0,dz=v-z0
           const length=Math.hypot(dx,dz)
           if(length>1.3)continue
-          stamp.position.set(x0+dx*.5,(y+lastY)*.5+.023,z0+dz*.5)
-          stamp.scale.set(.78+.36*m.skid,length+.026,1)
-          stamp.rotation.set(-PI/2+Math.atan2(y-lastY,length),Math.atan2(-dx,-dz),0,'YXZ')
-          stamp.updateMatrix()
-          const slot=written++%capacity
-          mesh.setMatrixAt(slot,stamp.matrix)
-          Object.assign(patches[slot],{x:u,z:v,t,live:true})
+          if(trace){
+            stamp.position.set(x0+dx*.5,(y+lastY)*.5+.023,z0+dz*.5)
+            stamp.scale.set(.78+.36*m.skid,length+.026,1)
+            stamp.rotation.set(-PI/2+Math.atan2(y-lastY,length),Math.atan2(-dx,-dz),0,'YXZ')
+            stamp.updateMatrix()
+            const slot=written++%capacity
+            mesh.setMatrixAt(slot,stamp.matrix)
+            Object.assign(patches[slot],{x:u,z:v,t,live:true})
+          }
           if(emit){
             const life=.51+.51*m.skid
             Object.assign(puffs[cursor++%puffs.length],{x:u,z:v,y,ttl:life,life,
               power:m.skid,dx:.13*m.vx+side*s*1.46,dz:.13*m.vz+side*c*1.46})
           }
         }
+        if(!trace)return
         mesh.count=min(written,capacity)
         mesh.visible=true;mesh.instanceMatrix.needsUpdate=true
       }
@@ -262,7 +272,7 @@ const red=new T.Color(0xff3529),dim=new T.Color(0x9c0e0b)
 export function tailSignal(m,active){
   const l=m.lights
   if(!l)return
-  l.visible=!m.wrecked&&(active||!!(m.pilot&&m.braking))&&!(m.wear?.zones.rear>.45)
+  l.visible=!m.wrecked&&(active||!!(m.pilot&&m.braking))&&!(m.wear?.zones.rear>.45||m.wear?.crush?.rear)
   if(!l.visible)return
   l.count=m.speed<-.16?4:2
   if(m.braking!==l.userData.stop){

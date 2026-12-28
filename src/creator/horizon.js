@@ -202,6 +202,6 @@ export function horizon(parent,mats,site,pkg,sun,surround){
     return abs(atan2(sin(atan2(-u,-v)-yaw),cos(atan2(-u,-v)-yaw)))<=fov/2+half
   }).map(q=>({id:q.id,reason:q.reason||'in bearing, occlusion unverified'}))
   context([])
-  return {context,report,bearings}
+  return {context,report,bearings,show:visible=>{backdrop.visible=visible}}
 }
 const portalHeight=p=>p.kind==='square'?-.054:-.062

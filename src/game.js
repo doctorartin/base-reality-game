@@ -24,6 +24,8 @@ import {propPlay} from './prop-play.js'
 import {downpipes} from './downpipes.js'
 import {terrain} from './terrain.js'
 import {vaulting} from './vault.js'
+import {squeeze,footStep,occupied,vehicleStep,sillStep} from './traversal.js'
+import {crouchPose} from './human/traverse.js'
 import {runningLedge} from './ledges.js'
 import {grapple} from './grapple.js'
 import {bindCommunity,controlsUsed,event,entryPlan,journey,sharingLoop,shared,escapeTest} from './community.js'
@@ -153,7 +155,7 @@ async function start() {
     player = actor(outside.scene, 0, -6, 10, Math.PI - 0.57)
   const localLight=stationWeather(outside);localLight(player)
   const account=requested?null:bindCommunity(player)
-  const created=sharedMap(outside,player,identify,bindStreet)
+  const created=sharedMap(outside,player,identify,bindStreet,()=>vehicle.occupied?.place)
   let creatorTarget=null,enteringPlace=false
   const dogWalker=outside.people.find(p=>p.studyBag&&p.head)
   const dog=dogWalker&&createDog(dogWalker,outside.scene)
@@ -180,8 +182,8 @@ async function start() {
   // A clean private start with temporary gear cannot earn, share or
   // modify an account. Regular course starts always use the real ledger.
   const rehearsal=privatePlay&&!requested&&!location.hash&&
-    /^\?try=(equipment|cafe|arms|dealer|sports|cart|football|bench|tools|grapple|carry|range|splash|throw|utility|grip|scope|driver|patrol|convoy)$/.exec(location.search)?.[1]
-  const streetTrial=['driver','patrol','convoy'].includes(rehearsal)
+    /^\?try=(equipment|cafe|arms|dealer|sports|cart|football|bench|tools|grapple|carry|range|splash|throw|utility|grip|scope|driver|patrol|chase|takeover|convoy)$/.exec(location.search)?.[1]
+  const streetTrial=['driver','patrol','chase','takeover','convoy'].includes(rehearsal)
   const practice=classic||escapeTest||params.has('draft')||location.origin==='https://draft.invalid'||
     privatePlay&&['try','drive','rooms','playtest','study'].some(k=>params.has(k))
   const activity=progression({api:gameApi,balance,props,notify,update:updateStats,practice,
@@ -206,7 +208,7 @@ async function start() {
   function leaveRoof(){
     gesture.reset()
     hook.reset()
-    vault.reset();lowerStep.reset();drains.reset()
+    vault.reset();lowerStep.reset();drains.reset();player.crouch=0
     roof.reset()
     deck.show(null)
     high=trip=oldRoom=falling=null
@@ -449,7 +451,7 @@ async function start() {
   canvas.addEventListener('webglcontextrestored', () => { restoreSun = true;map.invalidate() })
   // Sole samples are visual only. The existing navigation and collision
   // code still owns the single supported level and the movement trajectory.
-  player.shoeFloor=(x,z,h)=>inside?h:homes.inside?homes.inside.live.shoeFloor(x,z,h):stockActive?stockholmFloor(x,z,h):
+  player.shoeFloor=(x,z,h)=>high?.car?high.sole(x,z):inside?h:homes.inside?homes.inside.live.shoeFloor(x,z,h):stockActive?stockholmFloor(x,z,h):
     malmo?.nav.ground(x,z)??Math.max(stairs(x,z),groundMesh.height(x,z,h+.225))
   const startPatrol=outside.people.length
   const patrol=patrols(outside,player)
@@ -462,7 +464,7 @@ async function start() {
   let armor=0
   const compass=radar(map,player,outside.people)
   function receiveHit(attacker,bullet=false,arcade=false,ownTrace=false){
-    if(hp<=0)return null
+    if(hp<=0||dispatch.recovering)return null
     if(attacker)compass.warn(attacker)
     if(bullet&&!dodge.fire(attacker,arcade,!!attacker?.armsDealer,ownTrace))return null
     const loss=arcade?(bullet?10:5):20
@@ -574,7 +576,7 @@ async function start() {
     return edit
   }
   let homeAction=null,gearTarget=null,walkLine=null
-  function lineFloor(x,z,top){
+  function lineFloor(x,z,top,own){
     const custom=created.clear(x,z)
     const feet=custom!=null?0:stockActive?stockholmFloor(x,z,0):malmo?.nav.ground(x,z)??
       Math.max(stairs(x,z),onBlock(x,z)?groundMesh.height(x,z,.24):0)
@@ -582,7 +584,7 @@ async function start() {
     if(!(custom??(stockActive?north.safe(x,z,feet):malmo?.nav.safe(x,z,feet,.35)??onBlock(x,z))))return null
     if(!stockActive&&!created.remote&&onBlock(x,z)&&groundMesh.solid(x,z,feet,.26,false,top-feet+1.62))return null
     if(outside.people.some(q=>q.g.visible&&Math.abs(q.level-feet)<1&&Math.hypot(q.x-x,q.z-z)<.64))return null
-    if(outside.fleet.some(q=>!q.retired&&q.mesh?.visible&&Math.hypot(q.x-x,q.z-z)<1.6))return null
+    if(outside.fleet.some(q=>q!==own&&!q.retired&&q.mesh?.visible&&Math.hypot(q.x-x,q.z-z)<1.6))return null
     return feet
   }
   const gear=equipment({outside,player,pavements,balance,props,seat,vehicle,toys,camera,notify,perform,vistaFX,
@@ -851,12 +853,13 @@ async function start() {
   })
   const propUse=op=>['sit','polish','spin','fruit','clean','locate'].includes(op.id)
   function access(m){
+    if(m.kind==='patrol')return action('board','Take police car',-1)
     if(m.tesla&&m.locked)return action('tryDoor','Try door')
     return action('board',m.tesla?'Drive Tesla':boardName[m.kind]||
       (m.bike?'Ride bike':m.bus?'Board bus':'Enter car'),m.pilot?-1:0)
   }
   function boardVehicle(m){
-    if(!m||!vehicle.enter(bikeOffset))return
+    if(!m||!vehicle.enter(bikeOffset,{stock:stockActive,place:created.current}))return
     if(m.pilot){outside.onOffence?.('theft',m);balance.social(false);updateStats()}
     if(m.pilot?.guest)notify(names[m.pilot.guest]+' · Midnight electric',2600)
     if(!m.tesla||!m.locked)event('drive')
@@ -1046,10 +1049,10 @@ async function start() {
       if(aim&&!aim.building&&!pointed&&!p.mouse){aim=null;targets(0)}
     }
   }
-  function flick(x,y){
+  function flick(x,y,axis){
     if(inside||high||roof.active||player.swimming||vehicle.active||rail?.active||gear.occupied||vault.active||lowerStep.active||
       gesture.active||seat.active||balance.picking||trip||drains.moving||player.action||!hp||!dodge.alert)return false
-    if(!dodge.begin(x,y,displayYaw))return false
+    if(!dodge.begin(x,y,axis==null?displayYaw:-axis))return false
     order=null;lens=0;health.discover('dodge');journey.action('dodge');sound.play('roll');return true
   }
   const input = controls(canvas, {
@@ -1063,11 +1066,13 @@ async function start() {
       driver.face = driver.heading = Math.PI - player.angle
       driver.pitch = 0.074 - pitch
       driver.scoped=!!lens
+      driver.inspecting=!!inspect
       driver.precision = (input.precise&&!lens?.69:1)/zoomScale()
       driver.sensitivity = +el('sense').value / 100
     },
     steer(driver) {
       driver.scoped=!!lens
+      driver.inspecting=!!inspect
       driver.precision = (input.precise&&!lens?.69:1)/zoomScale()
       driver.sensitivity = +el('sense').value / 100
       displayYaw = yaw = -driver.yaw
@@ -1538,17 +1543,40 @@ async function start() {
       }
       return
     }
+    if(rehearsal==='chase'||rehearsal==='takeover'){
+      // An on-foot start along the pavement for the private pursuit test.
+      const yaw=rehearsal==='takeover'?0:-Math.PI/2
+      driveStop={x:-6,z:11.8,pitch:.12,yaw,angle:yaw+Math.PI}
+      placeOpening(driveStop)
+      return
+    }
     const route=streetTrial?'sport':document.body.dataset.creatorPreview!==undefined&&!location.hash&&
-      /^\?drive=(sport|ev|petrol|impact|contact|bus|wall|compact|estate|police|van|truck|motorcycle|scooter|forklift|speedboat|jetski)(?:&feel=(?:short|sport|long))?$/.exec(location.search)?.[1]
+      /^\?drive=(sport|ev|petrol|impact|rear|turn|contact|bus|wall|ledge|compact|estate|police|van|truck|motorcycle|scooter|forklift|speedboat|jetski)(?:&feel=(?:short|sport|long))?$/.exec(location.search)?.[1]
     if(!route||stockActive||!malmo||created.current)return
-    if(!['sport','ev','petrol','impact','contact','bus','wall'].includes(route)){
-      driveStop=startPoint(vehicle,outside,route,safeStep)
+    if(!['sport','ev','petrol','impact','rear','turn','contact','bus','wall'].includes(route)){
+      // Private start on the approach to a real step between two façades.
+      // From the parked compact the player supplies all steering and speed.
+      if(route==='ledge'){
+        const car=outside.fleet.find(m=>m.kind==='compact'&&!m.stock&&!m.place&&!m.lane)
+        if(!car)return
+        Object.assign(car.home,{x:130.959261,z:-8.8446,angle:1.501912722})
+        vehicle.reset()
+      }
+      driveStop=startPoint(vehicle,outside,route==='ledge'?'compact':route,safeStep)
       if(driveStop)placeOpening(driveStop)
       return
     }
     const id=route==='bus'?'bus-14':route==='petrol'?'MMA-car-7':route==='ev'?'car-11':'car-13'
     const car=outside.fleet.find(m=>m.id===id)
     if(!car)return
+    if(route==='turn'){
+      // Leave a clear run behind the car for a full-speed reverse turn.
+      const {x,z,angle}=car.home
+      const u=x+32
+      if(malmo.nav.car(car,u,z,1,0)||!safeStep(u,z-1.82))return
+      Object.assign(car.home,{x:u,z,angle})
+      vehicle.reset()
+    }
     if(route==='wall'){
       // Reposition a parked car for this private start only. Enter and
       // drive under normal player control, including the regular Reset.
@@ -1582,11 +1610,11 @@ async function start() {
         pose(regular)
       }
     }
-    if(route==='impact'){
+    if(route==='impact'||route==='rear'){
       // One existing parked hatch across the test run. Nothing scripted
       // after that: ordinary steering, brakes, geometry and impulses.
       const hatch=outside.fleet.find(m=>m.id==='car-12')
-      const target={x:60.5,z:z-1.25,angle:Math.PI+.055}
+      const target=route==='rear'?{x:x+18,z:z-.32,angle:a}:{x:60.5,z:z-1.25,angle:Math.PI+.055}
       if(hatch&&!malmo.nav.car(hatch,target.x,target.z,Math.cos(target.angle),Math.sin(target.angle))&&
           !outside.boxes.some(b=>!b.broken&&!b.fragment&&Math.abs(b.x-target.x)<b.w*.5+2.42&&Math.abs(b.z-target.z)<b.d*.5+1.25)){
         Object.assign(hatch.home,target)
@@ -1664,7 +1692,15 @@ async function start() {
       }
       return stockActive?north.sight(eye,to,y):malmo?.nav.sight(eye,to,y)!==false
     },
-    hurt:(attacker,bullet)=>receiveHit(attacker,bullet,true,true)
+    hurt:(attacker,bullet)=>receiveHit(attacker,bullet,true,true),
+    knockdown(car,cap){
+      if(!hp||high||roof.active||vault.active||lowerStep.active||falling||hook.moving||
+         drains.moving||seat.active||gesture.active||gear.occupied||dodge.rolling)return false
+      gear.stop();balance.cancel();dodge.reset();order=null;lens=inspect=0
+      compass.warn(car)
+      hp=Math.min(hp,cap);hud()
+      return true
+    }
   })
   outside.onOffence=dispatch.report
   outside.onTrafficOffence=(kind,m,hit)=>dispatch.report(kind,hit?.vehicle||hit)
@@ -1674,10 +1710,18 @@ async function start() {
     dispatch.report(p.responseGuard||p.armed?.police?'officer':shot?'shot':'punch',p)
   }
   function stageResponse(){
-    balance.restore({small:null,big:'puff',cash:0,karma:0},props.make)
+    const running=rehearsal==='chase'||rehearsal==='takeover'
+    balance.restore({small:running?'pop':null,big:running?null:'puff',cash:0,karma:0},props.make)
     if(rehearsal!=='driver'){
       armor=100
-      dispatch.stage(rehearsal==='convoy'?5:3)
+      dispatch.stage(rehearsal==='convoy'?5:rehearsal==='takeover'?2:3)
+      if(rehearsal==='takeover'){
+        // Private start beside a real responding car. Normal targeting,
+        // boarding, collisions and pursuit own everything after placement.
+        dispatch.update(1/90)
+        const patrol=dispatch.units.find(u=>u.kind==='patrol')
+        if(patrol)Object.assign(patrol,{x:player.x,z:player.z-1.85,angle:0,speed:0,path:null})
+      }
     }
     counters.reset(hp,balance)
     hud()
@@ -1977,7 +2021,7 @@ async function start() {
     el('soloView').setAttribute('aria-pressed',String(!dual))
     el('dualView').setAttribute('aria-pressed',String(dual))
     el('moveExample').classList.toggle('dual',dual)
-    el('moveDirections').textContent=dual?'Hold left to walk. Drag right to look.':soloText
+    el('moveDirections').textContent=dual?'Look around with your right thumb. As the view turns, steer with your left to keep running straight.':soloText
   }
   function showControls(touch) {
     el('keyboardMode').setAttribute('aria-pressed',String(!touch))
@@ -2215,6 +2259,15 @@ async function start() {
     if(stockActive)return created.clear(x,z)??north.safe(x,z,player.level)
     return !(x>71.16&&x<98.84&&z>-43&&z<59&&(z<12.35||z>31.65))&&districtStep(x,z)
   }
+  function carClear(x,z,y,head){
+    if(stockActive)return !north.city.nav.solid(x-S,z-S,head,y+.11,.23)
+    if(created.remote)return created.clear(x,z)!==false
+    return !malmo?.nav.solid(x,z,head,y+.11,.23)&&!groundMesh.solid(x,z,y,.23,false,head-y)
+  }
+  function carStep(dx,dz,boxes){
+    const target=vehicleStep(player,dx,dz,{high,boxes,homes,clear:carClear,street:lineFloor})
+    return vault.climb(target,end=>{high=end.high||null;player.rooftop=!!high})
+  }
   function runAtLedge(dx,dz,boxes,force,fenceOnly=false){
     const target=runningLedge(player,dx,dz,{homes,high,force,fenceOnly,asset:created.current,boxes,street:lineFloor,
       nav:!stockActive&&!created.remote?malmo?.nav:null,
@@ -2265,6 +2318,7 @@ async function start() {
   function move(dt) {
     walkingStep=false
     dodge.tick(dt)
+    if(player.action==='knockdown'){vehicle.idle(dt);return}
     if(gear.moving){vehicle.idle(dt);gear.pull(dt);return}
     if(dodge.rolling&&hp){
       vehicle.idle(dt)
@@ -2321,6 +2375,10 @@ async function start() {
       if(t===1)arrive(trip.site)
       return
     }
+    if(high?.car&&!high.valid()){
+      high=null;player.rooftop=false
+      player.level=stockActive?stockholmFloor(player.x,player.z,0):0
+    }
     if(high&&!falling){
       const moving=hook.moving,arrival=hook.update(dt)
       if(arrival){
@@ -2375,7 +2433,9 @@ async function start() {
       const floor=(x,z,level,reach)=>high.district?high.tread(x,z,level,reach):high.platform&&high.supports(x,z)?high.level:groundMesh.tread(x,z,level,reach)
       const base=floor(player.x,player.z,player.level,.48)
       if(base!==null)player.level=base
-      if(!lens&&Math.hypot(side,forward)>.79&&runAtLedge(stepX,stepZ,pavements)){vault.move(dt);return}
+      if(high.car){
+        if(!lens&&Math.hypot(side,forward)>.19&&carStep(stepX,stepZ,pavements)){vault.move(dt);return}
+      }else if(!lens&&Math.hypot(side,forward)>.79&&runAtLedge(stepX,stepZ,pavements)){vault.move(dt);return}
       if(!high.platform&&lowerStep.start(stepX,stepZ,true,pavements,safeStep)){lowerStep.move(dt);return}
       if(!lens&&Math.hypot(side,forward)>.18&&!high.platform){
         const ahead=floor(player.x+stepX,player.z+stepZ,player.level,.27+Math.hypot(stepX,stepZ)*1.6)
@@ -2396,7 +2456,7 @@ async function start() {
         if(balance.equipped==='grapple'&&pitch>.18&&floor(x,z,player.level,.43)==null)return false
         if(high.district){
           const h=high.tread(x,z,player.level,.29)
-          if(h===null){
+          if(h===null||high.car&&occupied(pavements,x,z,0,high.car)){
             if(inspectAsset&&!inspectReject)inspectReject={at:inspectAsset.here(x,z),reason:high.reason?.()||'unsupported level'}
             return false
           }
@@ -2510,8 +2570,8 @@ async function start() {
     const stairFlight=indoors?.locate(player.x,player.z,player.level).zone==='stairs'
     const pace=player.swimming?2.45:stairFlight?2.16:inside||homes.inside?5:stairsWalk?2.16:5+overview*4
     const speed = pace * dt / Math.max(1, Math.hypot(right, forward))
-    const dx = speed * (right * Math.cos(yaw) - forward * Math.sin(yaw))
-    const dz = speed * (-right * Math.sin(yaw) - forward * Math.cos(yaw))
+    let dx = speed * (right * Math.cos(yaw) - forward * Math.sin(yaw))
+    let dz = speed * (-right * Math.sin(yaw) - forward * Math.cos(yaw))
     if(rail?.active)return rail.walk(dx,dz,dt)
     if(gear.riding){
       if(hp)gear.drive(dt,dx,dz)
@@ -2532,11 +2592,20 @@ async function start() {
             .filter((p) => p.g.visible && !p.walker && p.action !== 'fall' && (!stockActive||Math.abs(p.level-player.level)<.65))
             .map((p) => ({ x: p.x, z: p.z, w: 0.49, d: 0.49 })),
         ]
-    if(stockActive&&!inside&&!player.swimming)collisions.push(...outside.cargo)
-    const streetClear=inside||player.swimming?null:(u,v)=>{
-      const landing=homes.step(u,v,player.level)
+    if(stockActive&&!inside&&!player.swimming){
+      collisions.push(...outside.cargo)
+      for(const u of outside.responseVehicles)if(Math.abs(u.level-player.level)<.85)collisions.push(...u.sections)
+    }
+    const walking=!inside&&!player.swimming&&!seat.active&&!lens&&overview<.1
+    if(!inside&&!player.swimming&&!seat.active){
+      const adjusted=squeeze(player,dx,dz,dt,homes,collisions)
+      if(adjusted){dx=adjusted.dx;dz=adjusted.dz}
+    }
+    const streetClear=inside||player.swimming?null:(u,v,roomOnly=false)=>{
+      const landing=footStep(homes,player,u,v)
+      if(roomOnly&&landing===null)return false
       const ground=landing!==null?landing!==false:stockActive?safeStep(u,v):districtStep(u,v)
-      const okay=ground&&!collisions.some(o=>!o.broken&&Math.abs(o.x-u)<o.w/2+.3&&Math.abs(o.z-v)<o.d/2+.3)
+      const okay=ground&&!occupied(collisions,u,v,player.crouch,null,null,player)
       if(okay&&landing!==null)player.level=landing
       if(inspectAsset&&!okay&&!inspectReject){
         inspectReject={at:inspectAsset.here(u,v),reason:ground?'occupied':inspectAsset.contact(u,v)}
@@ -2562,11 +2631,16 @@ async function start() {
       else notify(status,760)
       return
     }
-    const walking=!inside&&!player.swimming&&!seat.active&&!lens&&overview<.1
     const force=Math.hypot(right,forward)
-    if(walking&&(!stairsWalk||homes.inside)&&force>.79&&!gear.occupied&&runAtLedge(dx,dz,collisions)){vault.move(dt);return}
-    if(!homes.inside&&!stockActive&&!inside&&!seat.active&&!player.swimming&&!stairsWalk&&lowerStep.start(dx,dz,false,collisions,safeStep)){lowerStep.move(dt);return}
-    if(!homes.inside&&!stockActive&&walking&&!stairsWalk&&force>.36){
+    if(walking&&!stairsWalk&&!stairFlight&&force>.4&&!gear.occupied){
+      if(!player.crouch&&homes.nearby&&vault.climb(sillStep(player,dx,dz,homes,collisions,lineFloor))||
+        (!player.crouch||homes.inside)&&carStep(dx,dz,collisions)){
+        vault.move(dt);return
+      }
+    }
+    if(walking&&!player.crouch&&(!stairsWalk||homes.inside)&&force>(homes.inside ? .79 : .4)&&!gear.occupied&&runAtLedge(dx,dz,collisions)){vault.move(dt);return}
+    if(!homes.inside&&!player.crouch&&!stockActive&&!inside&&!seat.active&&!player.swimming&&!stairsWalk&&lowerStep.start(dx,dz,false,collisions,safeStep)){lowerStep.move(dt);return}
+    if(!homes.inside&&!player.crouch&&!stockActive&&walking&&!stairsWalk&&force>.36){
       const dive=force>.79&&bridgeDive(player,dx,dz,collisions)
       const clearVault=(x,z)=>safeStep(x,z)&&!groundMesh.solid(x,z,player.level+1.4,.21,true)
       if(vault.begin(dx,dz,collisions,clearVault,dive)){vault.move(dt);return}
@@ -2578,8 +2652,11 @@ async function start() {
     if(!gear.occupied&&!homes.inside&&seat.update(dt,dx,dz,inside?boxes:stockActive?collisions:malmo?.nearby(x,z,pavements)||pavements,
       inside?[]:stockActive?outside.people.filter(p=>Math.abs(player.level-(p.level||0))<.75):outside.people,
       !player.action&&!player.swimming&&overview<.1&&(inside||!outside.people.some(p=>p.angry))))return
-    if(!inside&&(homes.inside||stockActive||created.added)){
-      advance(player,dx,dz,collisions,dt,streetClear)
+    // A diagonal can fit between an angled car and a chipped jamb even
+    // when neither isolated axis does. Try the swept room path first.
+    const across=player.crouch&&dx&&dz&&homes.nearby&&streetClear?.(x+dx,z+dz,true)
+    if(!inside&&(across||homes.inside||stockActive||created.added)){
+      advance(player,dx,dz,collisions,dt,across?()=>true:streetClear)
       walkingStep=true
       cue.walkedStep(x,z,player,dx,dz)
       if(visit.enabled)visit.step(x,z,player.x,player.z)
@@ -2591,7 +2668,7 @@ async function start() {
     if(!inside&&!player.swimming&&!canalWalk){
       const blocked=(x,z)=>{
         if(homes.nearby){
-          const h=homes.step(x,z,player.level)
+          const h=footStep(homes,player,x,z)
           if(h!==null)return h===false
         }
         return groundMesh.solid(x,z,player.level,.235,true)||
@@ -2689,6 +2766,7 @@ async function start() {
   const leafView=p=>offset(p,p.item.bin?.73:(p.y??1.05),.45)
   const carOffset=m=>offset(m,1,.65,m)
   const bikeOffset=m=>{
+    if(m.kind==='patrol')return offset(m,m.level+.94,.7,m)
     if(m.boat)return centre(m,m.basin.y+.62,.81)
     if(m.bus&&m.doorSide){
       // A 17.56 m bus is wider than a phone viewport at either end.
@@ -2724,6 +2802,7 @@ async function start() {
     tourTarget=null;stallTarget=false;creatorTarget=null;gearTarget=null
     const choicePlace=created.current&&ground&&!vehicle.active&&!gesture.active&&!balance.equipped&&!trip&&!high&&!seat.active&&!zoomed&&!lens&&!chasing&&created.current.focus(player,camera,displayYaw,aim)
     const previous=near,lastPickup=pickup
+    const tracking=ranged(balance.equipped)&&!lens&&(input.orbiting||input.looking)
     const passing=player.pace>.71&&!aim&&!inspect&&!lens
     const turning=!aim&&1-Math.abs(lastView.dot(camera.quaternion))>1e-8
     lastView.copy(camera.quaternion)
@@ -2756,7 +2835,7 @@ async function start() {
     const fine=ground&&available&&(!chasing||escaping&&!!aim)&&!zoomed&&!lens&&!order
     const focusedDoor=d=>centre(d,d.sill+d.height*.5,d.height*.48)
     near = available && (!lens||club(balance.equipped)) && balance.equipped!=='vista' && (ground||hall||aloft&&ranged(balance.equipped)) ? chooseContact(outside.people,player,previous,chasing,contactAngle,play.chaseFocus,
-      balance.equipped==='puff'&&!zoomed?actionRange():fine||!zoomed&&ranged(balance.equipped)?arcadeReach:reach) : null
+      balance.equipped==='puff'&&!zoomed?actionRange():fine||!zoomed&&ranged(balance.equipped)?arcadeReach:reach,tracking) : null
     const cityDoors=!stockActive&&malmo&&ground?malmo.access.nearby(player,doors):doors
     const addedDoors=created.current?.street?.doors
     const nativeDoors=created.entrances.length||homes.synthetic.length?cityDoors.concat(created.entrances,homes.synthetic):cityDoors
@@ -2909,7 +2988,7 @@ async function start() {
       if(!pointed&&aim?.until!==Infinity){
         const {dx,dz}=encounter
         const enemy=chooseContact(outside.people,player,previous,true,contactAngle,true,
-          ranged(balance.equipped)?actionRange():reach)
+          ranged(balance.equipped)?actionRange():reach,tracking)
         const car=vehicle.choose(true,m=>{
           if(m.locked||m.bike||m.retired)return null
           const score=bikeOffset(m)
@@ -2922,7 +3001,7 @@ async function start() {
         if(car||enemy)pickup=pipe=pane=pet=playful=null
       }
     }else if(chasing&&available&&!zoomed&&!lens&&!order&&(ground||ranged(balance.equipped))){
-      const enemy=chooseContact(outside.people,player,previous,true,contactAngle,true,ranged(balance.equipped)?(balance.equipped==='puff'?actionRange():24):arcadeReach)
+      const enemy=chooseContact(outside.people,player,previous,true,contactAngle,true,ranged(balance.equipped)?(balance.equipped==='puff'?actionRange():24):arcadeReach,tracking)
       if(enemy){
         near=enemy
         pickup=board=pipe=pane=pet=playful=null
@@ -2959,7 +3038,7 @@ async function start() {
        (chasing||!aim&&!near)){
       const m=vehicle.choose(true,bikeOffset,true)
       if(m&&(!m.tesla||dist(m,player)<2.57)&&
-         (!near||!aim&&(bikeOffset(m)??Infinity)<.13||aim&&(bikeOffset(m)??Infinity)<(contactAngle(near)??Infinity))){
+         (!near||(bikeOffset(m)??Infinity)<(aim||tracking?(contactAngle(near)??Infinity):.13))){
         board=m;near=pipe=pane=pet=playful=null
       }
     }
@@ -2978,7 +3057,7 @@ async function start() {
     if(lift&&stockLift.textContent!==lift.label)stockLift.textContent=lift.label
     const exitRide=el('leaveCar'),speed=el('speed')
     const driving=vehicle.driving||rail?.driving
-    exitRide.hidden=!driving||!!(vehicle.occupied?.stunt||vehicle.occupied?.tumble||vehicle.occupied?.totaled)
+    exitRide.hidden=!driving||!!(vehicle.occupied?.stunt||vehicle.occupied?.spinout||vehicle.occupied?.tumble||vehicle.occupied?.totaled)
     speed.hidden=!driving
     if(driving){
       const leave=rail?.driving?'Leave cab':vehicle.aboard?'Step off':vehicle.bike?'Dismount':vehicle.bus?'Exit bus':
@@ -3049,6 +3128,7 @@ async function start() {
       if(hook.top)hint=hook.upper?'Find a higher anchor or return to the rappel post':'Return to the rappel post to descend'
       else if(!balance.equipped)hint=hook.upper?'Run at a low ledge · Grapple higher walls':'Run at a low ledge to climb'
     }
+    if(high?.car&&!falling&&!lens)hint=''
     if(hook.moving)hint=hook.down?'Returning to the roof…':'Grappling to the upper deck…'
     if(drains.moving)hint='Climbing the downpipe…'
     selectedProp=!directGear&&streetTarget&&!artFocus&&!near&&!pipe&&!pane&&!pet&&!doorway&&!pickup&&!board?streetTarget:null
@@ -3460,6 +3540,7 @@ async function start() {
     input.applied(controlled?Math.hypot(player.x-xBefore,player.z-zBefore):0,
       !controlled?0:car?Math.abs(car.angle-heading):Math.hypot(yaw-yawBefore,pitch-pitchBefore))
     created.tick(dt,inside)
+    if(inside||vehicle.active||gear.moving||player.swimming||!hp)player.crouch=0
     const previousBuilding=homes.inside
     homes.update(dt,!!(!gear.moving&&!inside&&hp&&!trip&&!roof.active&&!high&&!vault.active&&!player.swimming&&!vehicle.active&&!drains.moving),created.current,
       !!vehicle.active,created.roomRevision+layouts.size+(malmo?.access.catalog.size||0))
@@ -3524,7 +3605,9 @@ async function start() {
       }
     }
     roof.pose()
-    vault.pose();drains.pose();lowerStep.pose(falling)
+    const transfer=vault.pose()
+    drains.pose();lowerStep.pose(falling)
+    if(player.crouch&&!player.action&&!seat.active&&!gesture.active&&!dodge.rolling&&!falling)crouchPose(player,transfer)
     if(hook.moving)hook.pose()
     if (player.dive) fallingPose(player)
     else if(player.swimming)swimPose(player)
@@ -3643,7 +3726,7 @@ async function start() {
       !high&&!player.swimming&&(!gesture.active||!!gesture.frame)&&!overview
     const walkingView=streetCamera&&!lens&&!inspect&&!gesture.active&&!seat.active&&!vendors.current&&
       !cartView&&!gear.riding&&!rail?.active&&!homes.inside&&!player.rooftop
-    const manualView=input.looking||input.pinching||keys.has('ArrowLeft')||keys.has('ArrowRight')
+    const manualView=input.cameraHeld||input.looking||input.orbiting||input.pinching||keys.has('ArrowLeft')||keys.has('ArrowRight')
     const goal = pair&&!streetCamera ? player.angle - Math.PI + 1.06 : yaw
     const delta = goal - displayYaw
     displayYaw +=
@@ -3771,7 +3854,7 @@ async function start() {
     const trainView=rail?.view(camera,displayYaw,pitch)
     const chase=!trainView&&!flat&&!trip&&!vehicle.active&&!roof.view&&!player.swimming&&!(scope&&lens)
     const buildingView=chase&&!inside&&!overview&&
-      homes.protect(camera,dt,displayYaw,pair?.24:pitch,!!(lens||inspect),gear.moving)
+      homes.protect(camera,dt,displayYaw,pair?.24:pitch,!!(lens||inspect),gear.moving||!!(vault.active&&player.crouch))
     const interiorView=trainView||buildingView
     const guard=!interiorView&&!inside&&!flat&&!trip&&!roof.view&&!player.swimming&&!vehicle.aboard&&
       !(vehicle.driving&&vehicle.blend===1&&!overview)
@@ -3831,14 +3914,17 @@ async function start() {
       back.style.transform='rotate('+angle+'rad)'
     }
     phase='audio'
-    sound.update(dt,{player,outside,vehicle,gesture,hook,drains,vault,lowerStep,falling,inside,trip,balance,hp,yaw:displayYaw})
+    const roomFloor=homes.inside?.plan.locate(player.x,player.z,player.level).zone
+    sound.update(dt,{player,outside,vehicle,gesture,hook,drains,vault,lowerStep,falling,inside,trip,balance,hp,yaw:displayYaw,
+      surface:roomFloor==='roof'?'roof':roomFloor==='stairs'?'stairs':roomFloor?'indoor':null,
+      grounded:!dodge.rolling&&!seat.active&&!gear.riding&&!homes.inside?.falling&&!homes.inside?.live.car?.riding})
     markers.update(now,inspection||lens||overview>.44||!!inspect)
     if(!inside)compass.update(now,displayYaw,vehicle.active,markers,vehicle.speed,dispatch)
     phase='focus'
     targets(dt)
     const ready=!!hp&&!opening&&!gesture.active&&!player.action&&!trip&&!falling&&!balance.picking&&
       (!vehicle.active||vehicle.driving&&!vehicle.coasting)
-    cue.frame(playTime,{drive:vehicle.driving||!!rail?.driving,ready,zoom:canZoom()&&!lens,aim:canAim(),gesture:input.gesture})
+    cue.frame(playTime,{drive:vehicle.driving||!!rail?.driving,car:vehicle.occupied,ready,zoom:canZoom()&&!lens,aim:canAim(),pinching:input.pinching,gesture:input.gesture})
     if (now > noticeUntil) el('toast').hidden = true
     if (restoreSun && !inside && !flat) {
       outside.scene.children.find(o => o.isDirectionalLight).shadow.needsUpdate = true

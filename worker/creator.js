@@ -1,3 +1,4 @@
+import {cityApi} from './cities.js'
 import {bounded} from './scene.js'
 import {checkPackage,maxBytes} from '../src/creator/contract.js'
 import {project,briefSite,contractOf,intersectsPlace,siteFor,selectionKey,groupOf} from '../src/creator/site.js'
@@ -26,9 +27,15 @@ export async function publishedPlay(q,assets,id){
 }
 const raw=async(request,limit=3072)=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await bounded(request.body,limit)))
 const validId=id=>typeof id==='string'&&/^[a-z0-9-]{1,48}$/.test(id)
-const select='SELECT v.id,v.rev,v.created,v.uid,v.meta,p.handle FROM creator_current v LEFT JOIN profiles p ON v.uid=p.uid'
+const select=`SELECT v.id,v.rev,v.created,v.uid,v.meta,p.handle,c.public_id,c.original,c.display_name,
+  t.batch,t.links,t.ordinal,b.city cityId,b.scale,b.name buildName
+  FROM creator_current v LEFT JOIN profiles p ON v.uid=p.uid
+  LEFT JOIN builder_cards c ON c.uid=v.uid LEFT JOIN city_parts t ON t.id=v.id
+  LEFT JOIN city_builds b ON b.id=t.batch`
 const publicRow=(r,uid)=>({...JSON.parse(r.meta),id:r.id,rev:r.rev,created:r.created,own:!!uid&&uid===r.uid,
-  by:r.uid===':sample'?'Base Reality · Example':'@'+(r.handle||'creator'),sample:r.uid===':sample'})
+  ...(r.public_id?{builder:r.original?'artin':r.public_id}:{}),
+  ...(r.batch?{batch:r.batch,links:JSON.parse(r.links),ordinal:r.ordinal,cityId:r.cityId,scale:r.scale,buildName:r.buildName}:{}),
+  by:r.display_name||(r.uid===':sample'?'Base Reality · Example':'@'+(r.handle||'creator')),sample:r.uid===':sample'})
 const field=async(q,id)=>q('SELECT * FROM creator_current WHERE id=?',id).first()
 // Cache only checked marker positions. Scoring still reloads the live course.
 const mapPlay=(site,play)=>[...play.shops,...play.routes.filter(q=>!q.hidden)]
@@ -50,8 +57,13 @@ function legacyItem(areas,r){
     ring:area.boundary.map(([x,z])=>[lon+x/mx,lat-z/111320])}
 }
 async function legacy(rows,areas,assets){
-  const existing=await rows("SELECT id,label FROM places WHERE status!='removed' OR id='MMA-REACH-NEPTUNIGATAN-1'")
-  const result=existing.map(a=>legacyItem(areas,a)).filter(Boolean)
+  const existing=await rows(`SELECT p.id,p.label,c.public_id,c.original FROM places p LEFT JOIN builder_cards c ON p.uid=c.uid
+    WHERE p.status!='removed' OR p.id='MMA-REACH-NEPTUNIGATAN-1'`)
+  const result=existing.map(a=>{
+    const item=legacyItem(areas,a)
+    if(item&&a.public_id)Object.assign(item,{builder:a.original?'artin':a.public_id,scale:'district'})
+    return item
+  }).filter(Boolean)
   // Removing the original package or replacing it disables the stock doors.
   // Never attach an old room to a different entrance with the same ordinal.
   if(existing.some(p=>p.id===postal)){
@@ -84,7 +96,7 @@ export async function creatorReport(rows,from,to){
       published:p?.n||0,updates:p?.edits||0,rollbacks:p?.reverts||0}
   }),reports}
 }
-export async function creatorApi(request,{assets,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path}){
+export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path}){
   const action=path.slice('creator/'.length)
   if(!write&&action==='core')return json(assets.kit)
   if(!write&&['registry','context'].includes(action)){
@@ -99,11 +111,14 @@ export async function creatorApi(request,{assets,areas,q,rows,profile,uid,admin,
     for(const entry of assets.approved?.items||[]){
       if(!live.some(r=>r.id===entry.id)){
         const {id,meta,created,rev,by}=entry
-        live.push({...meta,id,created,rev,by,own:false})
+        live.push({...meta,id,created,rev,by,builder:'artin',own:false})
       }
     }
     return [...live,...examples.map(r=>r.place),...await legacy(rows,areas,assets)]
   }
+  if(['builder','cities','reserve','renew','release','publish-city'].includes(action))
+    return cityApi({action,write,request,id,uid,admin,assets,q,rows,now,batch,digest,raw,areas,
+      atlas:()=>catalog(assets),snapshots,occupied,metadata})
   const notices=async()=>(await rows('SELECT footprint,issued FROM creator_kits WHERE issued>? AND visitor<>?',now-day,visitor||''))
     .map(r=>({...JSON.parse(r.footprint),until:r.issued+day}))
   if(!write&&action==='catalog')return json({places:await snapshots(),notices:await notices(),now})
@@ -117,7 +132,7 @@ export async function creatorApi(request,{assets,areas,q,rows,profile,uid,admin,
     const row=await q(select.replace('v.id,','v.body,v.id,')+' WHERE v.id=?',id).first()
     if(!row){
       const entry=assets.approved?.items.find(i=>i.id===id)
-      if(entry?.package)return json({place:{...entry.meta,id,created:entry.created,rev:1,by:entry.by,own:false},package:entry.package})
+      if(entry?.package)return json({place:{...entry.meta,id,created:entry.created,rev:1,by:entry.by,builder:'artin',own:false},package:entry.package})
       return bad('This place is unavailable.',404)
     }
     return json({place:publicRow(row,uid),package:JSON.parse(row.body)})
@@ -188,6 +203,8 @@ export async function creatorApi(request,{assets,areas,q,rows,profile,uid,admin,
     const {seq}=await q('SELECT COALESCE(MAX(seq),0) seq FROM map_revision').first()
     const previous=id?await field(q,id):null
     if(id&&(!previous||previous.uid!==uid&&!(admin&&rollback)))return bad('Only the original creator can update this place.',403)
+    if(previous&&await q('SELECT batch FROM city_parts WHERE id=?',id).first())
+      return bad('This chunk belongs to a connected build. Its seams cannot be changed independently.',409)
     if(previous&&previous.rev!==input.revision)return bad('A newer version is live. Download it before editing again.',409)
     let candidate=input.package
     if(rollback){

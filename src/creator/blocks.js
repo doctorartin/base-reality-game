@@ -5,7 +5,7 @@ import {areaOf,edgeDistance} from './contract.js'
 import {bounds2} from './contours.js'
 import {buffer,unite} from './block-geometry.js'
 import {streetNetwork,span,bearing,closest} from './street-network.js'
-import {frontage,enclose} from './frontage.js'
+import {frontage,enclose,boundFronts} from './frontage.js'
 import {connectedFrame} from './connected.js'
 const {abs,min,max,hypot}=Math
 export const sides=['north','east','south','west']
@@ -237,17 +237,25 @@ export function streetPlan(atlas,pin,map,places=[],issue={},join=null){
     }
     const result=enclose(net,parts)
     if(!result)return fail(problem)
-    const {ring,inside}=result
-    if(extent(ring)>net.extent||areaOf(ring)>blockLimits.area||ring.length>blockLimits.vertices)return fail(large)
-    try{
-      const fit=join?.select(result,net)
-      if(fit?.short){fault.short=true;return fail(problem)}
-      const site=siteFor(atlas,fit?.selection||blockSelection(pin,ring))
-      if(places.some(p=>intersectsPlace(site,p)))return fail(protectedArea)
-      const value={site,levels,inside:fit?.inside||inside,area:areaOf(site.outline)}
-      cache.set(k,value)
-      return value
-    }catch(error){return fail(error.message.includes('playable')?protectedArea:join?error.message:problem)}
+    const [tidy]=boundFronts(net,[result.ring])
+    // Keep an otherwise legal selection if a gap belongs to an existing
+    // place or if the new boundary would change a protected connection.
+    function fitBoundary(ring){
+      if(extent(ring)>net.extent||areaOf(ring)>blockLimits.area||ring.length>blockLimits.vertices)return {message:large}
+      try{
+        const fit=join?.select({...result,ring},net)
+        if(fit?.short)return {message:problem,short:true}
+        const site=siteFor(atlas,fit?.selection||blockSelection(pin,ring))
+        if(places.some(p=>intersectsPlace(site,p)))return {message:protectedArea}
+        return {site,levels,inside:fit?.inside||result.inside,area:areaOf(site.outline)}
+      }catch(error){return {message:error.message.includes('playable')?protectedArea:join?error.message:problem}}
+    }
+    let value=fitBoundary(tidy)
+    if(value.message&&tidy!==result.ring)value=fitBoundary(result.ring)
+    if(value.short)fault.short=true
+    if(value.message)return fail(value.message)
+    cache.set(k,value)
+    return value
   }
   let initial=compose([0,0,0,0],issue)
   if(!initial&&!issue.short)return null

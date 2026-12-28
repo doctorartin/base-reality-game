@@ -1,15 +1,15 @@
 {
-  "version": "V55",
+  "version": "V56",
   "website": "https://playbasereality.com",
-  "source_commit": "5f05de1eebbc2bccc9d093d9ce40a9c172e93466",
+  "source_commit": "c5b4f2692b929d545bf1fe19fee129db63dc2c00",
   "source_url": "https://playbasereality.com/source.zip",
-  "source_zip_sha256": "bbb9ac6bd3e0bc84a0c0176e5e3d102e4d3ab140d3addaf7a4cdfc315ca13398",
-  "source_files": 663,
+  "source_zip_sha256": "82dbba36f8d772141f18cc6964957b6e815814ce5ff82e638d7e9f4399b03ffe",
+  "source_files": 690,
   "reviewed_document_sha256": {
-    "CONTRIBUTING.md": "b778ca17c697807e1a6352f11ffbb8ac42007324546600baf36801fdf0105b5a",
+    "CONTRIBUTING.md": "98cea2265c22ba5efd4553408c2196ff4d1ebdd47cebbf0f9ecc03a2444a0bc3",
     "FIRST-MINUTES.md": "8012ad5590ad6e29a58e3b4d02f974481dc39a029d1c984cffb836ff2dd26c39",
-    "PUBLIC-RELEASE.md": "c058298cb4ebdf25383ff8b91ef4ce838b4cd8fb238c20751da5448e49767f7f",
-    "README.md": "4ebee08808149df87a43c5a83f305bee8ac6e86f0cc8c607e9ddad923fb66edb",
+    "PUBLIC-RELEASE.md": "002f6c3cf262ceefcfaea86acfa4ddf4d452516b26765ad1faaf9df6b90401c5",
+    "README.md": "76aaa15ce655e19fe61f8a34ed109bf175602f5fee89a4b467543a92503f9e9c",
     "STOCKHOLM.md": "d7acd72c8443f5bd3db422e36de609822efae6265f3e8f24a359f001de05feae",
     "docs/creator-occupancy.md": "508521d1da4ec4834890d1d3ec1fa4712bc6c103614a2478601a8066e430cc1c",
     "docs/interiors.md": "637269dd30cf200a7af4dd072aee60faf9e43c95a4e63e309071e6865b0570bf"

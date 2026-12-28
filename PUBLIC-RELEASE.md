@@ -1,15 +1,15 @@
-# Base Reality V55
+# Base Reality V56
 
 [Play Base Reality](https://playbasereality.com/) · [Production source ZIP](https://playbasereality.com/source.zip) · [Release record](PUBLIC-RELEASE.json) · [Contribute](CONTRIBUTING.md)
 
-Released 28 December 2026. This is the reviewed source snapshot of the public game. The V55 release number comes from the hosting service. The package version in `package.json` has a different purpose.
+Released 28 December 2026. This is the reviewed source snapshot of the public game. The V56 release number comes from the hosting service. The package version in `package.json` has a different purpose.
 
 | Record | Value |
 | --- | --- |
-| Deployed source commit | `5f05de1eebbc2bccc9d093d9ce40a9c172e93466` |
-| V55 source ZIP SHA-256 | `bbb9ac6bd3e0bc84a0c0176e5e3d102e4d3ab140d3addaf7a4cdfc315ca13398` |
-| Unpacked source | 663 files under `malmo-junction/` |
-| Production game.js SHA-256 | `2ada0c2b5feb2aa7dccf834a4d158bbd650e520ba63dbdca4930b00b8259ac5a` |
+| Deployed source commit | `c5b4f2692b929d545bf1fe19fee129db63dc2c00` |
+| V56 source ZIP SHA-256 | `82dbba36f8d772141f18cc6964957b6e815814ce5ff82e638d7e9f4399b03ffe` |
+| Unpacked source | 690 files under `malmo-junction/` |
+| Production game.js SHA-256 | `611eda7f9a376cfd2665db1a994d50f6792dfdc778aef9b6fd36f1a478902e47` |
 
 ## Changes since the V42 snapshot
 
@@ -22,15 +22,18 @@ Released 28 December 2026. This is the reviewed source snapshot of the public ga
 - **V52** collects wallets, keys and free-slot equipment on foot. Direct aim selects reachable pickups during a pursuit. Swaps stay deliberate and wallets no longer offer Return.
 - **V53** keeps the original running stride through camera turns. The torso, gaze and weapon follow aim independently of travel.
 - **V54** smooths acceleration and steering, lets cars scrape along walls, improves parking and traffic, and lets armed players enter vehicles. Witnessed offences and serious damage can trigger a pursuit. The five-star response adds soldiers in Swedish-style camouflage, a tracked tank and an armed truck. Pursuers search around the last sighting when they lose the player.
-
 - **V55** adds the Sport pedal and steering, a thumb tutorial, optional speed dial and a smoother transition from angled impacts to sliding.
+
+- **V56** adds city centres, districts and connected blocks on the world map. Builders can reserve a centre, publish a complete build and show their credits. Walking follows the manually controlled camera. Cars recover from wall contact, take gentler corners at low speed and react to impacts from either end. New patrol and footstep audio follows the action.
 
 ## What matches the release
 
-The game, assets, build inputs, server code, package contracts, migrations and tests match the V55 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
+The game, assets, build inputs, server code, package contracts, migrations and tests match the V56 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
 
 For a clean comparison, open the repository at the desired commit, run the [local checks](CONTRIBUTING.md#local-checks) and compare the compiled client with the hash above. The worker can differ because it embeds the source download and local builds have no production account bindings or hosted assets. GitHub changes do not deploy the game.
 
 ## Rights and privacy
 
 The [MIT license](LICENSE) covers original code and documentation. OpenStreetMap-derived databases remain under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) with [attribution and rebuild instructions](README.md#malmö-map-data). The [provider marks](src/brand/README.md), resident artwork, other media and third-party dependencies retain their own terms. Distribution in the game grants no separate right to reuse those assets. Original photographic references, hosted loading artwork, private administrative settings, account records, live submissions and credentials are excluded.
+
+City names and population estimates come from [GeoNames](https://www.geonames.org/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [world map guide](docs/city-index.md) describes the adapted index and public-domain Natural Earth data. The [Helsinki extract](src/creator/helsinki.js) uses © OpenStreetMap contributors under [ODbL 1.0](https://www.openstreetmap.org/copyright) and adapted district information from the City of Helsinki, City Survey Services, under CC BY 4.0.

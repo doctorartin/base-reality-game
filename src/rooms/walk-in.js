@@ -12,6 +12,7 @@ import {along} from '../stockholm/streets.js'
 import {mountEntrance} from '../creator/scene.js'
 import {creatorBuildings} from '../creator/occupancy.js'
 import {fitsGap} from './fracture.js'
+import {besideCar} from '../traversal.js'
 import {assignPortals,contains,facade,passage,planWithDoors} from './facade.js'
 
 const {abs,min,max,hypot,sin,cos,round,ceil}=Math
@@ -76,7 +77,7 @@ function shell(b,plan,scene,cuts,parked,people){
   function within(x,z,y){
     return y>=b.base-.45&&y<b.top+(b.rise||0)+.65&&contains(faces.get(at(y))?.section||entry.section,x,z)
   }
-  function step(x,z,y,r,fromX,fromZ,aboard){
+  function step(x,z,y,r,fromX,fromZ,aboard,height=1.77,lift=0){
     // Sweep each input, including a fast swipe, through the same solids.
     // null delegates to the original streets. false is a positive refusal.
     if(!aboard&&(!near(x,z,r+(b.recess||1.6)+.5)||abs(y-b.base)>.48))return null
@@ -90,15 +91,15 @@ function shell(b,plan,scene,cuts,parked,people){
       // Outside an opening the original solid retains authority. Include
       // the rim on both sides to cover nav's inflated shell and the sill.
       if(!inner&&!controlled){
-        if(!passage(entry,u,v,feet,r+.047,1.77)||panels.blocked(u,v,feet,r,1.77))return false
+        if(!passage(entry,u,v,feet+lift,r+.047,height)||panels.blocked(u,v,feet+lift,r,height,height<1.77))return false
         if(!entry.portals.some(p=>abs((u-p.x)*p.nx+(v-p.z)*p.nz)<(p.cutDepth||.68)&&
-          (p.gaps?fitsGap(p,u,feet,v,r+.047,1.77):p.open&&abs((u-p.x)*p.nz-(v-p.z)*p.nx)<p.width*.5-r)))continue
+          (p.gaps?fitsGap(p,u,feet+lift,v,r+.047,height):p.open&&abs((u-p.x)*p.nz-(v-p.z)*p.nx)<p.width*.5-r)))continue
       }
       if(!inner&&k>0)return false
-      if(!passage(f,u,v,feet,r+.047,1.77))return false
+      if(!passage(f,u,v,feet+lift,r+.047,height))return false
       if(inner&&k===0&&b.counter?.solid(u,v,r))return false
       const h=inner?live.step(u,v,feet,r):b.base
-      if(h===null||panels.blocked(u,v,h,r,1.77)||!b.clear(u,v,h,r))return false
+      if(h===null||panels.blocked(u,v,h+lift,r,height,height<1.77)||!b.clear(u,v,h,r,h+height+lift))return false
       controlled=true
       feet=h
     }
@@ -264,14 +265,14 @@ export function walkIns(outside,player,reserved){
     }
     entrances(visible)
   }
-  function step(x,z,y,r=.29,fromX=player.x,fromZ=player.z,isPlayer=true){
+  function step(x,z,y,r=.29,fromX=player.x,fromZ=player.z,isPlayer=true,height=1.77){
     if(isPlayer&&!enabled)return null
     if(hits.pool.blocked(x,z,y,r))return false
     if(!active.size)return null
     if(isPlayer&&current?.falling)return false
-    if(isPlayer&&current)return current.step(x,z,y,r,fromX,fromZ,true)
+    if(isPlayer&&current)return current.step(x,z,y,r,fromX,fromZ,true,height)
     for(const a of active.values()){
-      const v=a.step(x,z,y,r,fromX,fromZ,isPlayer&&current===a)
+      const v=a.step(x,z,y,r,fromX,fromZ,isPlayer&&current===a,height)
       if(v!==null)return v
     }
     return null
@@ -383,12 +384,13 @@ export function walkIns(outside,player,reserved){
     let a=current
     if(!a&&(enabled||climb))for(const shell of active.values()){
       if(shell.near(x,z,climb?3.5:1.2)&&(climb||
-        shell.faces.get(0)?.portals.some(p=>p.open&&close(player,p,1.86)))){
+        shell.faces.get(0)?.portals.some(p=>p.open&&close(player,p,1.86))||player.crouch&&shell.panels.breaches.length)){
         a=shell;break
       }
     }
     if(!a){shoulder.reset();return false}
-    return shoulder.frame(camera,dt,player,yaw,pitch,a.opaque,sight,climb)
+    const opaque=player.crouch?besideCar(outside.fleet,player,a.opaque):a.opaque
+    return shoulder.frame(camera,dt,player,yaw,pitch,opaque,sight,climb)
   }
   function reset(){
     for(const a of active.values())drop(a)

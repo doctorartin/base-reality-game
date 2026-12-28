@@ -98,7 +98,7 @@ export function localShapes(site,data,pkg={}){
 }
 
 export function portableContext(site,map,pkg,coverage){
-  if((site.kind!=='area'&&!site.outline)||map.lookup!=='openfreemap')return
+  if((site.kind!=='area'&&!site.outline)||!['openfreemap','helsinki'].includes(map.lookup))return
   const {out,rejected}=localShapes(site,map,pkg)
   const features=[],ids=new Set()
   let cost=0,points=0

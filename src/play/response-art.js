@@ -559,14 +559,15 @@ function runningGear(mesh,mat,kind){
   }
   const wheels=instances(kind+' wheels',positions.length,b=>axle(b,kind))
   const matrix=new T.Matrix4(),scale=new T.Vector3()
-  let travel=0
+  let travel=0,slip=0
   const tracks=tank?trackRun(instances):null
-  return distance=>{
-    if(!distance&&wheels.instanceMatrix.version)return
+  return (distance,extra=0)=>{
+    if(!distance&&!extra&&wheels.instanceMatrix.version)return
     travel+=distance
+    slip+=extra
     for(let i=0;i<positions.length;i++){
       const x=positions[i],end=tank&&abs(x)>3,f=end?.84:1
-      matrix.makeRotationZ(-travel/(radius*f)).scale(scale.set(f,f,1))
+      matrix.makeRotationZ(-(travel+(x<0?slip:0))/(radius*f)).scale(scale.set(f,f,1))
       wheels.setMatrixAt(i,matrix.setPosition(x,end?.73:tank?.46:radius,0))
     }
     wheels.instanceMatrix.needsUpdate=true
@@ -910,11 +911,11 @@ export function responseVehicle(kind){
   }
   // Damage is a fraction. Each vehicle owns its finish and transforms,
   // while all copies share the immutable geometry and one M90 tile.
-  function step(dt,speed=0,flashSeconds=0,damage=0){
+  function step(dt,speed=0,flashSeconds=0,damage=0,wheelSlip=0){
     const wear=T.MathUtils.clamp(Number(damage),0,1)
     dead=wear>=.999
     mat.color.setRGB(1-.8*wear,1-.84*wear,1-.85*wear)
-    if(!dead)roll?.(dt*speed)
+    if(!dead)roll?.(dt*speed,dt*wheelSlip)
     if(lamps){
       phase=(phase+dt)%.64
       for(let i=0;i<2;i++)lamps[i].visible=!dead&&phase>=i*.32&&phase<(i+1)*.32&&phase%.16<.104

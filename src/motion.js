@@ -37,6 +37,7 @@ function act(p, action) {
 }
 export const vistaReach=110
 export const reach = 2.32, arcadeReach=17, chaseTime=6
+export const getUpGrace=1.65
 // Reject a blocked interaction at selection and again at commitment.
 export function unobstructed(a,b,boxes,ignoreVehicle,endHeight){
   const dx=b.x-a.x,dz=b.z-a.z
@@ -192,6 +193,7 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
   function update(dt, alive, pressure=0) {
     impacts.begin(pressure)
     respite=max(0,respite-dt)
+    if(player.action==='knockdown')respite=max(respite,getUpGrace)
     if(drill&&(drill.step()||!alive))remaining=dt
     if(remaining>0&&!partner&&!drill?.waiting){
       remaining=max(0,remaining-dt)
@@ -493,6 +495,15 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
         if((m.clock+=dt)>=m.until)m.mood='rest'
       }
       expressionPose(player,dt)
+      // Reuse the player's reserved solver slot. A patrol hit retains
+      // control until the body has settled and the feet are replanted.
+      if(player.action==='knockdown'){
+        if(!impacts.apply(player,dt)){
+          player.bump=0;player.vehicleHit=null
+          act(player,'')
+        }
+        return
+      }
       if(player.ragdoll||bike!==null||landing!==null||player.action==='down')impacts.apply(player,dt,0,bike,landing)
       if(partner)pairedPose(player,partner,mercy?player.t*1.8:player.t,refused)
       else for(const p of people){
@@ -523,6 +534,7 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
     get remaining(){return remaining},
     reset() {
       endDrill()
+      player.bump=0
       player.pry=player.combo=asked=mercy=special=refused=false
       verdict=remaining=respite=alertDelay=0
       partner = null

@@ -7,7 +7,7 @@ export function shoulderRig(){
   function reset(){arm=Infinity;side=1;angle=0}
   function frame(camera,dt,actor,yaw,pitch,blocked,sight=false,climb=false){
     const {x,z,level}=actor
-    const base=level+(sight?1.52:climb?1.19:1.32)
+    const base=level+(sight?1.52:climb?1.19:1.32)-(actor.crouch||0)*(sight?.51:.43)
     const wish=sight?2.54:camera.aspect>1?3.72:3.18
     const width=1/camera.projectionMatrix.elements[0]
     const rise=sin(pitch),run=cos(pitch)

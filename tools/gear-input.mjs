@@ -22,21 +22,28 @@ export async function verifyGear({qa,el,tick,tap}){
   const reset=()=>{el('reset').click();tick(4)}
   const street=()=>{qa.warp(-6,10,0);tick(7);load();tick(6)}
   street()
-  // Keep the left stick held forward and orbit with the right thumb.
+  // Counter-steer through a half orbit to keep the original world course.
   // Position, the facing of the legs and the camera are independent.
   const pad=el('view'),sense=el('sense'),original=sense.value
   sense.value='100'
   const finger=(pointerId,clientX,clientY)=>({pointerId,clientX,clientY,pointerType:'touch',timeStamp:performance.now()})
   pad.onpointerdown(finger(3,65,640));pad.onpointermove(finger(3,65,592));tick(2)
   const start=player.z
-  pad.onpointerdown(finger(4,214,638));pad.onpointermove(finger(4,366,638));tick(5)
+  pad.onpointerdown(finger(4,214,638))
+  for(let i=1;i<=5;i++){
+    const a=i*Math.PI/5
+    pad.onpointermove(finger(4,223+a/.022,638))
+    pad.onpointermove(finger(3,65-48*Math.sin(a),640-48*Math.cos(a)))
+    tick(1)
+  }
+  tick(3)
   assert(camera.position.z<player.z&&player.z<start-.5,'running toward camera')
   assert(Math.cos(player.g.rotation.y)<-.98&&Math.abs(player.festival.turn)>1.7,'look behind without reversing feet')
   pad.onpointerup(finger(4,366,638));tick(3)
   assert(camera.position.z<player.z&&Math.cos(player.g.rotation.y)<-.98,'release right stick without recentering')
-  pad.onpointerup(finger(3,65,592))
+  pad.onpointerup(finger(3,65,688))
   sense.value=original
-  console.log('PASS held forward, right thumb orbit, running toward camera, independent release')
+  console.log('PASS counter-steered right thumb orbit, running toward camera, independent release')
   reset();street()
   assert.match(el('hint').textContent,/switch gear/i)
   const body=new T.Vector3(player.x,player.level+1.23,player.z)

@@ -47,9 +47,11 @@ try{
   const snapshot=await viewerSnapshot(core)
   assert(snapshot?.['viewer/game.js.gz'],'Missing verified release cache')
   assert.equal(core.source,portable)
-  assert(core.reference['docs/characters.md'],'Missing shared character guide')
+  const guides=['docs/characters.md','docs/creator-occupancy.md']
+  const approved=new Set(file('tools/source-files.txt','utf8').split('\n'))
+  for(const doc of guides)assert(core.reference[doc],'Missing shared guide '+doc)
   for(const [p,txt] of Object.entries(core.reference)){
-    assert(p==='docs/characters.md'||p.startsWith('src/')&&p.endsWith('.js'))
+    assert(approved.has(p)&&(guides.includes(p)||p.startsWith('src/')&&p.endsWith('.js')),p)
     assert.equal(txt,file(p,'utf8'))
   }
   // Use a reference update to preserve exact measured seeds and materials.

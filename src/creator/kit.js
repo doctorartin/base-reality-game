@@ -11,6 +11,7 @@ import {playLimits} from '../play/placement.js'
 import {sampleSelections,examples,pavilion,rehearsal,wing,wingTrace,waterfront} from './examples.js'
 import {cityNames,mDist,project,siteFor,local} from './site.js'
 import {library,clips} from './library.js'
+import {helsinkiReference} from './city-plan.js'
 import {regionalReference,extractReference,focusSurvey,roundMetric} from './reference.js'
 import {vectorExtract} from './extract.js'
 import {reviewViews} from './survey.js'
@@ -98,6 +99,8 @@ export async function collectMap(site,atlas,context,places,settlements,extracts=
   }
   const regional=regionalReference(site,undefined,515)
   if(regional)return {...data,...regional}
+  const hel=helsinkiReference(site)
+  if(hel)return {...data,...hel}
   // Same bounded, user-requested tile download. Keep a wider slice of
   // the available data, without introducing any play-time provider access.
   const delta=Math.min(265,1700*Math.cos(lat*Math.PI/180)*.48)/111320,dx=delta/Math.cos(lat*Math.PI/180)
@@ -211,7 +214,12 @@ function roomStarter(original,room){
   work.detail='approximate'
   return {work,task}
 }
-export function makeKit({site,atlas,core,map,snapshot,engine,deadline,name,original,edit,scope}){
+export function makeKit(options){
+  return storeZip(kitFiles(options))
+}
+// City workspaces share a single copy of the exact offline engine, assets,
+// checker and examples. Geometry, surveys and build records stay per site.
+export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,original,edit,scope},chunkOnly=false){
   if(original&&edit)site={...site,update:{id:edit.id,revision:edit.rev}}
   const point=map.room?.mark||site.mark,[lon,lat]=point,output={},audit=evidence(site,map)
   const references={coordinates:pp(point),
@@ -226,6 +234,13 @@ export function makeKit({site,atlas,core,map,snapshot,engine,deadline,name,origi
       imagery:'https://commons.wikimedia.org/wiki/Special:MediaSearch?type=image&search='+encodeURIComponent(name+' '+(cityNames[site.city]||''))}:{}),
     source:'https://www.openstreetmap.org/copyright',license:'https://opendatacommons.org/licenses/odbl/1-0/',
     data:map.source,referenceOnly:'Optional leads only. Verify access, license and location for each view. No images included.'}
+  if(map.guide){
+    references.area=map.guide
+    references.summary='Estimated build area. Check real streets, shorelines, building footprints and heights before modeling.'
+    references.credit=map.license
+    references.citySource='https://www.geonames.org/'
+    references.regionSource='https://www.naturalearthdata.com/'
+  }
   const coverage={}
   if(map.room){
     const {work,task}=roomStarter(original,map.room)
@@ -275,6 +290,7 @@ export function makeKit({site,atlas,core,map,snapshot,engine,deadline,name,origi
   put('coverage.json',{...audit,...(coverage.inventory?{inventory:coverage.inventory}:{})},true)
   put('references.json',references,true)
   put('work.json',work,true)
+  if(chunkOnly)return output
   const meshes=library(),dimensions={...prefabs}
   // Retain old display models on updates, but don't offer them as
   // replacements for native buildings, vegetation or residents.
@@ -334,5 +350,5 @@ export function makeKit({site,atlas,core,map,snapshot,engine,deadline,name,origi
   put('examples/wing.site.json',hall)
   put('examples/wing.json',test,true)
   put('examples/wing.steps.json',wingTrace())
-  return storeZip(output)
+  return output
 }

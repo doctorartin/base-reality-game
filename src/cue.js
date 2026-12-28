@@ -54,29 +54,6 @@ export function restore(){
   pads.reset()
   walked=false
 }
-// Each thumb owns the spot where it first touched the canvas, even when
-// the drag crosses the midline. Only the raised cap travels from this base.
-function displace(node,p) {
-  if(!p){
-    if(node.style.left){
-      node.style.left=node.style.top=''
-      node.style.removeProperty('--travel')
-      node.classList.remove('floating')
-    }
-    return
-  }
-  if(node.style.left!==p.sx+'px'||node.style.top!==p.sy+'px'){
-    node.style.left=p.sx+'px'
-    node.style.top=p.sy+'px'
-    node.classList.add('floating')
-  }
-  const x=p.x-p.sx
-  const y=p.y-p.sy
-  const reach=Math.min(.58,21/(Math.hypot(x,y)||1))
-  const travel='translate3d('+Math.round(x*reach)+'px,'+Math.round(y*reach)+'px,0)'
-  if(node.style.getPropertyValue('--travel')!==travel)node.style.setProperty('--travel',travel)
-}
-
 export function frame(dt,context) {
   const touch=controlsUsed.touch
   const {drive,zoom,aim,ready,gesture}=context
@@ -91,21 +68,23 @@ export function frame(dt,context) {
   // A removed weapon or a car transition must not advertise a stale action.
   if(cues[3].hidden===aim)cues[3].hidden=!aim
   if(cues[2].hidden===zoom)cues[2].hidden=!zoom
-  let flags=coach.tick(dt,{drive,touch,ready,held,left:left?.moved,right:right?.drag,first,zoom,aim})
-  const road=drive&&touch&&ready&&left?.car?.tune
-  const demand=road&&left.car.pedalHeld?pedalPosition(left.sy-left.y,road.pedalReach):0
-  dial.draw(road?left:null,left?.car,demand)
+  let flags=coach.tick(dt,{drive,touch,ready,held,left:left?.moved,right:!!right,pinching:context.pinching,first,zoom,aim})
+  const car=context.car
+  const road=drive&&touch&&ready&&car?.tune
+  const demand=road&&left&&car.pedalHeld?pedalPosition(left.sy-left.y,road.pedalReach):0
   if(drive&&touch){
-    const car=left?.car
-    flags=pads.update(ready?dt:0,gesture,0,0,car?.speed,car?.tune?.pedalReach,flags,coach.progress)
+    // Keep the delayed steering invitation and allow either real thumb
+    // immediately, even after the 120-second guide has retired.
+    if(!coach.progress.steer&&!wheel&&!right&&!coach.turnReady)flags&=~2
+    if(left)flags|=1
+    if(right)flags|=2
   }
+  if(touch)pads.show(gesture,mode,coach.preview,car?.tune?.pedalReach)
+  else if(visible>0)pads.reset()
+  dial.draw(road?left:null,car,demand,!!(road&&(flags&1)))
   if(flags!==visible){
     visible=flags
     for(let i=0;i<cues.length;i++)cues[i].classList.toggle('shown',!!(flags&(1<<i)))
-  }
-  if(!drive){
-    if(flags&1)displace(sticks[0],left)
-    if(flags&2)displace(sticks[1],right)
   }
 }
 

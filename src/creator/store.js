@@ -27,6 +27,12 @@ export async function drafts(action='getAll',value){
   })
   return new Promise((resolve,reject)=>{
     const tx=db.transaction('builds','readwrite'),store=tx.objectStore('builds')
+    if(action==='batch'){
+      tx.oncomplete=()=>{db.close();resolve()}
+      tx.onabort=()=>{db.close();reject(tx.error||Error('Unable to save this draft.'))}
+      try{for(const entry of value)store.add(entry)}catch(e){tx.abort();reject(e)}
+      return
+    }
     const r=value===undefined?store[action]():store[action](value)
     tx.oncomplete=()=>{db.close();resolve(r.result)}
     tx.onabort=()=>{db.close();reject(tx.error)}

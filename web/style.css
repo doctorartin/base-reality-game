@@ -197,7 +197,7 @@ header #globe svg{width:21px;height:21px}
 #moveStick{left:var(--inset-l)}
 #lookStick{right:var(--inset-r)}
 #touchGuides .stick.floating{right:auto;bottom:auto;transform:translate(-50%,-50%)}
-.stick.floating:after,.stick.floating>span{transform:var(--travel)}
+.stick[data-mode=walk]:after,.stick[data-mode=walk]>span{transform:var(--pad-pose)}
 .stick:before,.stick:after,.stick>span{
  position:absolute;content:"";inset:0;border-radius:50%;
 }
@@ -223,7 +223,13 @@ header #globe svg{width:21px;height:21px}
 #touchGuides:not([data-mode=walk]) .byFoot,
 #touchGuides[data-mode=split] .combined{display:none}
 #scale{pointer-events:none;position:fixed;z-index:3;aspect-ratio:1;transform:translate(-50%,-50%);color:white;filter:drop-shadow(0 1px 1px #000) drop-shadow(0 2px 3px #0009)}
-#scale svg{display:block;width:100%;overflow:visible}
+#scale{
+ width:min(calc(var(--stick) * 2),calc(var(--stick) + 2 * var(--inset-l) - 4px));
+ left:calc(var(--inset-l) + var(--stick) / 2);
+ top:calc(100% - var(--stick-bottom) - var(--stick) / 2)
+}
+/* Cancel the global 24px icon height and outline on this square dial. */
+#scale svg{display:block;width:100%;height:auto;stroke:none;overflow:visible}
 #scale b{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);font:italic 700 14px/1.2 system-ui;white-space:nowrap;font-variant-numeric:tabular-nums}
 #scale text{font:italic 700 14px system-ui;fill:currentColor;text-anchor:middle}
 /* drive pads */
@@ -265,14 +271,14 @@ header #globe svg{width:21px;height:21px}
 /* Nail, knuckle and palm. The fingertip shares the cap's transform.
    Mirror the entire silhouette for the opposite hand. */
 .stick:is([data-demo=solo],[data-demo=steer])>span:after{
- content:"";position:absolute;width:176%;aspect-ratio:90/100;
- top:24%;left:-83%;pointer-events:none;
- background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 90 100'%3E%3Cpath fill='%23c2ffee' fill-opacity='.78' stroke='white' stroke-width='3' d='M-5 55Q19 50 41 25L56 9C67-2 86 5 82 20Q80 28 72 39C65 49 67 62 61 74Q55 88 39 104H-5Z'/%3E%3Cpath d='M57 18Q69-1 78 13Q80 20 72 27C68 31 54 24 57 18Z' fill='white' stroke='%23134d48' stroke-width='1.8'/%3E%3Cpath d='M43 32Q53 32 59 42M43 38Q48 38 51 42M17 65Q30 60 39 49' fill='none' stroke='%23377e70' stroke-width='2.3' stroke-linecap='round'/%3E%3C/svg%3E");
- filter:drop-shadow(0 1px 2px #05131e);
+ content:"";position:absolute;width:198%;aspect-ratio:90/100;
+ top:14%;left:-100%;pointer-events:none;
+ background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 90 100'%3E%3Cpath fill='%23c2ffee' fill-opacity='.96' stroke='white' stroke-width='3.5' d='M-5 55Q19 50 41 25L56 9C67-2 86 5 82 20Q80 28 72 39C65 49 67 62 61 74Q55 88 39 104H-5Z'/%3E%3Cpath d='M57 18Q69-1 78 13Q80 20 72 27C68 31 54 24 57 18Z' fill='white' stroke='%23134d48' stroke-width='1.8'/%3E%3Cpath d='M43 32Q53 32 59 42M43 38Q48 38 51 42M17 65Q30 60 39 49' fill='none' stroke='%23377e70' stroke-width='2.3' stroke-linecap='round'/%3E%3C/svg%3E");
+ filter:drop-shadow(0 1px 1px #000) drop-shadow(0 3px 4px #05131e);
  mask-image:linear-gradient(215deg,#000 52%,transparent 86%);
  -webkit-mask-image:linear-gradient(215deg,#000 52%,transparent 86%)
 }
-.stick[data-demo=steer]>span:after{left:7%;transform:scaleX(-1)}
+.stick[data-demo=steer]>span:after{left:2%;transform:scaleX(-1)}
 /* end drive pads */
 
 #zoomCue,#aimCue{bottom:var(--rail-b)}
@@ -822,7 +828,7 @@ header #globe .mapLabel svg{width:16px;height:16px;stroke-width:2.1}
 #guide .guideShare button{min-width:0;padding:6px 12px;font-size:14px}
 #guide #shareHere{background:#087868;color:white}
 #guideStatus{display:block;margin-top:6px;font-size:14px}
-body:has(dialog[open],#picker:not([hidden])) :is(#momentCue,#shareStatus){display:none}
+body:has(dialog[open],#picker:not([hidden])) :is(#touchGuides,#scale,#momentCue,#shareStatus){display:none}
 @media(max-width:850px){
   #momentCue,#shareStatus{top:calc(max(18px,env(safe-area-inset-top)) + 116px)}
   body:has(#momentCue:not([hidden])) #place{visibility:hidden}
@@ -1210,3 +1216,43 @@ header:has(#wanted:not([hidden])) .stat-delta{top:calc(100% + 40px)}
  #momentCue:not([hidden]){animation:moment-dismiss 4.25s linear both}
  @keyframes moment-dismiss{0%,90%{opacity:1}100%{opacity:0}}
 }
+
+/* World-scale city markers and the shared build sheet. */
+#placeMarks .map-label[data-status]{--label:#ffdf66;--ink:#392900}
+#placeMarks .map-label[data-status="Founded"]{--label:#89f1c0;--ink:#083c33}
+#placeMarks .map-label[data-status] span,#placeMarks .map-label[data-status]::after{color:var(--ink);background:var(--label)}
+#placeMarks .map-label[data-status] span{font-size:12px;padding:5px 9px}
+#placeMarks .map-label[data-status]:is(:hover,:focus-visible) span{border-color:var(--ink)}
+#atlasNav #builderCard{padding:0 10px;min-width:36px;color:#065649}
+#placeMarks .area-step.city-size{--pad:44px;z-index:1;touch-action:manipulation}
+#placeMarks .city-size::before{inset:1px 0;background:#fffefb;border:2px solid #ecb600;box-shadow:0 3px 12px #25341730,0 1px 2px #112c1c23}
+#placeMarks .city-size button{touch-action:manipulation}
+#placeMarks .city-size button::before{inset:6px}
+#placeMarks .city-size output{font:700 14px/1 system-ui;font-variant-numeric:tabular-nums;min-width:76px;text-align:center;border-inline:1px solid #d5dfd9;padding:3px 6px;pointer-events:none}
+#creatorMap[data-stage=city] #mapSheet h2{flex-wrap:wrap;overflow-wrap:anywhere;gap:3px 9px;align-items:baseline;margin-bottom:8px}
+#mapSheet .city-country{font-size:14px;color:#516c65;font-weight:510;letter-spacing:0}
+#mapSheet .city-estimate{display:flex;align-items:center;color:#416056;font-size:14px;font-weight:580;letter-spacing:-.2px;font-variant-numeric:tabular-nums;margin:-4px -9px -4px 0}
+#mapSheet .city-info{width:44px;min-height:44px;padding:0;display:grid;place-items:center;background:transparent;color:#234c43;border-radius:50%}
+#mapSheet .city-info svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round}
+#mapSheet .city-info:is(:hover,[aria-expanded=true]){background:#e8f6f1}
+#mapSheet .city-details{padding:10px 12px;border-radius:13px;background:#eff7f3;margin:8px 0 12px}
+#mapSheet .city-details p{font-size:14px;line-height:1.4;margin:0 0 7px}
+#mapSheet .city-details :last-child{margin-bottom:0}
+#mapSheet .city-details .text-link{padding:5px 0;font-size:14px;display:inline-flex;align-items:center}
+#mapSheet #cityPlay{margin-top:5px}
+#mapSheet .city-pitch{line-height:1.35;margin:5px 0 9px}
+#mapSheet .city-warning{display:flex;align-items:center;gap:7px;background:#fff4ce;color:#513c00;padding:8px 10px;border-radius:10px;font-size:14px;line-height:1.35;margin:6px 0}
+#mapSheet .city-warning svg{width:17px;height:17px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#mapSheet #cityDownload{margin-top:5px}
+#mapSheet .city-links{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-around;gap:0 8px;margin:3px 0 -7px}
+#mapSheet .city-links .text-link{display:flex;align-items:center;justify-content:center;min-height:44px;font-size:14px;padding:4px 1px;margin:0}
+@media(max-width:355px){
+  #mapSheet .city-links .text-link,#mapSheet .city-estimate{font-size:13px}
+  #creatorMap[data-stage=city] #mapSheet .map-chip{padding-inline:8px;font-size:13px}
+  #creatorMap[data-stage=city] #mapSheet{padding-inline:14px}
+}
+#mapSheet .city-places summary{cursor:pointer;font-size:15px;font-weight:650;padding:8px 0}
+#mapSheet .city-places button,#buildBody a.text-link{display:block}
+#mapSheet a.text-link,#buildBody a.text-link{color:#075549;text-decoration:underline;text-align:center;padding:9px}
+#buildBody label :is(input,textarea){display:block;width:100%;margin:6px 0 14px;padding:12px;color:#12342e;background:white;border-radius:10px;border:1px solid #a4c7b8;font:inherit}
+@media(max-width:390px){#atlasNav button{padding-inline:8px}}

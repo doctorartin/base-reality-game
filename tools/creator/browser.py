@@ -391,7 +391,7 @@ def block(s):
  log('PASS blocked occupied site and recovered original draft')
 cases.update(atlas=atlas,repair=repair,block=block)
 
-def step(s,key,n,t=62):
+def step(s,key,n,t=62,travel=43):
  # Drive movement from actual Chrome keys / touch events. Step only the frame clock.
  if not s.mobile:s.p.keyboard.down(key)
  else:
@@ -399,7 +399,7 @@ def step(s,key,n,t=62):
   def touch(op,dy):
    finger.send('Input.dispatchTouchEvent',{'type':op,'touchPoints':[] if op=='touchEnd' else [{'x':100,'y':622+dy,'id':1}]})
   touch('touchStart',0)
-  touch('touchMove',-43 if key=='w' else 43)
+  touch('touchMove',-travel if key=='w' else travel)
  path=s.e("([n,t])=>Array.from({length:n},()=>{G.dt(t);return [G.player.x,G.player.z]})",[n,t])
  if s.mobile:touch('touchEnd',0);finger.detach()
  else:s.p.keyboard.up(key)
@@ -411,10 +411,10 @@ def cross(s,slug='pildammsvagen'):
  assert s.e('G.created.current.site.source[0].status')=='open'
  # All the way from the guest link into the original street and back with continuous movement.
  trace=[s.e('[G.player.x,G.player.z]')]
- # A 43 px downward pull invokes DirectDriver.reverse, turning the follow
- # camera too. A second pull reverses direction again on touch.
+ # Walk the same distance at 60% speed on touch so the delayed follow
+ # can finish the half-turn before the second downward pull.
  for i,key in enumerate(('s','s' if s.mobile else 'w')):
-  travel=step(s,key,31 if not s.mobile else 30)
+  travel=step(s,key,50,travel=23) if s.mobile else step(s,key,31)
   trace.extend(travel)
   coords=s.e('G.created.primary.asset.here(G.player.x,G.player.z)')
   log('cross',slug,key,coords,s.e('G.status()'))
@@ -929,7 +929,7 @@ def journey(s):
  pt='55.5914920, 12.9831200'
  choose(s,pt);current(s,'build')
  assert coord(s)==pt and 'Mariedalsvägen' in s.at('#siteName').inner_text()
- assert s.at('#kitButton').inner_text()=='Download Builder Kit'
+ assert s.at('#kitButton').inner_text()=='Download ZIP'
  assert s.at('#adjustArea').count()==0
  assert s.at('.area-step button').count()==10
  assert s.e("""Array.from(document.querySelectorAll('.area-step button')).every(b=>{
@@ -1088,8 +1088,8 @@ def faults(s):
  gate['catalog']=False;s.click('#retryServices')
  current(s,'build')
  assert coord(s)==coords
- assert 'coordinates-only' in s.at('#kitButton').inner_text()
- assert 'Street lookup unavailable' in s.at('#mapSheet').inner_text()
+ assert s.at('#kitButton').inner_text()=='Download ZIP'
+ assert 'Street details couldn’t load' in s.at('#mapSheet').inner_text()
  assert s.at('#serviceState').is_hidden()
  assert seen['geometry'] and seen['raster']
  log('PASS fail closed on missing catalog, keep chosen pin and distinguish missing geometry',s.device)
@@ -1100,7 +1100,7 @@ def faults(s):
  s.click('#retryStreet')
  current(s,'build')
  assert coord(s)==coords and area in s.at('.kit-options').text_content()
- assert s.at('#kitButton').inner_text()=='Download Builder Kit'
+ assert s.at('#kitButton').inner_text()=='Download ZIP'
  assert 'Estimated area' in s.at('#mapSheet').inner_text()
  assert all(not t or t==origin+'/' for t in headers),headers[:3]
  gate['shard']=True

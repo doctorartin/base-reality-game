@@ -52,6 +52,7 @@ const start=assets['/game.js'][1].indexOf(kit)
 if(start<0)throw Error('Missing built-in Neptunigatan package')
 const stockRange=';export const stockData=assets["/game.js"][1].slice('+start+','+(start+kit.length)+')'
 const atlas=Object.fromEntries(['registry','context'].map(k=>[k,file('src/creator/'+k+'.gz').toString('base64')]))
+atlas.cityIndex=file('src/creator/cities.gz').toString('base64')
 if(preview){
   const {previewPlaces,streetStudy}=await import('./creator/fixtures.mjs')
   atlas.examples=previewPlaces()
@@ -71,7 +72,7 @@ const reference=['malmo/facades','malmo/addresses','malmo/roofs','malmo/access',
   'malmo/lund','malmo/streetcraft','malmo/life','malmo/paving','malmo/flow','malmo/furniture',
   'stockholm/geometry','stockholm/public-space','stockholm/surfaces','people','central/field-motion',
   'motion','interaction','ride','boarding','evasion','prop-play','creator/living','creator/street-scene',
-  'creator/scene','creator/cladding','creator/horizon','creator/surround','creator/survey','creator/contours','creator/decks','creator/furniture','creator/directions','creator/native-plan','creator/contract','creator/site','creator/runtime','creator/street-surfaces',
+  'creator/scene','creator/cladding','creator/horizon','creator/surround','creator/survey','creator/contours','creator/decks','creator/furniture','creator/directions','creator/native-plan','creator/contract','creator/site','creator/runtime','creator/city-stream','creator/street-surfaces',
   'malmo/model','malmo/detail','malmo/housing','malmo/parking','stockholm/model','stockholm/streets',
   'commuter','commuter-finish','seat','entrances','central/crowd-pass','game',
   'creator/construction','creator/window-rows','creator/house','rooms/balconies','rooms/break-ring','rooms/cut-volume',
@@ -154,10 +155,11 @@ mkdirSync('dist/server',{recursive:true})
 mkdirSync('dist/.openai',{recursive:true})
 if(existsSync('.openai/hosting.json'))cpSync('.openai/hosting.json','dist/.openai/hosting.json')
 cpSync('drizzle','dist/drizzle',{recursive:true})
-if(driveLab){
+if(preview&&process.env.BR_KEEP_TRIALS==='1'||driveLab){
   const path='dist/drizzle/meta/_journal.json'
   const journal=JSON.parse(file(path))
-  journal.entries.push({idx:4,version:'6',when:1798333200001,tag:'0004_drive_trials',breakpoints:true})
+  journal.entries.splice(4,0,{idx:4,version:'6',when:1798333200001,tag:'0004_drive_trials',breakpoints:true})
+  journal.entries.forEach((e,i)=>e.idx=i)
   writeFileSync(path,JSON.stringify(journal,null,2)+'\n')
   cpSync('tools/drive-lab/0004_drive_trials.sql','dist/drizzle/0004_drive_trials.sql')
 }

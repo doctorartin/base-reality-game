@@ -46,12 +46,12 @@ export function vaulting(p){
     // so the feet leave the top before the body lowers past the face.
     const down=!!target.down,from=down?target:p,to=down?p:target
     const base=from.level||0,step=target.transfer&&Math.abs(to.level-base)<.22
-    const rail=Math.max(step ? .18 : 0,target.rail||0),rise=to.level+rail-base
+    const rail=target.sill?target.rail:Math.max(step ? .18 : 0,target.rail||0),rise=to.level+rail-base
     const dx=to.x-from.x,dz=to.z-from.z
-    if(!Number.isFinite(dx+dz+rise)||rise<=.14||rise>3.001||hypot(dx,dz)>1.8)return false
+    if(!Number.isFinite(dx+dz+rise)||(!target.sill&&rise<=.14)||rise>3.001||hypot(dx,dz)>1.8)return false
     const span=hypot(dx,dz)
-    const duration=Math.max(.32+.32*rise,span*(rise<.92?.27:.58))
-    flight={x:from.x,z:from.z,dx,dz,base,rise,rail,down,land,target,t:down?1:0,duration}
+    const duration=target.sill?.56+.32*rise:Math.max(.32+.32*rise,span*(rise<.92?.27:.58))
+    flight={x:from.x,z:from.z,dx,dz,base,rise,rail,down,land,target,duck:p.crouch||0,t:down?1:0,duration}
     p.angle=Math.atan2(flight.dx,flight.dz)
     return true
   },
@@ -60,9 +60,18 @@ export function vaulting(p){
     const t=f.t=f.down?Math.max(0,f.t-dt/f.duration):Math.min(1,f.t+dt/f.duration)
     const ease=(a,b)=>{const u=Math.max(0,Math.min(1,(t-a)/(b-a)));return u*u*(3-2*u)}
     let s=t-sin(2*PI*t)*.105
-    if(f.target){
+    if(f.target?.sill){
+     // Plant on the sill and stay folded until the trailing foot is
+     // through. Level and body use the same height as the fit test.
+     const lift=ease(.03,.28)*(1-ease(.72,.97))
+     s=ease(.24,.76)
+     const floor=f.base+(f.target.level-f.base)*s
+     p.level=floor+(f.base+f.rise-floor)*lift
+     p.crouch=ease(0,.23)*(1-ease(.77,1))
+    }else if(f.target){
      const reach=Math.max(0,f.rise-1.42)
-     const low=f.rise<.92
+     const low=f.rise<.92&&!f.target.vehicle
+     if(f.target.duck)p.crouch=(1-ease(.79,1))*(f.down?1:f.duck+(1-f.duck)*ease(0,.27))
      s=low?ease(.08,.98):.06*ease(0,.31)+.94*ease(.58,.95)
      p.level=f.base+reach*ease(.08,.34)+(f.rise-reach)*ease(low?.06:.38,low?.69:.73)+
        .1*sin(PI*ease(.5,1))-f.rail*ease(.82,1)
@@ -74,6 +83,7 @@ export function vaulting(p){
   pose(){
     if(!flight)return
     ledge(p,flight)
+    return flight.target?.duck?flight.t:0
   }
  }
 }

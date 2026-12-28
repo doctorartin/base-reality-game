@@ -1,7 +1,7 @@
 // An editable starting plan, never a claim about an unobserved street.
 // Every placement is on a source line or explicitly marked as inferred.
 import {contours,identify,plannedHouses} from './survey.js'
-import {blockIntervals,areaOf,starterChecks,districtFormat,currentFormat,budgetsFor,threshold,approach,continuation,partyWall,occupancyVersion} from './contract.js'
+import {blockIntervals,edgeDistance,areaOf,starterChecks,districtFormat,currentFormat,budgetsFor,threshold,approach,continuation,partyWall,occupancyVersion} from './contract.js'
 import {section,streetWidth,footStreet,planWidth} from './street-plan.js'
 import {local} from './site.js'
 import {clipped,roundMetric as round} from './reference.js'
@@ -34,6 +34,9 @@ export function nativePlan(site,map,name,coverage={},version=3){
       ['bricks','brick'].includes(surf)?'brick':surf==='concrete'?'concrete':
       surf==='paving_stones'||foot&&surf!=='asphalt'?'pavement':'road'
     for(const ends of blockIntervals(site.outline,...segment)){
+      // Millimetre-rounded survey segments can graze an outline just
+      // outside the valid street. Retain them only in the source map.
+      if(site.outline&&ends.some(p=>edgeDistance(site.outline,...p)<-1e-6))continue
       if(length(ends.flat())>=2)lines.push({strip:[...ends.flat(),w],finish,foot,ref,id})
     }
   }

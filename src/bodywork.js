@@ -12,10 +12,10 @@ function fold(p,zone,amount,total,wheel){
   const {end,dir,s,t}=zone
   const x=p.x,y=p.y,z=p.z
   const along=dir*(end?x:z),offset=(end?z:x)-t
-  const falloff=total?(end?1.55:.91):(end?.91:.64)
-  const f=ease(1-(s-along)/falloff)*ease(1-abs(offset)/(total?3.7:end?1.41:1.75))
+  const falloff=total?(end?1.55:.91):zone.pair?(end?1.18:.78):(end?.91:.64)
+  const f=ease(1-(s-along)/falloff)*ease(1-abs(offset)/(total?3.7:zone.pair?2.12:end?1.41:1.75))
   const depth=amount*f
-  if(wheel&&!total)return
+  if(!total&&(wheel||!depth))return
   const ridge=sin(10*along+1.3*offset)-.4*cos(17*offset)
   if(end){
     p.x-=dir*depth*(total?1.09:.48)
@@ -39,7 +39,7 @@ function privateBody(m){
   const parts=[]
   const roots=m.bus?[m.front,m.tail]:m.forks?[m.mesh,m.forks]:[m.mesh]
   for(const root of roots)for(const node of root.children){
-    if(!node.isMesh||node.isInstancedMesh||node.name==='Focus contour'||!node.visible)continue
+    if(!node.isMesh||node.isInstancedMesh||node.name==='Focus contour'||node.name==='Ground contact'||!node.visible)continue
     node.updateMatrix()
     const original=node.geometry,g=original.clone()
     node.geometry=g
@@ -278,7 +278,7 @@ export function bodywork(scene,boxes,stats,glass,ground,free){
     stats.dents++
     return true
   }
-  function mark(m,q,loss,total=false){
+  function mark(m,q,loss,total=false,pair=false){
     if(m.totaled||m.wrecked||loss<2.1)return
     finishFold(m)
     prepare(m)
@@ -295,6 +295,10 @@ export function bodywork(scene,boxes,stats,glass,ground,free){
       stats.dents++
       return true
     }
+    if(pair){
+      z.pair=true
+      z.s=(end?m.length:m.width)*.48
+    }
     const level=total?1:min(.86,prev+max(.075,(loss-1.6)/26))
     const amount=level-prev
     if(!amount&&!total)return
@@ -306,8 +310,17 @@ export function bodywork(scene,boxes,stats,glass,ground,free){
     w.power=min(.54,w.power+amount*(end?(dir>0?.46:.23):.09))
     w.steer=min(.43,w.steer+amount*(axle?.24:.08)+(tyre?.095:0))
     w.grip=min(.47,w.grip+amount*(end?.14:.24)+(tyre?.115:0))
+    // Give sheet metal more visible travel than the mechanical wear.
+    // Bound repeated hits on the same panel and keep the far end intact.
+    let crush=amount
+    if(pair){
+      const panels=w.crush??={}
+      const before=panels[key]||0
+      crush=min(1-before,amount*1.6+.1)
+      panels[key]=before+crush
+    }
     const shed=prev<.59&&level>=.59&&detach(m,q,z,loss)
-    if(crumple(m,z,total?1:amount,total,level>=.38&&prev<.38,shed)){
+    if(crumple(m,z,total?1:crush,total,level>=.38&&prev<.38,shed)){
       w.panes++;stats.shattered++
       glass.splinters(q,m,ground(m,m.x,m.z))
     }

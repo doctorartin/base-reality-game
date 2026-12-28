@@ -1,3 +1,4 @@
+import {citySite,cityPoint,cityBounds} from './city-stream.js'
 import {listPlaces,readBuild,buildId,draftId,requested,pack} from './store.js'
 import {project,siteFor,intersectsPlace} from './site.js'
 import {attach,mountEntrance} from './scene.js'
@@ -8,7 +9,7 @@ import {installWalkers} from './living.js'
 import {creatorRooms} from './occupancy.js'
 import {bindStreetInteriors} from './buildings.js'
 
-export function sharedMap(outside,player,onChange,onMount){
+export function sharedMap(outside,player,onChange,onMount,occupied=()=>null){
   const installed=new Map(),waiting=new Set(),failed=new Map(),rooms=new Map()
   let directory=[],neighbours=[],previous,current=null,chamber,primary=null
   // Street rooms are local to the mounted package. Catalog refreshes and
@@ -54,6 +55,7 @@ export function sharedMap(outside,player,onChange,onMount){
   async function refresh(){
     try{
       const listings=await listPlaces()
+      if(primary?.place.batch)return
       // This world instance is isolated from the two city directories.
       neighbours=listings.places
       for(const [id,m] of installed)m.street?.context?.(neighbours.filter(q=>q.id!==id))
@@ -83,6 +85,7 @@ export function sharedMap(outside,player,onChange,onMount){
       }
     }catch{primary?.asset?.street?.context?.([])} // A standalone scene never mounts another claim in the same world instance.
   }
+  let bounds,dirty=false
   function mount(res){
     const asset=attach(res.site,res.pkg,outside.scene,res.place,outside.sky.material.map,res.surround)
     if(asset.street){
@@ -99,6 +102,7 @@ export function sharedMap(outside,player,onChange,onMount){
       }
     }
     installed.set(res.place.id,asset)
+    if(res.place.batch)dirty=true
     return asset
   }
   async function nearby(x,z){
@@ -113,6 +117,43 @@ export function sharedMap(outside,player,onChange,onMount){
       finally{waiting.delete(meta.id)}
     }
   }
+  // Read only directly connected chunks close to a crossing. Public
+  // metadata and private IndexedDB drafts use the same validated links.
+  async function streamCity(m,x,z){
+    if(!m||waiting.size>=1)return
+    const toLoad=m.place.links.map(link=>{
+      const [u,v]=cityPoint(primary.site,link.ll)
+      return {...link,d:Math.hypot(u-x,v-z)}
+    }).sort((a,b)=>a.d-b.d)
+    for(const {id,d} of toLoad){
+      if(installed.has(id)||waiting.has(id)||performance.now()<(failed.get(id)||0))continue
+      if(d>155&&(!m.contains(x,z,0)||m.contains(x,z,68)))continue
+      // Three local chunks plus a pinned arrival or occupied vehicle.
+      // Evict only distant neighbours, never the active crossing.
+      const pinned=occupied()
+      if(installed.size>=4){
+        const distance=a=>Math.hypot(x-a.cx,z-a.cz)
+        const victim=[...installed.values()].filter(a=>a!==m&&a!==pinned&&a!==primary.asset&&!a.contains(x,z,-28))
+          .sort((a,b)=>distance(b)-distance(a))[0]
+        if(!victim||distance(victim)<d+48)continue
+        victim.detach?.();victim.dispose();installed.delete(victim.place.id);dirty=true
+      }
+      waiting.add(id)
+      try{
+        const res=await readBuild(id,!!primary.draft)
+        if(res.place.batch!==primary.place.batch||!res.place.links.some(l=>l.id===m.place.id))throw Error('Missing return link')
+        if(!installed.has(id)&&installed.has(m.place.id))mount({...res,site:citySite(primary.site,res.site)})
+      }catch{failed.set(id,performance.now()+8000)}
+      finally{waiting.delete(id)}
+      return
+    }
+  }
+  function updateBounds(){
+    const assets=[...installed.values()]
+    bounds=cityBounds(assets)
+    dirty=false
+    for(const m of assets)m.street?.context?.(assets.filter(a=>a!==m).map(a=>a.site))
+  }
   let age=2
   function tick(dt,inside){
     age+=dt
@@ -120,18 +161,28 @@ export function sharedMap(outside,player,onChange,onMount){
     if(inside)current=chamber
     else {
       const {x,z}=player
-      if(age>.75){
+      const city=!!primary?.place.batch
+      const refresh=age>(city ? .36 : .75)
+      if(refresh){
         age=0
         if(directory.length)nearby(x,z)
         if(facades.size)nearbyDoors(x,z)
       }
       for(const [id,m] of installed){
         const d=(m.cx-x)**2+(m.cz-z)**2
-        if(d>(208+(m.site.outline?m.radius:0))**2&&m!==primary?.asset){
+        if(d>((city?130:208)+(m.site.outline?m.radius:0))**2&&m!==primary?.asset&&(!city||occupied()!==m)){
+          if(city)dirty=true
           m.detach?.();m.dispose();installed.delete(id);continue
         }
         m.group.visible=d<(m.radius+135)**2
         if(m.contains(x,z,m.site.kind==='infill'?-1.8:0))current=m
+      }
+      if(city){
+        if(!current)current=Array.from(installed.values()).find(m=>m.contains(x,z,-.2))
+        if(refresh)streamCity(current,x,z)
+        const changed=dirty
+        if(dirty)updateBounds()
+        if(current!==previous||changed||refresh)for(const m of installed.values())m.street?.showContext?.(m===current)
       }
     }
     if(current)current.tick(dt)
@@ -154,7 +205,9 @@ export function sharedMap(outside,player,onChange,onMount){
         nearbyDoors(res.site.entry.x,res.site.entry.z)
         return null
       }
-      return primary.asset=mount(res)
+      primary.asset=mount(res)
+      if(dirty)updateBounds()
+      return primary.asset
     },
     async room(slot){
       if(!rooms.has(slot)&&inline.has(slot))return inline.get(slot)
@@ -167,6 +220,7 @@ export function sharedMap(outside,player,onChange,onMount){
       return chamber
     },
     clear(x,z){
+      if(bounds)return bounds.clear(x,z)
       for(const m of installed.values()){
         if(Math.abs(x-m.cx)>m.radius+1||Math.abs(z-m.cz)>m.radius+1)continue
         const clear=m.clear(x,z)

@@ -1,3 +1,8 @@
+import {cityArea} from './area-controls.js'
+import {cityIndex,cityLabels,term} from './city-index.js'
+import {cityDistricts,proposeCity,estimatedCity,cityLimits,growsAround} from './city-plan.js'
+import {makeCityKit} from './city-kit.js'
+import {maxCityBytes,checkCityPackage,cityFormat} from './city-contract.js'
 import {api,event} from '../community.js'
 import {world} from '../shared.js'
 import {availableMarks} from './picker.js'
@@ -111,17 +116,19 @@ async function correction(d,error,conflict){
 }
 async function upload(file,known){
   panel('Package check','Checking your build…')
-  if(file.size>maxBytes){
-    paragraph('This file is '+Math.ceil(file.size/1024)+' KiB. Ask for the finished .br.json file, at most '+maxBytes/1024+' KiB. Keep the original on your device.','br-box br-warn')
+  if(file.size>maxCityBytes){
+    paragraph('This file is '+Math.ceil(file.size/1024)+' KiB. Ask for the finished .br.json file, at most '+maxCityBytes/1024+' KiB. Keep the original on your device.','br-box br-warn')
     command('Choose a smaller file',()=>fileChooser(known),true)
     return
   }
   const raw=await file.text()
+  let pkg,site
+  try{pkg=JSON.parse(raw)}catch{}
+  if(pkg?.format===cityFormat||known?.renewCity)return cityUpload(pkg,known)
+  if(file.size>maxBytes)throw Error('Keep each individual place under '+maxBytes/1024+' KiB.')
   const draft={id:crypto.randomUUID(),date:Date.now(),name:file.name,raw,selection:known?.selection,trial:!!known?.trial}
   await archive(draft)
-  let pkg,site
-  try{pkg=JSON.parse(raw)}
-  catch{return correction(draft,'Invalid JSON. Return the single .br.json file without Markdown, comments or code.')}
+  if(!pkg){return correction(draft,'Invalid JSON. Return the single .br.json file without Markdown, comments or code.')}
   const category=pkg?.selection?.kind==='interior'?'interior':'area'
   if(!draft.trial)call('upload',{category}).catch(()=>{})
   let directory,atlas
@@ -193,6 +200,7 @@ async function publish(d){
   }
 }
 function review(d){
+  if(d.cityRoot||d.cityPlan)return cityReview(d).catch(e=>issue(e.message))
   panel('Private preview · '+modes[d.selection.kind],d.name)
   const {stats:s,package:p}=d
   paragraph(short(p)+(d.edit?' · Update v'+(d.revision+1):'')+' · '+p.credit)
@@ -223,6 +231,7 @@ function review(d){
   command('Save checked package',()=>download(kitNames(p.name).package,'application/json',JSON.stringify(p)))
 }
 function listing(d){
+  if(d.cityRoot||d.cityPlan)return cityReview(d)
   if(d.pending)return upload(new File([d.raw],d.name),d)
   if(d.error)return correction(d,d.error,d.conflict)
   if(d.shared)return jump(d.shared)
@@ -245,7 +254,7 @@ async function reopenKit(d){
 async function showDrafts(){
   panel('This device','Your drafts')
   const all=await drafts()
-  const items=all.filter(d=>!d.kit&&!d.shared).sort((a,b)=>b.date-a.date)
+  const items=all.filter(d=>!d.cityRoot&&!d.kit&&!d.shared).sort((a,b)=>b.date-a.date)
   if(!items.length)paragraph('Your checked builds and repair files will appear here. Drafts stay on this device after the 24-hour notice ends.')
   for(const d of items){
     const button=btn(body(),d.name,()=>listing(d),'br-item')
@@ -306,10 +315,11 @@ async function historyOf(p){
 async function publishedInfo(p,saved=false){
   panel(saved?'Published · v'+p.rev:modes[p.kind]+' · v'+p.rev,p.name)
   paragraph(p.by+' · '+short(p))
+  if(p.builder)btn(body(),'Builder profile · '+p.by,()=>profileCard(p.builder),'br-item')
   paragraph(p.credit,'br-box')
   command('Share place',async()=>feedback(await sharePlace(p)),true)
   command('Copy link',async()=>feedback(await sharePlace(p,true)))
-  if(p.own){
+  if(p.own&&!p.batch){
     command('Get update kit',async()=>setupKit((await pack('registry')),p.selection,p.name,p))
     command('Version history',()=>historyOf(p))
   }
@@ -371,7 +381,8 @@ function refreshIndex(allowBuild=true){
 function reset(stage,point=null){
   selectionId++
   content().inert=false;el('uploadBuild').disabled=false
-  Object.assign(model,{stage,point,opportunity:null,house:null,doors:[],door:null,room:null,stop:null,city:null,site:null,name:'',edit:null,
+  if(el('atlasTip').lastChild)el('atlasTip').lastChild.textContent='Tap anywhere to play or build'
+  Object.assign(model,{stage,point,proposal:null,chosenCity:null,cityStep:'',cityOptions:null,cityRange:null,citySizes:null,lockedCity:null,growthFrom:null,centre:null,adjusting:false,opportunity:null,house:null,doors:[],door:null,room:null,stop:null,city:null,site:null,name:'',edit:null,
     published:null,survey:null,areaPlan:null,choices:[],chosen:null,success:null,reason:'',warning:null,
     queue:null,returnTo:null,mappedPlan:null,refit:false,join:null,sharedRooms:[],engine:0,expanded:false,busy:false,canDrag:false,drag:null,choosing:false})
   restricted(el('siteNote'))
@@ -385,6 +396,7 @@ function dismiss(restore=true){
 function back(){
   if(!el('findPanel').hidden)return hideFind()
   if(model.stage==='browse')return el('creatorMap').close()
+  if(model.stage==='city')return cityBack()
   if(model.stage==='entrances'){
     model.stage='inside';render();return focusSite()
   }
@@ -435,12 +447,431 @@ function updateState(){
   el('creatorBack').title=model.stage==='browse'?'Back to game':'Back'
   model.controller?.invalidate()
 }
+async function loadCities(){
+  const [cities,registry]=await Promise.all([cityIndex(),call('cities')])
+  model.directory=registry
+  model.cityLabels=cityLabels(cities,model.live.filter(p=>!p.sample),registry.cities)
+  model.controller?.invalidate()
+  if(!el('findPanel').hidden)find()
+}
+const cityRoute=id=>'/?create=area&city='+encodeURIComponent(id)
+function signIn(host,returnTo,label){
+  const a=node(host,'a',label,'text-link')
+  a.href='/signin-with-chatgpt?return_to='+encodeURIComponent(returnTo)
+  a.target='_top'
+}
+function selectCity(city){
+  hideFind()
+  model.saved??=model.controller.save()
+  reset('city',city.ll)
+  model.chosenCity=city
+  if(!city.founder)return propose({scale:'centre'})
+  render()
+  model.controller.go(city.ll,15)
+}
+function chooseBlock(city){
+  dismiss(false)
+  model.controller.go(city.id==='658225'?[24.944,60.1688]:city.ll,1.1)
+  el('atlasTip').lastChild.textContent='Tap a street to build a block'
+}
+function showProposal(p,options,growthFrom=null){
+  model.growthFrom=growthFrom
+  restricted(el('siteNote'))
+  content().inert=false
+  model.proposal=p
+  model.cityOptions=options
+  model.cityStep='preview'
+  model.adjusting=false
+  render()
+  model.controller.frameSite(p.sites.flatMap(s=>s.ring),p.sites[0].mark)
+}
+function cityMenu(){
+  ++selectionId
+  restricted(el('siteNote'))
+  content().inert=false
+  model.proposal=null
+  model.cityStep='district'
+  model.adjusting=false
+  render()
+}
+function cityBack(){
+  const {cityStep:step,cityOptions:opts,chosenCity:c}=model
+  if(step==='done')return showProposal(model.proposal,opts)
+  if(step==='custom'||step!=='district'&&opts?.scale==='district'){
+    if(cityDistricts(c).length)return cityMenu()
+    if(step!=='custom')return customDistrict(c)
+    model.cityStep='district'
+    return cityBack()
+  }
+  if(step==='district'){
+    if(model.centre){
+      ++selectionId
+      model.cityRange=model.centre.range
+      model.citySizes=model.centre.sizes
+      return showProposal(model.centre.p,model.centre.opts)
+    }
+    return selectCity(c)
+  }
+  dismiss()
+}
+async function propose(options){
+  const c=model.chosenCity,token=++selectionId
+  const centre=options.scale==='centre'
+  const opts={...options,adjust:0}
+  model.cityOptions=opts
+  model.cityRange=cityLimits(c.id,opts)
+  model.proposal=null
+  model.cityStep='loading'
+  restricted(el('siteNote'))
+  render()
+  function apply(p){
+    model.citySizes=new Map([[0,p]])
+    if(centre)model.centre={p,opts,range:model.cityRange,sizes:model.citySizes}
+    showProposal(p,opts)
+  }
+  // An installed plan can resolve in this frame. For slower connections,
+  // show the offline outline immediately. Never replace a reviewed,
+  // resized or downloaded selection with a late response.
+  let initial
+  const early=()=>{
+    if(c.id==='658225'&&(!opts.point||centre)||!here(token)||model.proposal)return
+    try{initial=estimatedCity(model.atlas,c,opts);apply(initial)}catch{}
+  }
+  const timer=setTimeout(early,80)
+  try{
+    const p=await proposeCity(model.atlas,c,opts,model.earth.extracts)
+    if(!here(token)||initial&&(model.lockedCity===initial||p.estimated&&!p.detail))return
+    apply(p)
+  }catch{
+    if(!here(token))return
+    early()
+    if(model.proposal)return
+    model.cityStep='unavailable'
+    render()
+    issue('We couldn’t draw an area here. Try a nearby street.')
+  }finally{clearTimeout(timer)}
+}
+async function resizeCity(delta){
+  if(model.cityStep!=='preview'||model.adjusting||Math.abs(delta)!==1)return
+  const {cityOptions:opts,proposal:old,cityRange:range,chosenCity:c}=model
+  const token=++selectionId
+  model.adjusting=true
+  content().inert=true
+  restricted(el('siteNote'))
+  model.controller.invalidate()
+  try{
+    for(let n=opts.adjust+delta;n>=range[0]&&n<=range[1];n+=delta){
+      const next={...opts,adjust:n}
+      const sizes=model.citySizes
+      if(!sizes.has(n)){
+        let candidate
+        try{candidate=await proposeCity(model.atlas,c,next,model.earth.extracts,sizes.get(0))}
+        catch(e){if(!e.boundary)throw e}
+        if(!here(token))return
+        // Remember skipped sizes as well. Going back must retrace the same outlines.
+        const fits=candidate&&cityArea(candidate.stats.area)!==cityArea(old.stats.area)&&
+          (delta>0?growsAround(candidate,old):growsAround(old,candidate))
+        sizes.set(n,fits?candidate:null)
+      }
+      const p=sizes.get(n)
+      if(!p)continue
+      if(opts.scale==='centre')model.centre={p,opts:next,range,sizes:model.citySizes}
+      showProposal(p,next,delta>0?old.stats.hours:null)
+      return
+    }
+    range[delta>0?1:0]=opts.adjust
+    issue(delta>0?'No more connected blocks here.':'This is the smallest connected area here.')
+  }catch(e){
+    if(here(token))issue(e.message)
+  }finally{
+    if(here(token)){
+      model.adjusting=false
+      content().inert=false
+      model.controller.invalidate()
+    }
+  }
+}
+function cityAreas(c){
+  const native={'2692969':'malmo','2673730':'stockholm'}[c.id]
+  const areas=c.built.filter(b=>!b.batch||b.ordinal===0)
+  const legacy=native?model.live.filter(p=>p.legacy&&p.kind==='area'&&p.mark&&mDist(c.ll,p.mark)<12000):[]
+  const arrival=native?model.landmarks.filter(q=>q.stop.cityKey===native)
+    .sort((a,b)=>mDist(c.ll,a.ll)-mDist(c.ll,b.ll))[0]:null
+  const centre=areas.find(a=>a.scale==='centre')
+  if(arrival||centre){
+    action('Play',async()=>{
+      if(centre)return jump(centre.id)
+      const id=selectionId
+      const ok=await visitStop?.(arrival.stop)
+      if(!here(id))return
+      if(ok)el('creatorMap').close()
+      else issue('Choose a nearby street to start.')
+    },'cityPlay')
+  }else if(native)action('Choose where to play',()=>region(native))
+  const options=[...legacy,...areas.filter(a=>a!==centre)]
+  if(!options.length)return
+  const details=node(content(),'details','','city-places')
+  node(details,'summary',(c.founder?'More places to play':'Play here')+' · '+options.length)
+  for(const area of options)link(details,area.buildName||area.name,()=>area.legacy?location.assign('/?area='+encodeURIComponent(area.id)):showPlace(area))
+}
+function customDistrict(c){
+  ++selectionId
+  model.cityStep='custom';model.proposal=null;model.adjusting=false
+  content().inert=false;restricted(el('siteNote'))
+  render()
+  model.controller.go(c.id==='658225'?[24.944,60.1688]:c.ll,4)
+}
+function cityAlternatives(c){
+  const choices=node(content(),'div','','city-links')
+  link(choices,'Build a district',()=>cityDistricts(c).length?cityMenu():customDistrict(c),'cityDistrict')
+  link(choices,'Build a block',()=>chooseBlock(c),'cityBlock')
+}
+function reservation(host,c){
+  const reserved=c.reservation
+  if(reserved&&!reserved.own)return
+  if(!model.directory.signed){
+    signIn(host,cityRoute(c.id),'Sign in to reserve 72 hours')
+    return
+  }
+  link(host,reserved?'Release reservation':'Reserve 72 hours',async()=>{
+    await call(reserved?'release':'reserve',{city:c.id})
+    await loadCities()
+    if(model.chosenCity!==c)return
+    const updated=model.cityLabels.find(v=>v.id===c.id)
+    if(updated.founder)return selectCity(updated)
+    model.chosenCity=updated
+    render()
+  })
+}
+const effortWarning='Building a full city centre can take 10+ hours of AI-agent work, depending on its size and complexity. For a faster contribution, start with a district or block.'
+function cityEstimate(host,p,c){
+  const {streets,buildings,hours}=p.stats
+  const centre=p.plan.scale==='centre'
+  const estimate=node(host,'div','','city-estimate')
+  node(estimate,'span',(p.estimated&&hours===10?'10+':'~'+hours)+' h with AI')
+  const info=node(estimate,'button','','city-info')
+  info.type='button';info.id='cityInfo';info.title='About this build'
+  info.setAttribute('aria-label',info.title)
+  info.setAttribute('aria-controls','cityDetails')
+  info.setAttribute('aria-expanded','false')
+  icon(info,'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5m0-9v.3')
+  const details=node(content(),'div','','city-details')
+  details.id='cityDetails';details.hidden=true
+  info.onclick=()=>{
+    details.hidden=!details.hidden
+    info.setAttribute('aria-expanded',String(!details.hidden))
+    if(!details.hidden)model.lockedCity=p
+  }
+  if(p.estimated)node(details,'p','This is an estimated area. Your AI will need to check local streets and buildings before building it.')
+  else if(p.plan.cityId==='658225'&&centre)node(details,'p','Helsinki Central Station to Esplanadi')
+  const facts=[cityArea(p.stats.area)]
+  if(streets)facts.push(streets+' named streets')
+  if(buildings)facts.push(buildings+' buildings')
+  node(details,'p',facts.join(' · '))
+  if(centre){
+    node(details,'p',effortWarning).id='cityWarning'
+    node(details,'p','The first person to publish the complete centre gets permanent credit. You can reserve 72 hours to finish it. Downloading alone leaves it open to everyone.')
+    reservation(details,c)
+  }
+}
+function offerCityKit(p){
+  const blocked=p.sites.map(s=>conflictOf(s,model.live)).find(Boolean)
+  if(blocked)return note('Part of this area is already playable at '+blocked.name+'. Try a smaller area.')
+  const submit=action('Download ZIP',async button=>{
+    if(model.adjusting||model.proposal!==p)return
+    const current=++selectionId
+    const progress=t=>{button.textContent=t}
+    progress('Preparing ZIP…')
+    try{
+      const core=await call('core')
+      if(!here(current))return
+      const maps=p.maps.map((m,i)=>({...m,nearby:nearbyPlaces(p.sites[i],model.live)}))
+      const zip=await makeCityKit({plan:p.plan,maps,atlas:model.atlas,core,progress})
+      if(!here(current))return
+      download(p.plan.name+' Builder Kit.zip','application/zip',zip)
+      model.cityStep='done';render()
+    }catch(e){if(here(current)){button.textContent='Retry download';throw e}}
+  },'cityDownload',true)
+  if(p.plan.scale==='centre')submit.setAttribute('aria-describedby','cityWarning')
+  icon(submit,'M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4')
+}
+function citySheet(){
+  const c=model.chosenCity,p=model.proposal,step=model.cityStep
+  if(step==='district'){
+    heading('Choose a district')
+    const districts=cityDistricts(c)
+    for(const d of districts)action(d.name,()=>propose({scale:'district',district:d.id}))
+    action('Choose a custom district',()=>customDistrict(c),'',true)
+    link(content(),'Back to '+c.name,cityBack)
+    return
+  }
+  if(step==='custom'){
+    heading('Custom district')
+    note('Tap where you want to build in '+c.name+'.')
+    link(content(),'Back',cityBack)
+    return
+  }
+  if(step==='done'){
+    heading('ZIP ready')
+    chip(line(),p.plan.name+' Builder Kit.zip')
+    note('1. Send this ZIP to your AI.')
+    note('2. Upload the file it gives you to try your build.')
+    action('Upload finished build',()=>fileChooser())
+    link(content(),'Back to map',()=>dismiss(false))
+    return
+  }
+  if(model.cityOptions?.scale==='district'){
+    heading(p?.plan.name||'District')
+    if(p){
+      const row=line()
+      if(!p.custom)chip(row,cityArea(p.stats.area),'gold')
+      cityEstimate(row,p,c)
+      offerCityKit(p)
+    }else if(step==='loading')note('Finding connected blocks…')
+    else action('Retry',()=>propose(model.cityOptions))
+    link(content(),'Change district',()=>cityDistricts(c).length?cityMenu():customDistrict(c))
+    return
+  }
+  const title=heading(c.name)
+  node(title,'span',c.country,'city-country')
+  if(c.founder){
+    const row=line()
+    chip(row,'Playable')
+    link(row,'Built by '+c.founder.name,()=>profileCard(c.founder.id))
+    cityAreas(c)
+    cityAlternatives(c)
+    return
+  }
+  const row=line()
+  chip(row,c.status==='Partial'?'Partly playable':'Not playable yet','gold')
+  if(p)cityEstimate(row,p,c)
+  const reserved=c.reservation
+  const pitch=reserved&&!reserved.own?'Someone is building the centre. You can still build a district or block.':
+    'Build the centre with your AI and get credit.'
+  node(content(),'p',pitch,'city-pitch')
+  if(reserved){
+    note((reserved.own?'Reserved for you until ':'Reserved until ')+when(reserved.expires))
+    if(reserved.own)link(content(),'Upload progress to renew',()=>fileChooser({renewCity:c.id}))
+  }
+  cityAreas(c)
+  if(p){
+    if(model.cityOptions.adjust>0||model.growthFrom!==null){
+      const extra=p.stats.hours-(model.growthFrom??model.citySizes.get(0).stats.hours)
+      const warning=node(content(),'p',extra>0?'Larger area · about '+extra+' extra '+(extra===1?'hour':'hours')+' of AI work':'Larger areas can take your AI longer.','city-warning')
+      warning.setAttribute('role','status')
+      icon(warning,'M12 3 2 21h20L12 3Zm0 6v5m0 3v.1')
+    }
+    offerCityKit(p)
+  }else if(step==='loading')note('Finding the city centre…')
+  else action('Try again',()=>propose({scale:'centre'}))
+  cityAlternatives(c)
+}
+
+async function profileCard(id,after){
+  panel('Builder','Public profile')
+  const ticket=panelId
+  const [reg,index]=await Promise.all([call('cities'),cityIndex()])
+  if(ticket!==panelId)return
+  const own=!id||id===reg.me?.id
+  if(!id&&!reg.signed){
+    paragraph('Sign in to choose your public name, credit your work or reserve a centre. Playing and Builder Kits are open to everyone.')
+    signIn(body(),after?route(after.ids[0],true,'&publish=1'):'/?create=area&builder=me','Sign in with ChatGPT')
+    return
+  }
+  const b=id||reg.me?await call('builder',null,id):{name:'',links:[],founded:[],contributions:[]}
+  if(ticket!==panelId)return
+  title('buildTitle',b.name||'Choose your display name')
+  if(b.founded.length){
+    paragraph('City Founder','br-box')
+    for(const key of b.founded){
+      const c=index.find(r=>r.id===key)
+      if(c)btn(body(),c.name+' · '+c.country,()=>location.assign(cityRoute(c.id)),'br-item')
+    }
+  }
+  for(const url of b.links){
+    const a=node(body(),'a',new URL(url).hostname,'br-item')
+    a.target='_blank';a.rel='noopener noreferrer nofollow';a.href=url
+  }
+  if(b.contributions.length)paragraph('Published work')
+  for(const item of b.contributions)btn(body(),item.name+' · '+item.scale,()=>item.legacy?location.assign('/?area='+encodeURIComponent(item.id)):jump(item.id),'br-item')
+  if(own){
+    function edit(){
+      panel('Public profile','Builder details')
+      const name=node(node(body(),'label','Display name'),'input')
+      name.maxLength=48;name.value=b.name;name.autocomplete='nickname'
+      const field=node(node(body(),'label','Public links · one HTTPS address per line'),'textarea')
+      field.value=b.links.join('\n');field.maxLength=604;field.placeholder='https://…'
+      paragraph('Only this name, these links and your published contributions are public.')
+      command('Save profile',async()=>{
+        const card=await call('builder',{name:name.value,links:field.value.split('\n').map(s=>s.trim()).filter(Boolean)})
+        if(el('creatorMap').open)await loadCities()
+        if(after)return cityReview(after)
+        return profileCard(card.id)
+      },true)
+    }
+    if(!b.name)return edit()
+    command('Edit public profile',edit)
+  }
+  if(b.id)command('Copy profile link',async()=>{
+    await navigator.clipboard.writeText(location.origin+'/?builder='+encodeURIComponent(b.id))
+    feedback('Profile link copied')
+  })
+}
+async function cityUpload(pkg,known){
+  const atlas=await pack('registry')
+  const partial=!!known?.renewCity
+  const checked=checkCityPackage(pkg,atlas,{partial})
+  if(partial){
+    if(checked.city!==known.renewCity)throw Error('Choose a checkpoint for this city.')
+    const result=await call('renew',{package:pkg})
+    await loadCities()
+    closePanel()
+    selectCity(model.cityLabels.find(v=>v.id===checked.city))
+    note('Reservation renewed until '+when(result.expires))
+    return
+  }
+  const id=crypto.randomUUID(),date=Date.now(),ids=checked.chunks.map(()=>crypto.randomUUID())
+  const rows=checked.chunks.map(({site,package:part,index,stats})=>({
+    id:ids[index],date,cityRoot:id,name:part.name,selection:site.selection,stats,package:part,
+    place:{batch:id,ordinal:index,cityId:checked.city,scale:checked.scale,buildName:pkg.name,
+      links:checked.links.filter(l=>l.a===index||l.b===index).map(l=>({id:ids[l.a===index?l.b:l.a],ll:l.ll}))}
+  }))
+  const root={id,date,name:pkg.name,cityPlan:checked.plan,ids}
+  await drafts('batch',[root,...rows])
+  jump(ids[0],true)
+}
+async function cityReview(d){
+  const root=d.cityPlan?d:await drafts('get',d.cityRoot)
+  if(!root)throw Error('Re-upload the combined city file on this device.')
+  panel(root.shared?'Published':'Private preview',root.name)
+  paragraph(root.ids.length+' connected chunks · '+(root.cityPlan.scale==='centre'?'City centre':'District'))
+  if(root.shared){command('Play published build',()=>jump(root.shared),true);return}
+  paragraph('Inspect each area and its connections. Only publish a complete build that you have the rights to share.')
+  const combine=async()=>({format:cityFormat,name:root.name,plan:root.cityPlan,chunks:await Promise.all(root.ids.map(async id=>(await drafts('get',id)).package))})
+  for(const [i,id] of root.ids.entries())btn(body(),'Preview chunk '+(i+1),()=>jump(id,true),'br-item')
+  command('Publish complete '+(root.cityPlan.scale==='centre'?'centre':'district'),async()=>{
+    const reg=await call('cities')
+    if(!reg.signed){
+      panel('Publish','Sign in to publish')
+      signIn(body(),route(root.ids[0],true,'&publish=1'),'Sign in with ChatGPT')
+      return
+    }
+    if(!reg.me)return profileCard(null,root)
+    const result=await call('publish-city',{package:await combine()})
+    root.shared=result.id
+    await archive(root).catch(()=>{})
+    location.replace(route(result.id,false,'&saved=1'))
+  },true)
+  command('Save combined package',async()=>download(root.name+' 3D package.br.json','application/json',JSON.stringify(await combine())))
+  command('Keep playing',closePanel)
+}
 function render(){
   content().replaceChildren()
   el('mapSheet').scrollTop=0
   updateState()
   const {stage,site,published,house}=model
   if(stage==='browse')return
+  if(stage==='city')return citySheet()
   if(stage==='play'&&model.opportunity){
     const poi=model.opportunity
     heading(poi.label);chip(line(),poi.sub);note(poi.detail)
@@ -456,7 +887,8 @@ function render(){
     const row=line()
     chip(row,published?.detail==='approximate'?'Playable · Approx.':'Playable')
     if(model.doors.length)link(row,'Build inside',()=>insideDoor(model.doors[0],true),'buildInside')
-    if(published)note((published.own?'Your build':published.by?'By '+published.by:'Shared place')+' · '+modes[published.kind])
+    if(published?.builder)link(content(),(published.scale==='centre'?'City Founder':published.scale==='district'?'District builder':'Builder')+' · '+published.by,()=>profileCard(published.builder))
+    else if(published)note((published.own?'Your build':published.by?'By '+published.by:'Shared place')+' · '+modes[published.kind])
     action('Play here',visit,'visitPin')
     if(published)link(content(),'Place details',()=>publishedInfo(published))
     else if(house&&model.sharedRooms?.length)link(content(),'Play a shared interior',()=>showPlace(model.sharedRooms[0]))
@@ -526,7 +958,7 @@ function render(){
   if(model.room)note((model.edit?'Update v'+model.edit.rev+' · ':'')+'The kit includes your whole street. Replace this entrance’s generic room and upload one street file. Other rooms stay in place.')
   else if(site.kind==='extension')note('Connected to '+cityNames[site.city])
   if(unavailable){
-    const n=node(content(),'div','Street lookup unavailable. This area is estimated.','notice')
+    const n=node(content(),'div','Street details couldn’t load. The ZIP includes the outline and location.','notice')
     link(n,'Retry',()=>retryReference(),'retryStreet')
   }else if((site.kind==='area'||site.outline)&&!model.edit&&!model.room){
     if(model.mappedPlan)link(content(),'Fit area to mapped street',()=>{
@@ -548,8 +980,8 @@ function render(){
   }
   if(smart&&model.choices.length&&!model.mappedPlan)blockLegend(content())
   if(audit.approachWarning||audit.densityWarning)note(audit.approachWarning||audit.densityWarning)
-  if(model.warning)node(content(),'div','Another builder has a notice here until '+when(model.warning.until)+'. You can both build. The first valid publication gets the spot.','notice')
-  const submit=action(unavailable?'Download coordinates-only kit':'Download Builder Kit',button=>downloadSelection(button,!!model.warning),'kitButton',true)
+  if(model.warning)node(content(),'div','Someone else is building here until '+when(model.warning.until)+'. You can both build. The first valid publication gets the spot.','notice')
+  const submit=action('Download ZIP',button=>downloadSelection(button,!!model.warning),'kitButton',true)
   icon(submit,'M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4')
   if(model.refit){
     submit.disabled=true
@@ -672,7 +1104,7 @@ function showEvidence(host,e){
   host.replaceChildren()
   const label=node(host,'div','','br-reference-title')
   node(label,'strong','Included references')
-  node(label,'span',missing?'Lookup failed':e.status==='installed'?'Game data':e.status==='doorway'?'Doorway':e.status==='layout only'?'Layout only':'Limited',missing?'br-missing':'')
+  node(label,'span',missing?'No street detail':e.status==='installed'?'Game data':e.status==='doorway'?'Doorway':e.status==='layout only'?'Layout only':'Limited',missing?'br-missing':'')
   node(host,'div',evidenceCounts(e),'br-counts')
   for(const note of [e.approachWarning,e.densityWarning])if(note)node(host,'div',note,'br-box br-warn')
   node(host,'div',missing?'This does not mean the site is empty.':e.source,'br-source')
@@ -832,6 +1264,10 @@ async function outside(ll,name,drag){
 async function selectionAt(input){
   if(model.busy)return
   hideFind()
+  if(input.globalCity)return selectCity(input.globalCity)
+  if(input.resize)return resizeCity(input.resize)
+  if(model.cityStep==='loading')return
+  if(model.cityStep==='custom'&&input.ll)return propose({scale:'district',point:input.ll})
   if(input.city)return region(input.city)
   if(input.poi){
     model.saved??=model.controller.save()
@@ -946,7 +1382,7 @@ function hideFind(){
   el('findAddress').value=''
 }
 function gotoSearch(q){
-  if(q.poi)return handle(q)
+  if(q.globalCity||q.poi)return handle(q)
   if(q.city)return region(q.city)
   if(q.place||q.stop||q.selection)return handle(q.stop||q.place?q:{row:q})
   return handle({ll:q.ll,name:q.exact?'':q.label})
@@ -957,6 +1393,17 @@ function find(){
   const query=input.value.trim()
   const options=query?model.lookup.find(query,model.live,model.openKeys,model.landmarks):
     model.landmarks.filter(q=>q.stop.cityKey===(model.viewRegion||model.region)).slice(0,4)
+  if(query.length>=2&&model.cityLabels&&!options[0]?.exact){
+    const prefix=term(query)
+    const cities=model.cityLabels.filter(c=>c.term.startsWith(prefix)).sort((a,b)=>Number(term(b.name)===prefix)-Number(term(a.name)===prefix))
+    const top=cities.slice(0,4)
+    for(let i=options.length-1;i>=0;i--){
+      const q=options[i]
+      if(q.ll&&!q.stop&&!q.selection&&!q.place&&top.some(c=>term(q.label.split(' · ')[0])===term(c.name)&&mDist(q.ll,c.ll)<15000))options.splice(i,1)
+    }
+    options.unshift(...top.map(globalCity=>({globalCity,label:globalCity.name+', '+globalCity.country})))
+    options.length=Math.min(8,options.length)
+  }
   if(query.length>=3&&!options[0]?.exact){
     const city=model.viewRegion||model.region
     const hits=(model.opportunities||[]).filter(q=>q.search.includes(query.toLowerCase()))
@@ -968,7 +1415,7 @@ function find(){
   for(const q of options){
     const b=btn(target,q.label,()=>gotoSearch(q),'br-result')
     const kind=q.selection?.kind
-    const text=q.poi?q.sub:q.stop?'Playable · '+cityNames[q.stop.cityKey]:q.place?'Shared · '+short(q.place):
+    const text=q.globalCity?(q.globalCity.founder?'Play':q.globalCity.built.length?'Play or build':'Build'):q.poi?q.sub:q.stop?'Playable · '+cityNames[q.stop.cityKey]:q.place?'Shared · '+short(q.place):
       kind==='interior'?'Building':kind==='extension'?'Street end':q.exact?'Map pin':q.city?'City':''
     if(text)node(b,'small',text)
   }
@@ -1000,6 +1447,7 @@ export function bindStudio(cancel,gameplay){
     e.stopPropagation()
     if(id==='creatorMap'&&mapShortcut(e)){e.preventDefault();modal.close()}
   })
+  el('builderCard').onclick=()=>profileCard().catch(e=>issue(e.message))
   el('creatorBack').onclick=back
   // The cross clears just the card for a closer look at neighbouring roofs.
   // The navigation chevron still restores the original map and selection.
@@ -1034,10 +1482,11 @@ export function afterStart(){
   const params=new URLSearchParams(location.search)
   if(params.get('publish')==='1'&&draftId&&draft&&active?.draft){
     review(draft)
-    if(world.signed&&!world.profile)publish(draft)
+    if(!draft.cityRoot&&world.signed&&!world.profile)publish(draft)
   }else if(active&&!active.draft&&params.get('saved')==='1')publishedInfo(active,true)
   else if(guestPreview()&&['fix','fault','overlap'].includes(params.get('trial')))trial(params.get('trial')).catch(e=>issue(e.message))
-  else if(params.has('create'))openStudio({mode:params.get('create'),door:params.get('door')?{slot:params.get('door')}:null})
+  else if(params.has('builder'))profileCard(params.get('builder')==='me'?null:params.get('builder')).catch(e=>issue(e.message))
+  else if(params.has('create'))openStudio({cityId:params.get('city'),mode:params.get('create'),door:params.get('door')?{slot:params.get('door')}:null})
   if(params.has('publish')||params.has('saved')){
     params.delete('publish');params.delete('saved');history.replaceState(null,'','/?'+params)
   }
@@ -1118,6 +1567,12 @@ async function loadStudio(options={}){
     return render()
   }
   model.ready=true
+  const selectionToken=selectionId
+  loadCities().then(()=>{
+    if(!options.cityId||!here(selectionToken)||model.stage!=='browse')return
+    const c=model.cityLabels.find(c=>c.id===options.cityId)
+    if(c)selectCity(c)
+  }).catch(()=>{if(here(selectionToken))issue('City labels unavailable. Reopen the map to retry.')})
   model.lookup=lookup(model.atlas,model.earth.places)
   refreshIndex()
   if(!el('findPanel').hidden)find()
@@ -1149,7 +1604,7 @@ async function loadStudio(options={}){
   }
   render()
 }
-export async function openStudio({ll,door,city,mode,point,scale,viewport,pin,onReturn,existing}={}){
+export async function openStudio({ll,door,city,cityId,mode,point,scale,viewport,pin,onReturn,existing}={}){
   const modal=el('creatorMap')
   if(!modal)return
   release()
@@ -1170,5 +1625,5 @@ export async function openStudio({ll,door,city,mode,point,scale,viewport,pin,onR
   else if(!viewport&&mode==='area'&&!at){model.region='world';controller.showWorld(false)}
   else if(!viewport)controller.fit(model.region,false)
   if(at)handle({ll:at})
-  await loadStudio({door,existing,showActive:!!active&&!active.draft&&!ll&&!city&&!mode&&!viewport})
+  await loadStudio({cityId,door,existing,showActive:!!active&&!active.draft&&!ll&&!city&&!mode&&!viewport})
 }
