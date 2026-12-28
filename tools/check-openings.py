@@ -19,7 +19,7 @@ if args.entry_only and not args.static:parser.error('--entry-only requires --sta
 args.out.mkdir(parents=True,exist_ok=True)
 t0=time.monotonic()
 def log(*a):print(round(time.monotonic()-t0,1),*a,flush=True)
-dist=args.static or Path('dist')
+dist=args.static or Path('web')
 start='https://playtest.invalid/'
 stepper=Path('tools/discovery-check.py').read_text().split('stepper = """')[1].split('"""')[0]
 setup="""
@@ -141,6 +141,25 @@ def check(case):
             else:cdp.send('Input.dispatchTouchEvent',dict(type='touchEnd',touchPoints=[]))
         elif on:p.keyboard.down('w')
         else:p.keyboard.up('w')
+    def walk_to(stop):
+        # From reset, walk straight using the normal controls. No pose
+        # injection. The instrumented clock advances by 65 ms per frame.
+        if stock:return
+        assert not state().get('subject'),state()
+        thrust(True)
+        try:
+            tick(13 if mobile else 25)
+            first=state()
+            assert first.get('subject')=='trump' and first['alt']=='Punch',first
+            if stop=='trump':return
+            tick(3 if mobile else 6)
+            post=state()
+            assert post.get('subject')=='pole' and post['alt']=='Slam Trump',post
+            if stop=='pole':return
+            tick(17 if mobile else 32)
+            holder=state()
+            assert holder.get('subject')=='huang' and holder['act']=='hug',holder
+        finally:thrust(False)
     def point(index,alternate=False):
         v=state()
         x,y=v['points'][index]
@@ -228,13 +247,17 @@ def check(case):
         elif mode=='classic':
             if bundle:assert not state().get('points'),state()
         elif mode=='getaway' and bundle:
+            walk_to('trump')
             point(1,True);tick(29)
             assert cue()
             ui('dismissMoment')
+            if not stock:
+                thrust(True);tick(20 if mobile else 38);thrust(False)
             point(3);tick(46)
             log(case,'getaway',state())
             assert state()['active']=='foot' and state()['locked'] and not cue(),state()
         elif mode in ('lock','hit') and bundle:
+            walk_to('huang')
             if mode=='lock':
                 locked()
             earn(mode=='hit')
@@ -269,8 +292,7 @@ def check(case):
                     p.locator('#guide .close').first.click()
                 if mode=='huang' and not args.entry_only:
                     assert p.locator('#targetNote').count()==0 and p.locator('#primaryName').inner_text()=='Hug'
-                    x,y= ((110,482 if stock else 470) if mobile else (460,367))
-                    use(x,y)
+                    ui('primaryHint')
                     p.locator('#momentCue').wait_for(state='visible',timeout=155000)
                     copied('copyMoment',mode)
                 if mode=='pole':assert p.locator('#alternateName').inner_text()=='Slam Trump'
@@ -278,9 +300,11 @@ def check(case):
         elif args.static:
             # Exercise the actual shipped files, without injected hooks, mock
             # share, account, API responses, stored progress or a managed login.
-            assert p.locator('#primaryName').inner_text()=='Hug'
-            assert p.locator('#alternateName').inner_text()=='Punch'
-            assert p.locator('#targetNote').count()==0 and p.locator('#primaryName').inner_text()=='Hug'
+            if stock:
+                assert p.locator('#primaryName').inner_text()=='Hug'
+                assert p.locator('#alternateName').inner_text()=='Punch'
+            else:
+                assert not p.locator('#actionHint').is_visible()
             check_controls()
             if args.entry_only:
                 ui('help');ui('copyHere')
@@ -289,15 +313,23 @@ def check(case):
                 assert 'moment' not in link_query and link_query.get('area')==[area],link_query
                 assert len(link_query['ref'][0])==32
             else:
-                x,y= ((110,482 if stock else 470) if mobile else (460,367))
-                use(x,y)
+                if stock:
+                    use(*( (110,482) if mobile else (460,367) ))
+                else:
+                    thrust(True)
+                    try:
+                        for label in ('Hug','Swing','Hug'):
+                            p.locator('#primaryName',has_text=label).wait_for(state='visible',timeout=45000)
+                    finally:thrust(False)
+                    ui('primaryHint')
                 p.locator('#momentCue').wait_for(state='visible',timeout=155000)
                 assert 'Jensen' in p.locator('#shareLabel').text_content()
                 snap('gift')
                 copied('copyMoment','huang')
             assert not cue()
         elif bundle:
-            assert state().get('subject') in ('huang','trump','tesla'),state()
+            if stock:assert state().get('subject') in ('huang','trump','tesla'),state()
+            else:assert not state().get('subject'),state()
             pose=state()['pose']
             # Walk away, then use the game's own reset. No opening timer.
             if mobile:
@@ -315,6 +347,7 @@ def check(case):
             snap('away')
             ui('reset');tick(3)
             log(case,'reset',state())
+            walk_to('huang')
             point(0)
             log(case,'hug',state())
             tick(37)
@@ -332,6 +365,7 @@ def check(case):
             ui('leaveCar');tick(32)
             assert state()['active']=='foot' and not state()['locked'],state()
             ui('reset');tick(3)
+            walk_to('trump')
             point(1,True)
             tick(14);snap('cash');tick(21)
             log(case,'cash',state())
@@ -339,6 +373,7 @@ def check(case):
             ui('help');copied('copyHere','trump')
             p.locator('#guide .close').first.click()
             ui('reset');tick(3)
+            walk_to('pole')
             point(4)
             if mobile:p.wait_for_timeout(360)
             tick(5)
@@ -347,6 +382,7 @@ def check(case):
             tick(46)
             assert not state()['busy'] and not cue() and state()['cash']==0
             ui('reset');tick(3)
+            walk_to('pole')
             point(4,True)
             tick(36);snap('post');tick(22)
             log(case,'slam',state())

@@ -94,10 +94,10 @@ def check_actions(p, ctx, kind):
         const r=el.getBoundingClientRect()
         return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight &&
           document.elementFromPoint(r.left+r.width/2,r.top+r.height/2).id==='view' &&
-          [...el.querySelectorAll('*')].every(e=>getComputedStyle(e).pointerEvents==='none')
+          [...el.querySelectorAll('button:not([hidden])')].every(e=>getComputedStyle(e).pointerEvents==='auto')
     }""")
     p.screenshot(path=args.out / (kind + "-door.jpg"), quality=95)
-    log(kind, "PASS exact door ray under approaching pedestrian, glyphs pass through")
+    log(kind, "PASS exact door ray under approaching pedestrian, action buttons receive taps and gaps pass through")
     if mobile:
         cdp = ctx.new_cdp_session(p)
         for event, dx in [("touchStart", 0), ("touchMove", 56), ("touchMove", 0), ("touchEnd", None)]:

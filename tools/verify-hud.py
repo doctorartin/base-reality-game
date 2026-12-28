@@ -59,7 +59,10 @@ def verify(s):
    p.wait_for_function('([x,y])=>Math.abs(window.moveX-x)<2&&Math.abs(window.moveY-y)<2',arg=[x,y],polling=20,timeout=5000)
  def tick(n=2,t=60):q('([t,n])=>G.dt(t,n)',[t,n])
  def cues():return q('HUD.cues')
- def progress():return q('HUD.progress')
+ def progress():return {k:v for k,v in q('HUD.progress').items() if k!='seconds'}
+ def forward(n):
+  touch('Start',(72,620));touch('Move',(72,565));tick(n,65);touch('End');tick(2)
+  h.log('approach',q('[G.me,HUD.selected,HUD.cues]'))
  def start():
   s.click('#reset')
   tick(4)
@@ -125,7 +128,7 @@ def verify(s):
  tick()
  if 'first' in groups:
   assert cues()==['moveStick'] and not progress(),(cues(),progress())
-  assert q('HUD.selected.slice(0,3)')==['Hug','Punch','huang']
+  assert s.at('#actionHint').is_hidden(),q('HUD.selected')
   assert not s.at('#splashLink').count()
   translucent(1)
   capture('first')
@@ -148,6 +151,29 @@ def verify(s):
   drag((310,400),34,0)
   assert not q('HUD.gesture.active') and not progress().get('walk')
   start()
+  forward(13)
+  assert q('HUD.selected.slice(0,3)')==['Hug','Punch','trump']
+  assert s.at('#tapDemo').is_visible() and s.at('#primaryHint').is_hidden()
+  assert s.at('#demoName').inner_text()=='Hug'
+  capture('single')
+  tick(24)
+  assert s.at('#demoName').inner_text()=='Punch' and s.at('#demoCount').inner_text()=='2'
+  capture('double')
+  tick(22)
+  assert s.at('#tapDemo').is_hidden() and s.at('#alternateHint').is_visible()
+  capture('buttons')
+  r=s.at('#alternateHint').bounding_box()
+  drag((r['x']+16,r['y']+16),-34,0)
+  assert not q('HUD.player.action')
+  s.click('#alternateHint');tick(3)
+  assert q('HUD.player.action==="strike"'),q('HUD.state')
+  start();forward(13)
+  for n in (1,2):
+   p.touchscreen.tap(344,310)
+   assert q("G.el('tapCount').textContent")==str(n)
+  p.wait_for_timeout(345);tick(3)
+  assert q('HUD.player.action==="strike"'),q('HUD.state')
+  start();forward(33)
   tap('guests[0]',True);tick(3)
   h.log('double',q('HUD.state'))
   assert q('HUD.player.action==="strike"')
@@ -160,7 +186,7 @@ def verify(s):
   start()
   before=q('G.me')
   h.step(s,'w',4);tick()
-  assert math.dist(before[:2],q('G.me.slice(0,2)'))>.2 and progress()['walk']==1
+  assert math.dist(before[:2],q('G.me.slice(0,2)'))>.2 and progress()['walk']>=1
   assert cues()==both and not q('HUD.gesture.active')
   capture('walk',290)
   start()
@@ -173,10 +199,17 @@ def verify(s):
    h.log('walk pair',i+1,progress())
    assert progress()['walkPair']==i+1
    start()
-  assert not cues() and s.at('#primaryHint').is_visible()
-  h.log('PASS walking, actual look, paired gestures and disappearing guides')
+  assert cues()==both
+  h.log('PASS walking, actual look, paired gestures and two-minute practice window')
  if 'drive' in groups:
   start()
+  forward(13);tick(48)
+  assert q('HUD.selected[2]')=='trump'
+  s.click('#primaryHint');tick(4)
+  assert q('HUD.player.action==="hug"')
+  tick(47)
+  forward(20)
+  assert q('HUD.selected[2]')=='huang' and 'Tesla keys' in s.at('#hint').inner_text()
   tap('guests[0]');tick(5)
   assert q('HUD.player.action==="hug"')
   tick(37);h.log('hug',q('[HUD.feedback,HUD.state]'))
@@ -184,7 +217,9 @@ def verify(s):
   if s.at('#momentCue').is_visible():
    capture('share')
    s.click('#dismissMoment')
-  tap('keys,.57');tick(2)
+  assert s.at('#primaryName').inner_text()=='Pick up keys'
+  capture('keys')
+  s.click('#primaryHint');tick(2)
   assert not q('HUD.tour.car.locked')
   tap('car,1.12');tick(44)
   assert q('HUD.vehicle.driving') and cues()==['moveStick'],q('[HUD.state,HUD.cues]')
@@ -200,7 +235,7 @@ def verify(s):
    release()
    h.log('drive pair',i+1,progress(),q('[HUD.vehicle.speed,HUD.vehicle.occupied.angle,!!HUD.vehicle.occupied.stunt]'))
    assert progress()['drivePair']==i+1
-  assert not cues()
+  assert cues()==both
   b=s.at('#leaveCar').bounding_box()
   drag((b['x']+16,b['y']+16),-32,0)
   assert q('HUD.vehicle.driving')
@@ -211,7 +246,8 @@ def verify(s):
   saved=progress()
   p.reload(wait_until='domcontentloaded');s.ready()
   observe_moves();tick()
-  assert progress()==saved and not cues()
+  assert progress()==saved and cues()==both
+  forward(13)
   b=s.at('#primaryHint').bounding_box()
   p.touchscreen.tap(b['x']+32,b['y']+12);p.wait_for_timeout(330)
   tick(3)
@@ -219,8 +255,8 @@ def verify(s):
   start()
   pos=q('G.me.slice(0,2)')
   drag((65,720),0,-36)
-  assert not cues() and math.dist(pos,q('G.me.slice(0,2)'))>.25
-  h.log('PASS saved mastery after reload, tap the gesture rail and move without visible sticks')
+  assert cues()==both and math.dist(pos,q('G.me.slice(0,2)'))>.25
+  h.log('PASS saved mastery after reload, tap the gesture rail and move with practice sticks')
  if 'stats' in groups:
   start()
   # One simultaneous sample, including the actual seven-digit prize.
@@ -247,7 +283,7 @@ def verify(s):
   assert q("HUD.arm('pop')")
   tick(30)
   assert q("HUD.balance.equipped==='pop'")
-  history=q("""()=>Array.from({length:220},()=>{G.dt(500,1);return HUD.cues})""")
+  history=q("""()=>Array.from({length:220},()=>{G.dt(500,1);return HUD.cues.filter(id=>id.endsWith('Cue'))})""")
   h.log('pinch prompts',history.index(['aimCue']) if ['aimCue'] in history else '-',history.index(['zoomCue']) if ['zoomCue'] in history else '-')
   assert ['aimCue'] in history and ['zoomCue'] in history
   for i in range(3):
@@ -268,7 +304,7 @@ def verify(s):
   assert not q("Array.from({length:120},()=>{G.dt(500,1);return HUD.cues.some(id=>id.endsWith('Cue'))}).some(Boolean)")
   h.log('PASS restore, armed aim, zoom and no accidental action or browser scaling')
  if 'small' in groups:
-  start()
+  start();forward(13);tick(48)
   for w,hgt in [(320,568),(690,320),(412,840)]:
    p.set_viewport_size(dict(width=w,height=hgt))
    tick()
@@ -281,6 +317,9 @@ def verify(s):
    touch('Start',(x,y));touch('Move',(x,y-25));tick()
    cap('moveStick',x,y,0,-25)
    touch('Cancel');tick()
+  box=s.at('#globe').bounding_box()
+  drag((box['x']+32,box['y']+32),-24,0)
+  assert not s.at('#creatorMap[open]').count()
   s.click('#globe')
   assert s.at('#creatorMap[open]').is_visible() and s.at('#uploadBuild').is_visible()
   assert s.at('#atlasCredits a[href*="openstreetmap"]').is_visible()

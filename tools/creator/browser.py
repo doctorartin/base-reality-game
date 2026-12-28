@@ -582,7 +582,8 @@ def tower(s):
  log('tower',pos,s.e('G.status()'))
  assert pos and s.e("G.door")== 'mma.449376.-143221.-47525'
  assert 'Open' in s.e("G.el('primaryName').textContent")
- assert s.e("G.el('alternateName').textContent")=='Build true interior'
+ assert s.at('#trueInterior').is_visible() and s.at('#trueInterior').inner_text()=='Build true interior'
+ assert s.at('#alternateHint').is_hidden() or s.at('#alternateName').inner_text()=='Strike door'
  s.shot('tower-entry')
  def tap(pos,alt=False):
   if s.mobile:
@@ -610,8 +611,13 @@ def tower(s):
  s.e("G.release();G.dt(40,8)")
  pos=prepare()
  assert s.e("([x,y])=>x>0&&x<innerWidth&&y>0&&y<innerHeight",pos),(pos,s.e('G.me'))
- assert s.e("G.el('alternateName').textContent")=='Build true interior'
+ assert s.at('#trueInterior').is_visible() and s.at('#trueInterior').inner_text()=='Build true interior'
+ assert s.at('#alternateHint').is_hidden() or s.at('#alternateName').inner_text()=='Strike door'
  tap(pos,True)
+ s.e('G.dt(45,34)')
+ assert not s.at('#creatorMap[open]').count()
+ prepare()
+ s.click('#trueInterior')
  s.at('#creatorMap[open]').wait_for(timeout=15000)
  current(s,'inside')
  assert s.at('#siteName').inner_text()=='Turning Torso'

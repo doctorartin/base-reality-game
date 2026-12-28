@@ -35,7 +35,11 @@ export function patrols({scene,people,boxes},player){
  function free(q,p){
   // Keep the short handoff and boarding lane clear. Patrols still spawn
   // with the same head count, on the next valid tangent to a fixture.
-  if(aisle&&range(q,aisle)<3.54)return false
+  if(aisle){
+    // In Malmö the meeting extends west along one straight sidewalk.
+    const x=Math.max(aisle.startX??aisle.x,Math.min(q.x,aisle.x))
+    if(Math.hypot(q.x-x,q.z-aisle.z)<3.54)return false
+  }
   if(range(q,player)<1.02)return false
   if(q.x>-53&&q.x<102&&Math.abs(q.z-roadAxis(q.x))<6.2)return false
   if(q.z>-35&&q.z<28&&q.x>106&&q.x<121)return false

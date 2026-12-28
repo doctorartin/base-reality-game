@@ -464,7 +464,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     for(const m of fleet){
       cargo.release(m)
       m.runaway=false;m.fixed=m.time=0;Object.assign(m,m.home)
-      if(m.tesla){m.locked=true;m.stunt=null;m.lockout=m.landings=0}
+      if(m.tesla){m.locked=true;m.stunt=null;m.landings=0}
       startMotion(m)
       m.hitTime=0;m.flight=null;m.flat=false;m.noLanding=0;m.docked=m.bike&&!m.kind;m.sync=false;m.slide=false
       m.tumble=null;m.inverted=false
@@ -709,14 +709,14 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     if(overlaps(m,next,stairs,c,s))return stairs
     if(!active&&inWater(x,z))return true
     for(const b of boxes){
-      if(b.vehicle?.flight||b===channel||b.channel||b===m.wall||b.vehicle===m||b.broken||!overlaps(m,next,b,c,s))continue
+      if(b.vehicle?.flight||b.vehicle?.stunt&&b.vehicle.alt>2.6||b===channel||b.channel||b===m.wall||b.vehicle===m||b.broken||!overlaps(m,next,b,c,s))continue
       if(b.fragment){
         if(active&&!m.bike)shell.kick(b,m)
         if(active||forecast)continue
       }
       if(b.vehicle&&!b.vehicle.bus&&!boxContact(m,x,z,a,b))continue
       if(active&&!m.bike&&b.pane&&breakPane(b,m))continue
-      if(forecast&&(light(b)||b.vehicle?.bike))continue
+      if(forecast&&!m.tesla&&(light(b)||b.vehicle?.bike))continue
       if(active&&(clearProp(m,b)||clearBike(m,b.vehicle)))continue
       if(active&&b.rail&&b.parts&&!m.bike){
         const force=b.rail?m.vz*b.rail:abs(m.speed)
@@ -870,6 +870,11 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     }
   }
   function exchange(m,other,q,rigid,hit=null){
+    // A sliding car can also strike the player's stationary Roadster.
+    if(other&&other===v&&v.tesla&&mode==='driving'){
+      const closing=(m.vx-v.vx)*q.nx+(m.vz-v.vz)*q.nz
+      if(v.stunt||closing>=1.2&&boost(1,closing))return
+    }
     const force=resolveImpact(m,other,q,rigid)
     if(!force)return
     const {closing,tangent,total,first,second}=force
@@ -984,13 +989,35 @@ export function ride(outside, player, notify, crash=()=>false, camera){
   function landingClear(x,z){
     return supported(x,z)&&!collision(v,x,z,v.angle,false)
   }
-  function headroom(x,z){
-    const c=cos(v.angle),s=sin(v.angle)
-    if(!v.stock)return !outside.malmo||[0,2,-2].every(d=>!outside.malmo.nav.solid(x+d*c,z-d*s,6.6,1.6,1.06))
-    const base=roadY(x-S,z-S)
-    for(const d of [-1.6,0,1.6]){
-      if(outside.stockholm.nav.solid(x-S+d*c,z-S-d*s,base+6.6,base+1.6,1.06))return false
+  // Keep the expensive city checks local to a real collision. The five
+  // probes follow the chassis heading and use each city's elevation datum.
+  let flightBoxes=[]
+  function airClear(x,z,low,high){
+    const c=cos(v.angle),s=sin(v.angle),floor=ground(v,x,z)
+    if(!supported(x,z)||vehicleMargin(v,x,z,c,s)<.02)return false
+    const radius=v.stock?1:.91
+    for(let i=-2;i<=2;i++){
+      const d=(v.length*.5-radius)*i*.5,u=x+d*c,w=z-d*s
+      if(!supported(u,w))return false
+      if(v.stock?outside.stockholm.nav.solid(u-S,w-S,floor+high,floor+low,radius):
+        outside.malmo?.nav.solid(u,w,high,low,radius))return false
     }
+    bounds(v,x,z,v.angle,next)
+    for(const b of flightBoxes){
+      if(b.broken||b.taken||b.vehicle?.flight||!overlaps(v,next,b,c,s))continue
+      const base=b.floor??floor
+      if(base>floor+high||base+(b.h??b.vehicle?.height??Infinity)<floor+low)continue
+      if(b.vehicle&&!b.vehicle.bus&&!boxContact(v,x,z,v.angle,b))continue
+      return false
+    }
+    return true
+  }
+  function boost(side,impact){
+    flightBoxes=boxes.filter(b=>!b.broken&&!b.fragment&&b!==channel&&!b.channel&&
+      b.vehicle!==v&&b!==v.wall&&abs(b.x-v.x)<19+b.w*.5&&abs(b.z-v.z)<19+b.d*.5)
+    if(!launchRoadster(v,landingClear,airClear,side,impact))return false
+    stats.airborne++;stats.rolls++
+    v.sync=false;marks.stop();place(v)
     return true
   }
   function step(h,steer,throttle){
@@ -1014,13 +1041,10 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     }
     if(v.tumble||v.inverted||v.totaled){coastCar(v,h);return}
     v.contactTime=max(0,v.contactTime-h)
-    if(v.tesla){
-      if(v.stunt){
-        flyRoadster(v,h,landingClear)
-        place(v);player.x=v.x;player.z=v.z;player.angle=v.angle+PI/2
-        return
-      }
-      v.lockout=max(0,v.lockout-h)
+    if(v.tesla&&v.stunt){
+      flyRoadster(v,h,landingClear,airClear)
+      place(v);player.x=v.x;player.z=v.z;player.angle=v.angle+PI/2
+      return
     }
     if(v.bike){
       // The brief contact recoil and the planted leg are independent.
@@ -1075,23 +1099,19 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       v.angle=old;startMotion(v);v.braking=true;marks.stop()
       return
     }
-    const armed=v.tesla&&abs(v.speed)>=3.15&&abs(v.speed)<27&&!(v.lockout>0)
-    if(armed){
-      // Predict solids without calling the destructive sweep. People retain
-      // the normal game rules. A wall, curb barrier or traffic body can launch.
+    const impact=v.tesla?max(abs(v.speed),hypot(v.vx,v.vz)):0
+    if(impact>=1.2){
+      // Probe before destructive contact, even at total-loss speeds. No
+      // cooldown masks a second crash. A trapped car keeps its full motion.
       const solid=sweep(v,x,z,v.angle,old,true)||collision(v,x,z,v.angle,false,true)
       if(solid&&!people.includes(solid)){
         const heading=v.angle
         v.angle=old
-        if(launchRoadster(v,landingClear,headroom,steer||1)){
-          if(v.stunt){stats.airborne++;stats.rolls++}
-          v.sync=false;marks.stop();place(v)
-          return
-        }
+        if(boost(steer||1,impact))return
         v.angle=heading
       }
     }
-    const hit=(!armed&&sweep(v,x,z,v.angle,old))||collision(v,x,z,v.angle,true)
+    const hit=sweep(v,x,z,v.angle,old)||collision(v,x,z,v.angle,true)
     if(hit){
       const speed=abs(v.speed),direction=Math.sign(v.speed),attempt=v.angle
       v.angle=old;v.sync=false

@@ -1,4 +1,4 @@
-import {dist,eligible,unobstructed,arcadeReach} from './motion.js'
+import {dist,eligible,unobstructed,arcadeReach,reach} from './motion.js'
 import {intersects} from './layout.js'
 
 // One short, visible, straight approach. No route search, steering or retarget.
@@ -7,6 +7,9 @@ export function approachStep(order,player,people,walls,safe,visible,dt){
   if((order.left-=dt)<0||d>=arcadeReach+.08||
     (!order.search&&!eligible(p,people.some(q=>q.angry)))||
     !visible(p)||!unobstructed(player,p,walls))return 'Lost focus'
+  // Use the ordinary contact check once in range. A final step towards
+  // a fixed mark can be blocked even though the person is reachable.
+  if(!order.search&&d<reach)return 'ready'
   const stop=order.search?.66:1.55
   if(d<=stop+.07)return 'ready'
   const goal=order.search?.stance||p

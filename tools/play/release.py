@@ -73,11 +73,7 @@ def run(s,lift=False):
   assert s.at('#primaryName').text_content()=='Lift ↑ Roof'
   assert s.at('#alternateName').text_content()=='Choose floor'
   def choose():
-   rect=s.at('#actionHint').bounding_box()
-   pt=rect['x']+rect['width']*.60,rect['y']+15
-   if s.mobile:
-    s.p.touchscreen.tap(*pt)
-    s.p.touchscreen.tap(*pt)
+   if s.mobile:s.click('#alternateHint')
    else:s.p.mouse.click(616,372,button='right')
    s.at('#floorPicker').wait_for(state='visible',timeout=4000)
    assert s.at('.liftGrid button').count()==53

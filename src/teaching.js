@@ -4,15 +4,18 @@ export const lessonKey = 'base-reality.controls.1'
 const skills = ['walk','look','walkPair','drive','steer','drivePair','zoom','aim','cycle']
 const fresh = () => Object.fromEntries(skills.map(k=>[k,0]))
 const complete = 3
+const learningTime = 120
 
 export function lessons(storage) {
-  let uses=fresh()
+  let uses=fresh(),seconds={walk:0,drive:0},keep=false
   try {
     const saved=JSON.parse(storage?.getItem(lessonKey))
+    for(const k of ['walk','drive'])if(Number.isFinite(saved?.seconds?.[k]))
+      seconds[k]=Math.max(0,Math.min(learningTime,saved.seconds[k]))
     for(const key of skills)if(Number.isInteger(saved?.[key]))uses[key]=Math.max(0,Math.min(complete,saved[key]))
   } catch {} // Private mode and disabled storage still get the current visit.
   function save() {
-    try { storage?.setItem(lessonKey,JSON.stringify(uses)) } catch {}
+    try { storage?.setItem(lessonKey,JSON.stringify({...uses,seconds})) } catch {}
   }
 
   let time=0,mode='',until=0,next=0,reminder='',eligibleSince=0
@@ -25,6 +28,7 @@ export function lessons(storage) {
   }
   function enter(nextMode) {
     mode=nextMode
+    keep=seconds[mode]<learningTime
     invited=false
     eligibleSince=time
     if(uses[mode]<complete)showSticks(8)
@@ -32,6 +36,7 @@ export function lessons(storage) {
   }
   function restore(){
     uses=fresh()
+    seconds={walk:0,drive:0}
     save()
     mode=''
     zoomDue=aimDue=Math.max(time+8,60)
@@ -65,10 +70,18 @@ export function lessons(storage) {
     if(!touch){mode='';return 0}
     const current=drive?'drive':'walk'
     if(current!==mode)enter(current)
+    // Separate foreground practice windows. Never retire a visible stick
+    // in the middle of a drag even if the clock has just crossed 120 s.
+    const before=seconds[mode]
+    if(ready&&before<learningTime){
+      seconds[mode]=Math.min(learningTime,before+dt)
+      if(Math.floor(before/5)!==Math.floor(seconds[mode]/5))save()
+    }
+    keep=seconds[mode]<learningTime||held&&keep
     const mastered=uses[mode+'Pair']>=complete
-    const leftEligible=!mastered&&uses[mode]<complete
+    const leftEligible=keep||!mastered&&uses[mode]<complete
     const first=context.first&&uses[mode]===0
-    const rightEligible=!mastered&&uses[side()]<complete&&(uses[mode]>0||first||invited)
+    const rightEligible=(keep||!mastered&&uses[side()]<complete)&&(uses[mode]>0||first||invited)
     if(!ready&&!held)return 0
     // Do not rotate or time out a visual lesson under a finger.
     if(!held){
@@ -84,10 +97,10 @@ export function lessons(storage) {
         }else if(time>=next&&(leftEligible||rightEligible))showSticks(5)
       }
     }
-    const prompt=reminder==='sticks'
+    const prompt=keep||reminder==='sticks'
     return (leftEligible&&(prompt||left)?1:0) |
       (rightEligible&&(prompt||first||right)?2:0) |
       (zoom&&reminder==='zoom'?4:0) | (aim&&reminder==='aim'?8:0)
   }
-  return {activate,used,restore,tick,get progress(){return uses},get seconds(){return time}}
+  return {activate,used,restore,tick,save,get progress(){return uses},get seconds(){return time}}
 }

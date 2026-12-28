@@ -59,7 +59,7 @@ import {roofPickups} from './play/roof-pickups.js'
 import {lineReach} from './play/line-range.js'
 import {onAvatar,dousing,automatic,aimable,club} from './play/gear-rules.js'
 import {splash} from './splash.js'
-import { chase } from './chase-camera.js'
+import { chase,streetRig } from './chase-camera.js'
 import { crashHealth } from './impact.js'
 import { ride } from './ride.js'
 import {boardName,districtFleet,startFleet,startPoint,swimPose} from './play/mobility.js'
@@ -76,7 +76,7 @@ import { FrameSample } from './sample.js'
 import { actor, pose } from './people.js'
 import { keepsakes } from './keepsakes.js'
 import { advance, dist, social, orbit, interactionView, reach, arcadeReach, vistaReach, clearTag, unobstructed } from './motion.js'
-import { controls } from './controls.js'
+import {controls,guardNavigation} from './controls.js'
 import { Budget, density, sightActors, stairs } from './crowd.js'
 import { limits } from './draft.js'
 import { station, junction, credit, inJunction } from './blocks.js'
@@ -537,7 +537,7 @@ async function start() {
     displayYaw = 0
   const doors=cityEntrances()
   const layouts=new Map()
-  const nearRig=shoulderRig()
+  const nearRig=shoulderRig(),streetRigView=streetRig()
   const homes=walkIns(outside,player,key=>key===slot||layouts.has(key)||!!created.roomKey(key))
   const hatchGear=roofPickups({props,player,balance,blocked:hook.blocked,visible:homes.visible})
   const takeSniper=action('take','Equip sniper')
@@ -738,7 +738,7 @@ async function start() {
   const zoomScale=()=>1+inspect*2.35+(balance.equipped==='vista'?6.5:1.45)*lens
   let interaction=null, aim=null, pointed=false
   const hints=actionHints(el)
-  const openAction=action('open','Open door'), buildAction=action('build',classic?'Edit room':'Build true interior')
+  const openAction=action('open','Open door')
   const interiorButton=el('trueInterior')
   let interiorDoor=null,linkedGeneric=null
   interiorButton.addEventListener('click',()=>{
@@ -812,7 +812,7 @@ async function start() {
       if(pane.broken)return choice(pane,action('repair','Repair'),action('rattle','Rattle'))
       return choice(pane,action('knock',balance.equipped==='bat'||balance.equipped==='crowbar'?'Crack':'Knock'),action('wave','Wave'))
     }
-    if(doorway)return choice(doorway,openAction,doorway.placeRoof?null:created.roomKey(doorway.slot)?action('build','View build'):buildAction,doorway.label)
+    if(doorway)return choice(doorway,openAction,!doorway.placeRoof&&classic?action('build','Edit room'):null,doorway.label)
     if(pickup){
       const p=pickup
       if(p.shrub&&!p.claimed)return choice(p,action('search',p.bin?'Search bin':'Search leaves'),
@@ -827,7 +827,7 @@ async function start() {
       (board.bike?'Ride bike':board.bus?'Board bus':board.pilot?'Take car':'Drive car'),board.pilot?-1:0))
     if(near){
       const weapon=ranged(balance.equipped)?'Fire '+balance.equipment.label:balance.equipment?.branch?'Swing branch':
-        balance.equipped==='bat'?'Bat bonk':balance.equipped==='crowbar'?'Swing crowbar':''
+        balance.equipped==='bat'?'Swing bat':balance.equipped==='crowbar'?'Swing crowbar':''
       if(player.rooftop)return choice(near,action('attack',weapon,balance.equipped==='puff'?0:-1))
       const note=near.guest?names[near.guest]:dist(player,near)>=reach&&!ranged(balance.equipped)?'Walk to pedestrian':''
       if(near.armsDealer&&weapon)return choice(near,action('attack',weapon,-1))
@@ -839,6 +839,10 @@ async function start() {
       const hit=playful!==freePulse&&playful!==toys.floor
       const label=balance.equipped==='puff'?'Pulse':'Fire'
       return choice(playful,action('fire',label+(lens?aimMaterial():''),hit?-1:0),hit?null:drop)
+    }
+    if(drop&&club(balance.equipped)){
+      const name=balance.equipment.branch?'branch':balance.equipped
+      return choice(balance.equipment,action('practice','Swing '+name),drop)
     }
     return drop?choice(balance.equipment,drop):null
   }
@@ -1009,10 +1013,6 @@ async function start() {
         const f=homeAction,other=id==='roomOther'
         if(!f)return
         if(other&&f.picker)return selectFloor(f.picker)
-        if(other&&f.build){
-          doorway=f.anchor
-          return openRoom(false)
-        }
         const run=other?f.other:f.run
         if(!run)return
         if(other?f.strikeOther:f.strike){
@@ -1072,6 +1072,7 @@ async function start() {
       gestureVerb=id
       if(tourTarget){
         tour.act(tourTarget,id)
+        if(!tour.stock&&!tour.car.locked)aim=null
         return
       }
       if(routeFocus){
@@ -1172,6 +1173,10 @@ async function start() {
         }
         return
       }
+      if(id==='practice'&&club(balance.equipped)){
+        const front={x:player.x-Math.sin(displayYaw),z:player.z-Math.cos(displayYaw),y:1}
+        return perform('smash',front,()=>sound.play('swish',player,.52),{stationary:true})
+      }
       if(id==='drop'){
         if(canDrop()&&balance.drop(gear.dropPoint())){
           journey.action('drop')
@@ -1246,6 +1251,18 @@ async function start() {
       if(near)interact(id==='hug'||id==='plead',point)
     },
   })
+  hints.connect(input)
+  guardNavigation(el('globe'),input)
+  guardNavigation(interiorButton,input,()=>interiorDoor)
+  // Embedded WebKit can invoke selection or the system callout on
+  // gameplay. Leave map navigation, editable fields and dialogs alone.
+  for(const name of ['selectstart','dragstart','gesturestart','gesturechange','contextmenu']){
+    document.addEventListener(name,e=>{
+      if(!e.target.closest?.('#view,header,#stats,.gestureRail,#touchGuides'))return
+      if(name==='contextmenu'&&(e.pointerType==='mouse'||!controlsUsed.touch))return
+      e.preventDefault()
+    },{passive:false})
+  }
   function canDrop(){
     return balance.equipped && !balance.loan && !inside && !zoomed && !opening && overview<.32 &&
       !player.action && !balance.picking && !order && !seat.active && !player.swimming && hp>0
@@ -1791,6 +1808,7 @@ async function start() {
   }
   el('restoreGuides').onclick=()=>{
     cue.restore()
+    hints.restore()
     guide.close()
   }
   el('touchMode').onclick=()=>showControls(true)
@@ -2450,6 +2468,12 @@ async function start() {
       // A distant bystander at the edge of the view is not an implicit
       // request to walk across the square. Direct pointing keeps full reach.
       const distance=dist(p,player)
+      // Keep the two Malmö encounters local while walking. Pointing at
+      // someone or completing a requested approach keeps full reach.
+      if(tour&&!tour.stock&&p.guest&&!aim&&!ranged(balance.equipped)){
+        if(!order&&distance>4)return null
+        return distance<reach||a<.26?a:null
+      }
       // A passer-by further down a new street can line up exactly with
       // the backpack. Don't advertise a walk-up the player cannot see.
       // Keep direct pointing, close contact and legacy targets unchanged.
@@ -2564,7 +2588,12 @@ async function start() {
           // hood or the doors can address the wider, parked body directly.
           const nearDoor=dist(player,vehiclePick)<2.57
           if(aim&&demo)offer('vehicle',.034)
-          else if(!aim&&(nearDoor||tour?.driveNext))offer('vehicle',score-(nearDoor?.045:0))
+          else if(!aim&&(nearDoor||tour?.driveNext)){
+            // Keep the unlocked car in focus across the handoff, even
+            // when the guest is closer to the centre of a portrait view.
+            const handoff=!tour.stock&&!vehiclePick.locked&&near===tour.guests[0]
+            offer('vehicle',score-(handoff?.19:nearDoor?.045:0))
+          }
         }else offer('vehicle',score)
       }
       if(b)offer('prop',b===tour?.lamp?
@@ -2839,20 +2868,24 @@ async function start() {
       hint=rail.hint(controlsUsed.touch,displayYaw)
       pointed=!!stationMenu
     }else interaction=previewDoor?null:menuForTarget()
-    hints(interaction,controlsUsed.touch)
-    // Keep the existing double tap on a street entrance. Where the
-    // alternate is already Strike door, add the same kit alongside it.
+    hints(interaction,controlsUsed.touch,paused()?0:dt)
+    // Editing is explicit. No missed double tap can open the atlas.
     const buildDoor=!classic&&doorway&&interaction?.target===doorway&&
       (homeAction?.anchor===doorway||interaction.primary===openAction)&&
-      !created.roomKey(doorway.slot)&&!layouts.has(doorway.slot)&&canBuildInterior(doorway)
-    const hasBuild=interaction?.alternate?.label==='Build true interior'
-    interiorDoor=inside&&!trip&&hp?linkedGeneric:buildDoor&&!hasBuild?doorway:null
+      canBuildInterior(doorway)
+    if(buildDoor||linkedGeneric){
+      const label=buildDoor&&created.roomKey(doorway.slot)?'View build':'Build true interior'
+      if(el('interiorLabel').textContent!==label)el('interiorLabel').textContent=label
+    }
+    interiorDoor=inside&&!trip&&hp?linkedGeneric:buildDoor?doorway:null
     const showButton=!!interiorDoor
     if(interiorButton.hidden===!!showButton)interiorButton.hidden=!showButton
     const actionRail=el('actionHint')
-    const roomy=hasBuild||!!homeAction?.picker||!!(hall?.live.hatch&&homeAction?.target===hall.live.hatch)
+    const roomy=!!homeAction?.picker||!!(hall?.live.hatch&&homeAction?.target===hall.live.hatch)
     if((actionRail.dataset.room==='yes')!==roomy)actionRail.dataset.room=roomy?'yes':'no'
     if(previewDoor)hint='Move closer to enter'
+    if(!hint&&near?.guest==='huang'&&interaction?.primary.id==='hug'&&tour&&!tour.stock&&
+      tour.car.locked&&!tour.keys.base.visible&&dist(player,near)<3.6)hint='Jensen has the Tesla keys'
     reticle.classList.toggle('entrySight',!!(inspect&&(doorway||previewDoor)))
     const target=stockItem?stockItem.mesh:gearTarget?.mesh||(creatorTarget?creatorTarget.root:stallTarget?stall.mesh:tourTarget?tourTarget.base:routeFocus==='hook'?hook.highlight:routeFocus==='return'?deck.mesh:
       artFocus||pipe?.mesh||pet||pane||near?.body||board?.mesh||mooring?.steps||pickup?.mesh||pickup?.container?.model||
@@ -3324,20 +3357,23 @@ async function start() {
       pitch = .4-vehicle.pitch
     }
     phase='camera'
-    const goal = pair ? player.angle - Math.PI + 1.06 : yaw
+    const streetCamera=!!malmo&&!stockActive&&!inside&&!vehicle.active&&!roof.view&&!trip&&
+      !high&&!player.swimming&&(!gesture.active||!!gesture.frame)&&!overview
+    const walkingView=streetCamera&&!lens&&!inspect&&!gesture.active&&!seat.active&&!vendors.current&&
+      !cartView&&!gear.riding&&!rail?.active&&!homes.inside&&!player.rooftop
+    const manualView=input.looking||input.pinching||keys.has('ArrowLeft')||keys.has('ArrowRight')
+    const goal = pair&&!streetCamera ? player.angle - Math.PI + 1.06 : yaw
     const delta = goal - displayYaw
     displayYaw +=
       Math.atan2(Math.sin(delta), Math.cos(delta)) * (gear.rappelling ? 1-Math.exp(-dt*7) : Math.min(1,dt*(pair?9:35)))
-    const streetCamera=!!malmo&&!stockActive&&!inside&&!vehicle.active&&!roof.view&&!trip&&
-      !high&&!player.swimming&&(!gesture.active||!!gesture.frame)&&!overview
     // Let the player see both the handle and the basket. Use the existing
     // collision sweep for the boom and retain the actual steering heading.
     cartView+=((gear.riding?1:0)-cartView)*(1-Math.exp(-dt*9))
     if(cartView<.002||lens||vehicle.active||inside||overview||player.swimming)cartView=0
-    const boomYaw=displayYaw+cartView*.51
+    const boomYaw=displayYaw+cartView*.51+(walkingView?streetRigView.pairedYaw(player,pair,displayYaw,dt,manualView):0)
     const cam = player.swimming
       ? orbit(player, displayYaw, Math.max(0.16, pitch), false, player.basin?[]:swimWalls, camera.aspect > 1, overview)
-      : orbit(player, boomYaw, pair ? 0.24 : pitch+cartView*.16, inside, boxes, camera.aspect > 1, overview, streetCamera)
+      : orbit(player, boomYaw, pair&&!streetCamera ? 0.24 : pitch+cartView*.16, inside, boxes, camera.aspect > 1, overview, streetCamera)
     const viewScale=follow(cam,player,displayYaw,vehicle,overview,boxes,
       stockActive?north.city.nav:groundMesh,stockActive?null:malmo?.nav,stockActive,dt)
     if(!inside&&!overview&&!lens&&(!vehicle.active||vehicle.aboard))
@@ -3466,7 +3502,22 @@ async function start() {
     // A clipped exterior boom must not switch to first person on a
     // balcony or the frame the climb hands off to the roof controller.
     const climbing=!!(high||player.rooftop||gear.moving||hook.moving||walkLine||vault.active)
+    // Avoid a cut through the head at street level. Retry short booms
+    // using the same city, train, mesh and package guards as the main ray.
+    const streetView=walkingView&&guard&&!climbing&&!(cam.y>player.level+3.9&&cam.pitch<-.9)
+    if(streetView){
+      streetRigView.frame(camera,player,pair,dt,(angle,probe)=>{
+        const candidate=orbit(player,angle,pitch,false,boxes,camera.aspect>1,0,true)
+        vehicle.marina.protect(candidate,null)
+        probe.copy(candidate)
+        groundMesh.protect(x,player.level+1.41,z,probe)
+        rail?.protect(probe)
+        malmo.nav.protect(x,player.level+1.41,z,probe)
+        created.current?.protect(player,probe)
+      },manualView||!!interaction&&!pair)
+    }else streetRigView.reset()
     const close=(camera.position.x-x)**2+(camera.position.z-z)**2
+    if(malmo)malmo.mats.leaf.userData.walkDepth.value=streetView?Math.sqrt(close+(camera.position.y-player.level-1.3)**2):0
     if(chase&&!buildingView&&(inside||climbing&&close<1.38**2)){
       const opaque=inside?(u,v,h,r)=>Math.abs(u)>3.74-r||Math.abs(v)>2.72-r||
         boxes.some(b=>!b.broken&&(b.h??1.4)>h-r&&Math.abs(u-b.x)<b.w*.5+r&&Math.abs(v-b.z)<b.d*.5+r)
@@ -3476,7 +3527,7 @@ async function start() {
     }else nearRig.reset()
     if(chase&&(buildingView||climbing||inside))player.g.visible=true
     else if(!inside&&(trainView||stockActive||malmo)&&!vehicle.active&&Math.abs(camera.position.y-player.level-1.42)<.71&&
-        close<(trainView||platformGuard||setBack||streetCamera&&!lens&&!inspect?1.31:.56)**2)player.g.visible=false
+        close<(streetView ? .52 : (trainView||platformGuard||setBack||streetCamera&&!lens&&!inspect ? 1.31 : .56))**2)player.g.visible=false
     camera.updateMatrixWorld()
     vendors.guard.alert(dt,camera,lens,!!(hp&&vendors.current&&!inspect&&!flat&&!opening))
     if(!inside)drawPeople.prepare()

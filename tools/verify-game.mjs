@@ -96,6 +96,11 @@ globalThis.FakeRenderer=class{
  setAnimationLoop(f){globalThis.frame=f}
 }
 let source="import {offerSubmission} from './community.js';import {world as qaWorld} from './shared.js'\n"+fs.readFileSync('src/game.js','utf8').replace('new T.WebGLRenderer','new FakeRenderer').replace('renderer.setAnimationLoop((now)',"globalThis.qa={get interaction(){return interaction},pavements,get north(){return north},get stockActive(){return stockActive},camera,stockholmFloor,arriveStockholm,leaveStockholm,offerSubmission,qaWorld,dodge,input,gaze,aim(a){pitch=a},get armor(){return armor},mount(x,z){const level=groundMesh.roofAt(x,z,24)+.055;high={x,z,level,yaw:0,supports:(u,v)=>groundMesh.tread(u,v,level)!=null};player.rooftop=true;Object.assign(player,{x,z,level});hook.mount(high);displayYaw=yaw=0},lowerStep,get vista(){return hatchGear.item},seat,gesture,objects,get prop(){return selectedProp},drains,groundMesh,dog,dogWalker,get pet(){return pet},streetFX,get pipe(){return pipe},safeStep,keys,vault,reticle,hook,props,toys,vistaFX,reactions,balance,get near(){return near},get inspect(){return inspect},get lens(){return lens},player,outside,map,doors,vehicle,get roof(){return high},get trip(){return trip},get plan(){return sitePlan},get hp(){return hp},get member(){return editing},get inside(){return inside},get room(){return room},warp(x,z,angle){Object.assign(player,{x,z,angle:angle+Math.PI});displayYaw=yaw=angle},get pickup(){return pickup},get route(){return routeFocus},get target(){return doorway}};renderer.setAnimationLoop((now)").replace('await contributions({resolve:', 'await contributions(globalThis.publishHooks={resolve:').replace('start().catch','globalThis.started=start().catch')
+const openingRun=process.env.VERIFY_OPENING==='1'
+if(openingRun){
+  location.search=''
+  source=source.replace('globalThis.qa={','globalThis.qa={T,tour,')
+}
 const stationRun=process.env.VERIFY_STATION==='1'
 if(stationRun){
   document.body.dataset.creatorPreview=''
@@ -125,6 +130,74 @@ await globalThis.started
 let now=performance.now()
 function tick(n=2){for(let i=0;i<n;i++){now+=70;frames.splice(0).forEach(f=>f(now));frame(now)}}
 tick()
+if(openingRun){
+ const {player,tour,camera,T,vehicle}=qa
+ const walk=n=>{
+   window.onkeydown({code:'KeyW'})
+   tick(n)
+   window.onkeyup({code:'KeyW'})
+ }
+ const touch=(o,y)=>{
+   const q=new T.Vector3(o.x,y,o.z).project(camera)
+   assert(Math.abs(q.x)<1&&Math.abs(q.y)<1)
+   tap(0,(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2)
+ }
+ const start=[player.x,player.z]
+ assert(!qa.interaction&&tour.car.locked&&!tour.keys.base.visible)
+ walk(23)
+ assert.equal(qa.near,tour.guests[1])
+ assert.equal(qa.interaction.primary.id,'hug')
+ assert.equal(qa.interaction.alternate.id,'attack')
+ walk(6)
+ assert.equal(qa.interaction.target.object,tour.lamp)
+ assert.equal(qa.interaction.alternate.id,'slam')
+ walk(29)
+ assert.equal(qa.near,tour.guests[0])
+ assert(Math.abs(player.z-start[1])<.01&&player.x-start[0]>10)
+ window.onkeydown({code:'KeyH'});window.onkeyup({code:'KeyH'})
+ tick(40)
+ assert.equal(qa.interaction.primary.id,'malmo-keys')
+ assert(tour.car.locked&&tour.keys.base.visible)
+ touch(tour.keys,.57);tick(3)
+ assert(!tour.car.locked&&!tour.keys.base.visible)
+ assert.equal(qa.interaction.primary.id,'board')
+ touch(tour.car,1.12);tick(44)
+ assert(vehicle.driving&&vehicle.occupied===tour.car)
+ // Use the real chassis, world and obstacle solver at total-loss speed.
+ const car=tour.car
+ const home={x:car.x,z:car.z,angle:car.angle}
+ const {boxes}=qa.outside
+ const obstacle=(d,h)=>({x:home.x+d*Math.cos(home.angle),z:home.z-d*Math.sin(home.angle),w:.2,d:3,h})
+ const barrier=obstacle(2.46,1.25)
+ boxes.push(barrier)
+ function impact(){
+   Object.assign(car,home,{speed:38,vx:38*Math.cos(home.angle),vz:-38*Math.sin(home.angle)})
+   vehicle.update(1/90,0,1)
+ }
+ function fly(direction){
+   impact()
+   assert.equal(car.stunt?.direction,direction,JSON.stringify([home,car.x,car.z,car.speed,car.stunt]))
+   for(let i=0;i<172;i++)vehicle.update(1/90,0,0)
+   assert(!car.stunt&&!car.totaled&&!car.tumble&&vehicle.driving)
+   assert((car.x-home.x)*direction>1.8)
+   assert.equal(vehicle.stats.dents,0)
+ }
+ fly(1)
+ barrier.h=12
+ fly(-1)
+ const behind=obstacle(-2.51,12)
+ boxes.push(behind)
+ impact()
+ assert(!car.stunt&&car.totaled,'wall on each side must reach the crash solver')
+ boxes.splice(boxes.indexOf(behind),1)
+ boxes.splice(boxes.indexOf(barrier),1)
+ console.log('PASS Roadster at 38 m/s over barrier, backward from tall wall, trapped crash')
+ el('reset').click();tick(3)
+ assert.deepEqual([player.x,player.z],start)
+ assert(!qa.interaction&&tour.car.locked&&!tour.keys.base.visible)
+ console.log('PASS Malmö sidewalk, empty start, guest and pole, second guest, keys, drive and reset')
+ process.exit(0)
+}
 if(stationRun){
  const {verifyStation}=await import('./station-input.mjs')
  await verifyStation({qa,el,tick,tap})

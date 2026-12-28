@@ -371,10 +371,9 @@ export function walkIns(outside,player,reserved){
       a.panels.hit(p,p.kind==='window'?.59:p.kind==='door'?.52:.36,{...point,y:p.bottom+1.12})
     if(p.kind==='door'){
       const closing=!!(p.open||p.opening)
-      const build=!current&&p.anchor&&!p.anchor.placeRoof
-      const alternate=build?'Build true interior':a.b.doorDamage!==false&&!closing?'Strike door':null
-      return {target,point,anchor:p.anchor,label:closing?'Close door':'Open door',alternate,build,
-        other:hit,strikeOther:!build,run:()=>active.get(a.b.id)===a&&a.panels.toggle(p,player)}
+      const alternate=a.b.doorDamage!==false&&!closing?'Strike door':null
+      return {target,point,anchor:p.anchor,label:closing?'Close door':'Open door',alternate,
+        other:hit,strikeOther:true,run:()=>active.get(a.b.id)===a&&a.panels.toggle(p,player)}
     }
     return {target,point,strike:true,label:p.kind==='window'?(p.damage?'Break glass':'Crack glass'):'Strike wall',run:hit}
   }

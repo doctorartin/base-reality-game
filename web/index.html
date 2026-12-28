@@ -31,8 +31,8 @@
   <path d="M13.5 4h13L19 28H5.5Z" stroke-width="2.8"/><path d="M12 10h12m-14 6h12M8 22h12"/>
 </symbol>
 <symbol id="tapFinger" viewBox="0 0 32 32"><path d="M13 21 9 10.4c-1-2.6 2.6-4 3.8-1.4l3.4 7.3c.2-2 2.3-2.7 3.8-.9.3-1.5 2.4-1.9 3.4-.3 1-1.2 2.4-.6 3.2.9l1.5 3.2c1.9 4.5-1.3 8-4.6 9.5-3.7 1.6-6.7 1.5-9.4-.9l-5.7-5.3c-1.7-1.8.3-4.2 2.1-3.1Z"/></symbol>
-<symbol id="oneTap" viewBox="0 0 32 32" stroke-width="1.75"><path d="M9.3 14.5a5.9 5.9 0 1 1 6.6-2.6"/><use href="#tapFinger" width="32" height="32"/></symbol>
-<symbol id="twoTaps" viewBox="0 0 32 32" stroke-width="1.75"><use href="#oneTap" width="32" height="32"/><path d="M10.4 17.9a8.8 8.8 0 1 1 7.9-4.2"/></symbol>
+<symbol id="oneTap" viewBox="0 0 36 32"><use href="#tapFinger" x="-4" y="3" width="30" height="30" stroke-width="2"/><text x="16" y="12" font-size="14" font-weight="800" fill="currentColor" stroke="none">×1</text></symbol>
+<symbol id="twoTaps" viewBox="0 0 36 32"><use href="#tapFinger" x="-4" y="3" width="30" height="30" stroke-width="2"/><text x="16" y="12" font-size="14" font-weight="800" fill="currentColor" stroke="none">×2</text></symbol>
 <symbol id="pinchHand" viewBox="0 0 44 32"><path d="M3 28v-6.5a8 8 0 0 1 2.4-5.8l8.4-8.5c1.2-1.1 2.3-1.6 4-1.9l7.5-1.1c2.8-.3 3.1 3.1.8 3.7l-6.8 1.5-3.6 5.1c1.5.8 1.8 2.4.3 3.8l-1.4 1.2c1.8-.3 3.2.9 2.6 2.6l6.5-1.5c2.9-.4 3.4 3 .6 3.8l-7.2 2.2c-2.7 1.1-3.6 3-7.2 3H8"/><path d="m11.6 17 4-2.5m-2.9 6.3 2.1-1.6"/></symbol>
 <symbol id="pinchZoom" viewBox="0 0 44 32" stroke-width="1.8"><use href="#pinchHand" width="44" height="32"/><circle cx="26" cy="14" r="5.2"/><path d="m30 17.7 8.4 7.5" stroke-width="2.6"/></symbol>
 <symbol id="pinchAim" viewBox="0 0 44 32" stroke-width="1.8"><use href="#pinchHand" width="44" height="32"/><circle cx="29" cy="14.1" r="5.5"/><path d="M29 5.6v5m0 7v5m-8.5-8.5h5m7 0h5"/><circle cx="29" cy="14.1" r=".55" fill="currentColor"/></symbol>
@@ -52,18 +52,23 @@
 </svg>
 <canvas id="view" aria-label="Third person view of Base Reality"></canvas>
 <div id="actionHint" class="gestureRail" role="group" aria-label="Available actions" hidden>
-  <span class="gestureLabel" role="group" id="primaryHint" hidden>
+  <button class="gestureLabel" type="button" id="primaryHint" hidden>
     <svg class="mouseGlyph" aria-hidden="true"><use href="#mouseLeft"/></svg>
     <svg class="tapGlyph" aria-hidden="true"><use href="#oneTap"/></svg>
     <span id="primaryName"></span>
-  </span>
-  <span class="gestureLabel" role="group" id="alternateHint" hidden>
+  </button>
+  <button class="gestureLabel" type="button" id="alternateHint" hidden>
     <svg class="mouseGlyph" aria-hidden="true"><use href="#mouseRight"/></svg>
     <svg class="tapGlyph" aria-hidden="true"><use href="#twoTaps"/></svg>
     <span id="alternateName"></span>
-  </span>
+  </button>
+  <button class="gestureLabel" type="button" id="tapDemo" hidden>
+    <svg aria-hidden="true"><use href="#tapFinger"/></svg>
+    <sup id="demoCount" aria-hidden="true"></sup><span id="demoName"></span>
+  </button>
 </div>
-<button id="trueInterior" class="gestureRail gestureLabel" type="button" hidden><svg aria-hidden="true"><use href="#hammer"/></svg>Build true interior</button>
+<div id="tapResponse" aria-hidden="true" hidden><svg><use href="#tapFinger"/></svg><sup id="tapCount"></sup></div>
+<button id="trueInterior" class="gestureRail gestureLabel" type="button" hidden><svg aria-hidden="true"><use href="#hammer"/></svg><span id="interiorLabel">Build true interior</span></button>
 <button id="leaveCar" class="gestureRail gestureLabel" hidden>
   <svg class="mouseGlyph" aria-hidden="true"><use href="#mouseLeft"/></svg>
   <svg class="tapGlyph" aria-hidden="true"><use href="#oneTap"/></svg>
@@ -171,7 +176,7 @@
   <div><span class="keyboardOnly"><svg aria-hidden="true"><use href="#mouseRight"/></svg>Right click</span><span class="touchOnly"><svg aria-hidden="true"><use href="#twoTaps"/></svg>Two taps</span>
     <strong>Alternate action</strong></div>
 </div>
-<p class="aimNote">Follow the outline. <span class="keyboardOnly">Point or turn to choose a target.</span><span class="touchOnly">Tap the outlined object or the right side.</span></p>
+<p class="aimNote">Follow the outline. <span class="keyboardOnly">Point or turn to choose a target.</span><span class="touchOnly">Press either action button once. Or tap the outlined object or the right side once or twice quickly.</span></p>
 <p class="aimNote"><span class="touchOnly">Tap your character</span><span class="keyboardOnly">Press Q or click your character</span> to switch between your small item, large item and empty hands. A swap leaves the old item on the ground.</p>
 <p class="aimNote">Open the map to find shops and activities. Approach a display to see its price. A held prop uses the primary action and drops with the alternate action.</p>
 <p class="aimNote">Walls and windows break from strikes, gunfire, Pulse rockets and car impacts. A gap leads through only where there’s a playable room. Reset restores the street.</p>

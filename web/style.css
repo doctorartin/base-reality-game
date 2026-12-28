@@ -175,14 +175,14 @@ header #globe svg{width:21px;height:21px}
 #contributorName{width:100%;padding:10px;font-size:16px;border:1px solid #ffffff77;background:#08171e;color:white;border-radius:8px}
 @media(max-height:500px){#picker #nameDraft{grid-column:2;grid-row:1;margin:0}#picker #draft #exportRow{grid-column:2;grid-row:2}#picker #readout{grid-column:1;grid-row:2}}
 
-/* The controls float above the canvas without ever capturing a finger. */
+/* Stick visuals allow drags through. Only the action buttons capture taps. */
 :root{
  --stick:clamp(62px,18.3vmin,82px);
  --inset-l:max(env(safe-area-inset-left),clamp(22px,7.2vw,66px));
  --inset-r:max(env(safe-area-inset-right),clamp(22px,7.2vw,66px));
  --stick-bottom:max(calc(env(safe-area-inset-bottom) + 32px),clamp(42px,8.7dvh,89px));
  --rail-b:calc(var(--stick-bottom) + var(--stick) + 30px);
- --row:34px;
+ --row:44px;
  --rail-w:clamp(123px,32vw,155px);
  --rail-x:max(10px,env(safe-area-inset-right));
 }
@@ -230,14 +230,41 @@ header #globe svg{width:21px;height:21px}
 #aimCue{right:var(--rail-x)}
 .gestureRail{position:fixed;right:var(--rail-x);width:var(--rail-w);bottom:calc(var(--rail-b) + var(--row) + 5px)}
 #actionHint{display:grid;grid-template-rows:repeat(2,var(--row));row-gap:5px}
+#actionHint:has(#alternateHint[hidden]){grid-template-rows:var(--row);width:clamp(131px,36vw,155px)}
 #actionHint[data-room=yes]{width:min(182px,51vw)}
 #trueInterior{bottom:calc(var(--rail-b) - 2px);pointer-events:auto;min-height:40px;width:min(180px,52vw);color:#afffe7;border:1px solid #afffe766;background:#0b302fe8;box-shadow:0 2px 6px #001c2136}
 #trueInterior svg{flex:none;width:20px;height:20px;color:inherit}
 #trueInterior:not([hidden])~#touchGuides #aimCue{visibility:hidden}
 #trueInterior:active{background:#105850}
 @media(max-height:520px){#trueInterior{min-height:32px}}
-#primaryHint{grid-row:1}
-#alternateHint{grid-row:2}
+#view,header,#stats,.gestureRail,.gestureRail *,#touchGuides,#tapResponse{
+ -webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:none
+}
+#actionHint button{
+ pointer-events:auto;cursor:pointer;background:#13202ac9;border-radius:22px;
+ box-shadow:inset 0 1px 0 #ffffff35,0 2px 6px #05101829
+}
+#actionHint button:active{background:#11564f}
+#actionHint button:focus-visible{outline:2px solid #afffe7}
+#actionHint .tapGlyph{width:34px;height:32px;flex:none}
+#actionHint[data-demo=yes] :is(#primaryHint,#alternateHint){visibility:hidden;pointer-events:none}
+#tapDemo{grid-row:1 / 3;grid-column:1;align-self:center;position:relative;padding-left:9px}
+#actionHint #tapDemo{box-shadow:inset 0 0 0 1px #afffe790,0 2px 8px #08161c44}
+#tapResponse{position:fixed;transform:translate(-50%,-85%);width:50px;height:48px;
+ z-index:5;pointer-events:none;color:white;filter:drop-shadow(0 1px 3px #001821)}
+#tapDemo svg,#tapResponse svg{width:32px;height:32px;stroke-width:2;flex:none;margin-right:8px;align-self:center}
+#tapResponse svg{position:absolute;bottom:0;left:2px;width:40px;height:40px}
+#tapDemo sup,#tapResponse sup{position:absolute;top:3px;left:32px;color:#a9ffe6;font-size:16px;line-height:1;font-weight:800}
+#tapResponse sup{font-size:21px;top:0}
+#tapResponse{animation:tapFade .54s both}
+@keyframes tapFade{0%,62%{opacity:1}100%{opacity:0}}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes tapPress{0%,100%{transform:translate(1px,3px)}45%{transform:translate(-3px,-2px) scale(.86)}}
+ #tapDemo[data-press="1"] svg,#tapResponse svg{animation:tapPress .18s ease-in-out}
+ #tapDemo[data-press="2"] svg{animation:tapPress .18s ease-in-out 2}
+}
+#primaryHint{grid-row:1;grid-column:1}
+#alternateHint{grid-row:2;grid-column:1}
 /* Keep the on-display price visible before a purchase, even with a
    two-line label or while the lobby notice is still fading out. */
 #actionHint[data-shop=yes]{width:min(178px,54vw)}
@@ -267,11 +294,11 @@ header #globe svg{width:21px;height:21px}
 #speed{position:fixed;bottom:max(calc(env(safe-area-inset-bottom) + 15px),calc(var(--stick-bottom) - 13px));left:50%;transform:translateX(-50%);white-space:nowrap;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums;padding:4px 11px;line-height:1.25;background:#0e1a24b8}
 #speed:not([hidden])~#actions{bottom:calc(var(--stick-bottom) + 32px)}
 @media(max-height:520px){
- :root{--stick:60px;--stick-bottom:calc(26px + env(safe-area-inset-bottom));--inset-l:max(calc(env(safe-area-inset-left) + 15px),7vw);--inset-r:max(calc(env(safe-area-inset-right) + 15px),7vw);--rail-b:calc(var(--stick-bottom) + 78px);--row:30px;--rail-w:141px}
+ :root{--stick:60px;--stick-bottom:calc(26px + env(safe-area-inset-bottom));--inset-l:max(calc(env(safe-area-inset-left) + 15px),7vw);--inset-r:max(calc(env(safe-area-inset-right) + 15px),7vw);--rail-b:calc(var(--stick-bottom) + 78px);--row:42px;--rail-w:141px}
  .gestureLabel{font-size:12px}
 }
 @media(max-height:365px) and (orientation:landscape){
- :root{--stick:51px;--row:27px;--rail-b:calc(var(--stick-bottom) + 64px)}
+ :root{--stick:51px;--row:40px;--rail-b:calc(var(--stick-bottom) + 64px)}
  .gestureLabel svg{width:24px;height:24px}
 }
 @media(prefers-reduced-motion:reduce){

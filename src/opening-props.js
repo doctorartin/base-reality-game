@@ -191,7 +191,7 @@ export function roadster(world,driver,pose,stock,pavements){
   mesh.name='Tesla · impact flip'
   const wall={x,z,w:4.5,d:1.93,h:1.53}
   mesh.userData.vehicle={bike:false,proxy:wall}
-  const car={x,z,angle,stock,tesla:true,locked:true,mesh,wall,seat:.91,id:stock?'STO-roadster':'MMA-roadster',landings:0,lockout:0}
+  const car={x,z,angle,stock,tesla:true,locked:true,mesh,wall,seat:.91,id:stock?'STO-roadster':'MMA-roadster',landings:0}
   const sections=[]
   world.scene.add(mesh)
   driver.attachFleet({vehicles:[car]},sections)
@@ -224,10 +224,11 @@ export function roadsterTarget(car){
 // The charging spot is set back from the kerb, leaving the lane and lamp
 // alone. One narrow steel support between the two guests, with a matching
 // outline that includes the blue parking plate. No navigation UI.
-export function parkingPost(world,pavements,x,z){
+export function parkingPost(world,pavements,x,z,yaw){
   const b=workshop(),root=new T.Group()
   root.name='Skeppsbron · public charging'
   root.position.set(x,0,z)
+  root.rotation.y=yaw
   b.tube(0x626963,0,.043,0,.122,.086,.099)
   b.tube(0x39464d,0,.208,0,.082,.338,.075)
   b.tube(0x99a8af,0,1.496,0,.051,2.77,.048)
@@ -257,5 +258,5 @@ export function parkingPost(world,pavements,x,z){
   world.scene.add(root)
   const lamp={x,z,w:.176,d:.176,h:2.9,post:true,kind:'lamp'}
   world.boxes.push(lamp);pavements.push(lamp)
-  return {object:lamp,searchMask:{geometry:steel.geometry.clone().translate(x,0,z)}}
+  return {object:lamp,searchMask:{geometry:steel.geometry.clone().rotateY(yaw).translate(x,0,z)}}
 }

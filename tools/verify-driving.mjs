@@ -5,8 +5,8 @@ import * as T from 'three'
 import {models,startMotion,chassis} from '../src/chassis.js'
 import {boxContact,resolveImpact,settle,destabilise,crashHealth} from '../src/impact.js'
 import {tracks,rearLights,tailSignal} from '../src/drive-effects.js'
-import {boomRange} from '../src/chase-camera.js'
-import {engineNote} from '../src/soundscape.js'
+import {boomRange,streetRig} from '../src/chase-camera.js'
+import {engineNote,sound} from '../src/soundscape.js'
 const h=1/90
 const car=(kind='ev',angle=0,x=0,z=0)=>{
   const m={x,z,angle,length:4.5,width:1.93,spec:models[kind]}
@@ -118,3 +118,68 @@ for(const [v,bed] of [[{bus:true},'diesel'],[car('petrol'),'motor'],[car('ev'),'
   assert(!engineNote({...v,wrecked:true},12,0))
 }
 console.log('PASS wheel-aligned skid and smoke budgets, cleanup, camera obstruction and class/load sound selection')
+{
+  const actor={x:0,z:0,level:0,angle:Math.PI},partner={x:0,z:-1}
+  const camera=new T.PerspectiveCamera(91,390/844,.072,130),rig=streetRig()
+  let blockers=[]
+  function sweep(yaw,point){
+    const dx=Math.sin(yaw),dz=Math.cos(yaw)
+    const reach=boomRange(0,1.41,0,dx,dz,.14,3.26,blockers,null)
+    point.set(dx*reach,1.41+.14*reach,dz*reach)
+  }
+  function frame(subject=null,manual=false){
+    const yaw=rig.pairedYaw(actor,subject,0,h,manual)
+    camera.rotation.set(-.14,yaw,0,'YXZ')
+    sweep(yaw,camera.position)
+    return rig.frame(camera,actor,subject,h,sweep,manual)
+  }
+  assert.equal(frame(),3.26)
+  for(const w of [.08,16]){
+    blockers=[{x:0,z:.7,h:4,d:.08,w}]
+    let previous=0
+    for(let i=0;i<90;i++){
+      frame()
+      assert(Math.abs(camera.rotation.y-previous)<4.61*h)
+      const limit=new T.Vector3()
+      sweep(camera.rotation.y,limit)
+      assert(camera.position.z<=limit.z+1e-6)
+      previous=camera.rotation.y
+    }
+    assert(frame()>3,'recovers a clear view beside a post or wall')
+    blockers=[]
+    for(let i=0;i<100;i++)frame()
+    assert(Math.abs(camera.rotation.y)<.003,'eases back behind the player')
+  }
+  for(let i=0;i<90;i++)frame(partner)
+  camera.updateMatrixWorld()
+  const marks=[actor,partner].map(p=>new T.Vector3(p.x,1.06,p.z).project(camera))
+  assert(marks[0].x*marks[1].x<0&&marks.every(p=>Math.abs(p.x)<.8))
+  for(let i=0;i<90;i++)frame(partner,true)
+  assert(Math.abs(camera.rotation.y)<.003,'manual look releases automatic framing')
+  assert.equal(actor.angle,Math.PI)
+  console.log('PASS on-foot camera sweeps, heading recovery and paired portrait framing')
+}
+{
+  const gains=[]
+  globalThis.AudioContext=class{
+    state='running';currentTime=0
+    createDynamicsCompressor(){return {threshold:{},knee:{},ratio:{},attack:{},release:{},connect(){}}}
+    createGain(){return {gain:{setTargetAtTime(){}},connect(){}}}
+    createBuffer(channels,n){return {getChannelData:()=>new Float32Array(n)}}
+    createBufferSource(){return {playbackRate:{},connect(amp){gains.push(amp.gain)},start(){},stop(){}}}
+  }
+  sound.enable(true)
+  const ctx={player:{x:0,z:0,pace:1,stride:3},vehicle:{},outside:{fleet:[],people:[]}}
+  sound.update(.03,ctx)
+  assert.equal(gains.length,0,'no street-level air loop')
+  ctx.player.stride=3.25
+  sound.update(.03,ctx)
+  assert(gains[0].value>.1&&gains[0].value<.36)
+  sound.play('punch')
+  assert.equal(gains[1].value,.43)
+  sound.enable(false)
+  sound.play('thud')
+  assert.equal(gains.length,2)
+  delete globalThis.AudioContext
+  console.log('PASS quiet idle street, footstep and impact gains, mute')
+}

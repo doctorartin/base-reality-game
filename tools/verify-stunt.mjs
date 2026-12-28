@@ -3,49 +3,56 @@ import {launchRoadster,flyRoadster} from '../src/tesla-stunt.js'
 
 const car=(more={})=>({x:8,z:6,angle:0,speed:18,tesla:true,landings:0,...more})
 const yes=()=>true
-for(const x of [{tesla:false},{speed:0},{speed:3},{lockout:.2},{wrecked:true},{stunt:{}}]){
+for(const x of [{tesla:false},{speed:0},{speed:.8},{wrecked:true},{stunt:{}},{totaled:true}]){
   const m=car(x),before=structuredClone(m)
   assert(!launchRoadster(m,yes,yes))
   assert.deepEqual(m,before)
 }
-const roof=car()
-assert(launchRoadster(roof,yes,()=>false))
-assert(roof.braking&&roof.lockout>0)
-assert(!roof.stunt&&!roof.speed)
-for(const side of [-1,1])for(const speed of [3.15,-7,18])for(const angle of [0,.9,-1.34,Math.PI]){
-  const m=car({speed,angle})
-  const sign=Math.sign(speed)
-  const travel=(x,z)=>((8-x)*Math.cos(angle)+(z-6)*Math.sin(angle))*sign
-  const clear=(x,z)=>travel(x,z)<=4.1
-  assert(launchRoadster(m,clear,yes,side))
-  assert(!m.speed&&m.stunt)
-  let height=0,roll=0,previous=0
-  for(let i=0;i<200;i++){
-    const end=flyRoadster(m,1/90,clear)
-    const d=travel(m.x,m.z)
-    assert(d+1e-7>=previous&&d<=4.1)
-    previous=d
-    if(!end){
-      assert(m.alt>=0&&m.alt<=4.65&&side*m.roll>=roll)
-      roll=side*m.roll
-      height=Math.max(height,m.alt)
-      continue
+// Overhead deck or no free landing in either direction. The caller must
+// receive the unmodified crash energy, with no stationary flip.
+for(const [ground,air] of [[yes,()=>false],[()=>false,yes],[x=>Math.abs(x-8)<1,yes]]){
+  const m=car({speed:43,vx:43}),before=structuredClone(m)
+  assert(!launchRoadster(m,ground,air))
+  assert.deepEqual(m,before)
+}
+for(const side of [-1,1])for(const speed of [2,-7,18,27,51])for(const angle of [0,.9,-1.34,Math.PI]){
+  for(const height of [1.8,12]){
+    const m=car({speed,angle})
+    const travel=(x,z)=>(x-8)*Math.cos(angle)-(z-6)*Math.sin(angle)
+    const land=(x,z)=>travel(x,z)<=0||travel(x,z)>6.7
+    const air=(x,z,bottom,top)=>top<7.1&&(land(x,z)||bottom>height)
+    assert(launchRoadster(m,land,air,side))
+    const direction=height>5?-1:1
+    assert(!m.speed&&m.stunt.direction===direction)
+    let apex=0,roll=0,previous=0
+    for(let i=0;i<200;i++){
+      const end=flyRoadster(m,1/90,land,air)
+      const d=direction*travel(m.x,m.z)
+      assert(d+1e-7>=previous)
+      previous=d
+      if(!land(m.x,m.z))assert(m.alt-.88>height)
+      if(!end){
+        assert(m.alt>=0&&m.alt<=4.85&&side*m.roll>=roll)
+        roll=side*m.roll;apex=Math.max(apex,m.alt)
+        continue
+      }
+      assert.equal(i,167)
+      assert(apex>4&&roll>6.28&&previous>4)
+      assert(!m.stunt&&!m.roll&&!m.alt&&!m.pitch&&!m.lift&&!m.airTime)
+      assert.equal(m.landings,1)
+      m.speed=speed
+      assert(launchRoadster(m,yes,yes),'second impact after touchdown')
+      break
     }
-    assert.equal(i,167)
-    assert(height>3.65&&roll>6.28&&previous>=3.2)
-    assert(!m.stunt&&!m.roll&&!m.alt&&!m.pitch&&!m.lift&&!m.airTime)
-    assert(m.lockout>0&&m.landings===1)
-    m.speed=speed
-    assert(!launchRoadster(m,clear,yes))
-    break
+    assert.equal(m.landings,1)
   }
-  assert.equal(m.landings,1)
 }
 const late=car()
 assert(launchRoadster(late,yes,yes))
-for(let i=0;i<180;i++)flyRoadster(late,1/90,x=>x>=6.5)
-assert(late.x>=6.5&&late.x<6.56&&late.landings===1)
-console.log('PASS 24 forward and reverse rebounds, clearance, late obstruction, ceiling brake, cooldown and ordinary-car isolation')
+const clear=x=>x>14&&x<17
+for(let i=0;i<360&&late.stunt;i++)flyRoadster(late,1/90,clear,yes)
+assert(clear(late.x)&&late.landings===1)
+console.log('PASS 80 Roadster flights, forward first, reverse rescue, late obstruction, ceiling and crash fallback, repeat launch and ordinary-car isolation')
 
 // Use real camera projections. Aiming at either visible end must not select
 // blank sky or require touching the player's back at the centre of the car.

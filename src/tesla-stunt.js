@@ -1,54 +1,78 @@
-// A powered rebound for the two demo Roadsters only. Driven by the same
-// 90 Hz clock as the chassis. The horizontal path stays on the clear side of
-// the collision. Never choose a landing through a wall or across the canal.
+// The Roadster lifts clear before translating. Plan without modifying the
+// chassis so a trapped car still reaches the ordinary impact solver at speed.
 import {startMotion} from './chassis.js'
-const {abs,cos,sin,PI,min,max,sign}=Math
+const {abs,cos,sin,PI,min,max,sign,hypot}=Math
 const ease=t=>t*t*(3-2*t)
 const duration=1.86
+const stride=.25
 
-export function launchRoadster(m,clear,headroom,side=1){
-  if(!m.tesla||m.stunt||m.lockout>0||abs(m.speed)<3.15||m.wrecked)return false
-  const forward=sign(m.speed),nx=-cos(m.angle)*forward,nz=sin(m.angle)*forward
-  const speed=abs(m.speed)
-  let distance=0
-  // Check the whole swept footprint. A narrow street calls for a shorter
-  // rebound. If there is a ceiling, brake without clipping the overhead deck.
-  if(!headroom(m.x,m.z)){
-    startMotion(m)
-    m.braking=true;m.lockout=.55
-    return true
+export function launchRoadster(m,land,air,side=1,impact=abs(m.speed)){
+  if(!m.tesla||m.stunt||m.wrecked||m.totaled||m.inverted||m.tumble||impact<1.2)return false
+  // Check overhead at the launch point. The street solver has already
+  // placed the wheels at the last clear pose, just short of the contact.
+  const height=min(4.85,4.08+impact*.035),top=height+2.18
+  if(!air(m.x,m.z,1.56,top))return false
+  for(const direction of [1,-1]){
+    const nx=direction*cos(m.angle),nz=-direction*sin(m.angle)
+    const limit=direction>0?min(15,10+impact*.18):min(9,5+impact*.16)
+    // The swept, elevated envelope can cross a vehicle or short barrier.
+    // Test the longest safe descent first, then shorter ones on this side.
+    let d=stride
+    for(;d<=limit;d+=stride)
+      if(!air(m.x+nx*d,m.z+nz*d,height-.88,top))break
+    for(d-=stride;d>=2;d-=stride){
+      const x=m.x+nx*d,z=m.z+nz*d
+      if(!land(x,z)||!air(x,z,1.56,top))continue
+      startMotion(m)
+      m.stunt={t:0,x:m.x,z:m.z,dx:nx*d,dz:nz*d,side:sign(side)||1,height,direction}
+      return true
+    }
   }
-  for(let d=.16;d<min(7.5,2.4+speed*.32);d+=.16){
-    const x=m.x+nx*d,z=m.z+nz*d
-    if(!clear(x,z)||!headroom(x,z))break
-    distance=d
-  }
-  startMotion(m)
-  m.stunt={t:0,x:m.x,z:m.z,dx:nx*distance,dz:nz*distance,side:sign(side)||1,
-    height:min(4.65,3.55+speed*.066),forward,stopped:false}
-  return true
+  return false
 }
 
-export function flyRoadster(m,dt,clear){
+export function flyRoadster(m,dt,land,air){
   const f=m.stunt
   if(!f)return false
-  const t=min(1,(f.t+=dt)/duration),arc=4*t*(1-t)
-  const k=ease(min(1,t*1.08)),spin=ease(min(1,max(0,(t-.09)/.81)))
+  f.t+=dt
+  const t=min(1,f.t/duration),arc=1-(2*t-1)**4
+  const k=ease(min(1,max(0,(t-.24)/.52)))
+  const spin=ease(min(1,max(0,(t-.18)/.64)))
   const x=f.x+f.dx*k,z=f.z+f.dz*k
-  if(!f.stopped){
-    // Re-check moving people and traffic. Never teleport through a late
-    // arrival or rotate the collision boxes with an upside-down cabin.
-    if(clear(x,z)){m.x=x;m.z=z}
-    else f.stopped=true
+  // A vehicle can move into the landing zone after launch. Stay above
+  // traffic and retrace the verified corridor to the nearest free patch.
+  // Never freeze over the obstruction and descend through it.
+  if(t>=.76&&!land(m.x,m.z)){
+    const length=hypot(f.dx,f.dz)
+    if(!f.fallback){
+      for(let d=stride;d<length+stride;d+=stride){
+        const back=min(1,d/length)
+        const u=f.x+f.dx*(1-back),v=f.z+f.dz*(1-back)
+        if(land(u,v)&&air(u,v,1.56,f.height+2.18)){
+          f.fallback={x:u,z:v}
+          break
+        }
+      }
+    }
+    f.t=.76*duration
+    if(!f.fallback)return false
   }
+  if(f.fallback){
+    const dx=f.fallback.x-m.x,dz=f.fallback.z-m.z
+    const step=min(1,dt*10/(hypot(dx,dz)||1))
+    m.x+=dx*step;m.z+=dz*step
+    if(step<1){f.t=.76*duration;return false}
+    f.dx=m.x-f.x;f.dz=m.z-f.z;f.fallback=null
+    return false
+  }
+  m.x=x;m.z=z
   m.alt=f.height*arc
   m.roll=f.side*PI*2*spin
-  m.pitch=f.forward*.22*sin(PI*2*t)*arc
+  m.pitch=-f.direction*.15*sin(PI*2*t)*arc
   m.lift=.75*(1-cos(m.roll))
   if(t===1){
     startMotion(m)
     m.spring=-.65
-    m.lockout=1.35
     m.stunt=null
     m.landings++
     return true

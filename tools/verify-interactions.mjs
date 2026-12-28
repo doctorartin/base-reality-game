@@ -3,6 +3,23 @@ import assert from 'node:assert/strict'
 import { controls } from '../src/controls.js'
 import { action, choice, personChoice, propChoice } from '../src/interaction.js'
 import { wallet } from '../src/wallet.js'
+import {approachStep} from '../src/approach.js'
+import {reach} from '../src/motion.js'
+
+{
+  const player={x:0,z:0},person={x:reach-.01,z:0,g:{visible:true}}
+  const step=(walls=[],safe=()=>true,search=null)=>approachStep(
+    {person,search,left:2,probe:{w:.64,d:.64}},player,[person],walls,safe,()=>true,.05)
+  const solid={x:1,z:0,w:.18,d:.18,h:2}
+  assert.equal(step([],()=>false),'ready')
+  assert.equal(step([solid]),'Lost focus')
+  assert.equal(step([],()=>false,person),'Path blocked')
+  person.x=reach
+  assert.equal(step([],()=>false),'Path blocked')
+  assert.equal(step(),'walking')
+  assert.deepEqual(player,{x:0,z:0})
+  console.log('PASS contact within reach without a redundant step, blocked sight, blocked paths and search distance')
+}
 
 const real = {setTimeout,clearTimeout}
 const jobs=new Map(), listeners={}, calls=[]

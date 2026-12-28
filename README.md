@@ -1,10 +1,14 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V49 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V50 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V49 · Buildings and rooftops
+## Production V50 · First walk and Tesla recovery
+
+Walk along the Malmö pavement to meet the first guest. Tap either action button once, or tap the play area once or twice quickly. Continue to Jensen for the keys. The Tesla checks for a safe landing ahead, then tries to boost backwards. A blocked flight leaves the ordinary crash rules in effect.
+
+## Buildings and rooftops
 
 Break through a wall to see the rooms and floors behind it. In a lift, tap once for the roof or double-tap to choose a floor. A full run lets you climb a reachable rail. Release and move again to cross it. See the [building guide](docs/interiors.md) for more on hatches, grapples and rooftops.
 

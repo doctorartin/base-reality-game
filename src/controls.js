@@ -68,13 +68,15 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
     a.primary?.id === b.primary?.id && a.alternate?.id === b.alternate?.id
   function tap(t, point) {
     const choice = point.choice
+    const double = pending && same(pending.choice,choice) && point.t-pending.t<=255
+    if(!point.mouse&&choice!==leaving&&point.sx>=innerWidth/2)
+      cue?.tap?.(point,double?2:1)
     if (choice!==leaving && (point.mouse || !choice.alternate || immediate?.())) {
       cancelTap()
       const op = point.secondary ? choice.alternate : choice.primary
       if (op) act(op,point)
       return
     }
-    const double = pending && same(pending.choice,choice) && point.t-pending.t<=255
     cancelTap()
     if (double) {
       if (choice===leaving) exit()
@@ -93,6 +95,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
   // consume the matching secondary press on the game canvas, once.
   let context
   canvas.oncontextmenu = e => {
+    if(e.pointerType==='touch'){e.preventDefault();return}
     const hit = context
     context = null
     if (!hit || e.button!==2 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey ||
@@ -137,7 +140,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
     const stick=p.stick=!mouse&&cue?.onStick?.(p)
     if (!p.drive && !right && !lens && !repeat && !stick &&
         (!left || !onLeft && left.moved && (movingAim?.()||!mouse))) aim(p,true)
-    p.choice=stick&&!immediate?.()?null:current(p)
+    p.choice=stick&&!immediate?.()?(onLeft||p.drive?null:offer()):current(p)
     if(p.drive&&mouse&&e.button===2&&p.choice!==leaving)p.secondary=true
     if(repeat)p.direct=pending.direct
     p.subject=p.choice?.target
@@ -342,6 +345,15 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
   }
   return {
     motion, applied,
+    button(menu,secondary){
+      cancelTap()
+      const now=current()
+      if(paused()||pinch||lens||right||!same(now,menu))return false
+      const key=secondary?'alternate':'primary',op=menu[key]
+      if(!op||op.label!==now[key].label)return false
+      act(op)
+      return true
+    },
     get gesture(){
       return {
         held:!!(left||right&&!right.mouse),
@@ -361,4 +373,29 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
       return !!(pinch||lens)
     },
   }
+}
+
+// A swipe ending on a HUD control, long press or second thumb must not
+// navigate away. Keep native keyboard and assistive clicks available.
+export function guardNavigation(node,input,subject=()=>true){
+  let press
+  node.onpointerdown=e=>{
+    press={id:e.pointerId,x:e.clientX,y:e.clientY,t:e.timeStamp,target:subject(),
+      cancelled:!e.isPrimary||e.button!==0||input.gesture.held||input.pinching}
+  }
+  node.onpointermove=e=>{
+    if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>9)press.cancelled=true
+  }
+  node.onpointercancel=()=>{press=null}
+  node.onpointerleave=e=>{if(press&&e.buttons)press.cancelled=true}
+  node.addEventListener('click',e=>{
+    if(!e.detail)return
+    node.onpointermove(e)
+    if(!press||press.cancelled||e.timeStamp-press.t>600||subject()!==press.target||
+      input.pinching||input.gesture.held){
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+    press=null
+  },true)
 }

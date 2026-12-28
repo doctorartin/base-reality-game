@@ -6,6 +6,7 @@ const walkHint=el('walkHint')
 let storage
 try{storage=window.localStorage}catch{}
 const coach=lessons(storage)
+window.addEventListener('pagehide',coach.save)
 const sticks=[el('moveStick'),el('lookStick')]
 const cues=[...sticks,el('zoomCue'),el('aimCue')]
 let walked=false,reportedMove=false,visible=-1,layout=''
@@ -24,7 +25,7 @@ export function walkedStep(x, z, player, dx, dz) {
   }
 }
 // The knobs are visual only. Leave the entire half-screen available for
-// drags, and don't let a stationary press on a visible knob hit a bystander.
+// drags, and reserve a stationary left-knob press for introducing look.
 export function onStick(point) {
   const i=point.x<innerWidth/2?0:1
   if(visible<0||!(visible&(1<<i)))return false
@@ -86,4 +87,16 @@ export function frame(dt,context) {
   }
   if(flags&1)displace(sticks[0],left,wheel?'speed':'')
   if(flags&2)displace(sticks[1],right,drive?'wheel':'')
+}
+
+// Restart the same feedback at contact two, including when a gesture
+// commits between render frames. It never intercepts the next contact.
+export function tap(point,n){
+  const node=el('tapResponse')
+  node.hidden=false
+  node.style.left=Math.max(26,Math.min(innerWidth-26,point.sx))+'px'
+  node.style.top=Math.max(43,Math.min(innerHeight-9,point.sy))+'px'
+  el('tapCount').textContent=String(n)
+  for(const a of node.getAnimations?.({subtree:true})||[]){a.currentTime=0;a.play()}
+  node.onanimationend=e=>{if(e.animationName==='tapFade')node.hidden=true}
 }

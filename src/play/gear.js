@@ -220,7 +220,7 @@ export function equipment({outside,player:p,pavements,balance,props,seat,vehicle
     const b=target||street?.object
     if(!id&&b?.extractChair&&!b.taken)return choice(b,op('takeChair','Pick up chair'),op('pushChair','Push'))
     if(club(id)&&b&&!b.vehicle&&!b.guide&&!b.mount&&(b.cargo||b.parts||b.knock||b.pane)){
-      const verb=id==='crowbar'?'Swing crowbar':'Swing bat'
+      const verb=balance.equipment.branch?'Swing branch':id==='crowbar'?'Swing crowbar':'Swing bat'
       return choice(b,op('swing',verb,-1),alternate)
     }
     if(!free&&!target&&!near&&!street)return null

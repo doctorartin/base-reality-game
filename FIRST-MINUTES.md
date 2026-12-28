@@ -1,3 +1,9 @@
+# V50 · First walk
+
+Malmö starts farther back on the pavement. The first guest and post come before Jensen and the Tesla. Each button triggers its own action with one press. The animated ×1 and ×2 cues teach shortcuts on the right half of the play area. Walking and driving have separate two-minute practice windows. Help → Restore teaching cues replays the lessons.
+
+Run `VERIFY_OPENING=1 node tools/verify-game.mjs` to test the route and three 38 m/s Roadster impacts. Run `node tools/verify-stunt.mjs` to check flight clearance and landing behavior. The original playtest below describes the earlier layout.
+
 # Push 3 · the first three minutes
 
 This is a candidate based on Push 2, Sites V38 at `398ed5cdf8e970955a3949c02a9fc689a3cce66d`. V38 is the rollback. No experiment or migration is active on the live game. The isolated guest build has its own origin and no game backend. It runs the same client bundle, hides account entry, excludes the hosted loading artwork and does not send game analytics or upload player content.

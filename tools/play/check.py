@@ -54,11 +54,14 @@ def run(s,route):
   q('a=>G.dt(...a)',[ms,n])
  def press(xy=None,alt=False,n=31):
   if s.mobile:
-   if not xy:
-    rail=q("G.el('actionHint').getBoundingClientRect().toJSON()")
-    xy=[rail['x']+rail['width']*.64,rail['y']+16] if rail['width'] else [235,380]
-   s.p.touchscreen.tap(*xy)
-   if alt:s.p.touchscreen.tap(*xy)
+   if not xy and alt and s.at('#alternateHint').is_visible():
+    s.click('#alternateHint')
+   else:
+    if not xy:
+     rail=q("G.el('actionHint').getBoundingClientRect().toJSON()")
+     xy=[rail['x']+rail['width']*.64,rail['y']+16] if rail['width'] else [235,380]
+    s.p.touchscreen.tap(*xy)
+    if alt:s.p.touchscreen.tap(*xy)
    s.p.wait_for_timeout(390)
   else:s.p.mouse.click(*(xy or [616,372]),button='right' if alt else 'left')
   tick(n)

@@ -10,7 +10,7 @@ import {sound} from './soundscape.js'
 const {sin,cos,hypot,abs,min,max}=Math
 const stations={
   // Both axles sit on paving, behind the curb and clear of the street.
-  malmo:{x:-23.20,z:36.32,a:-.628,pitch:-.147,label:'Malmö Centralstation',car:{x:-21.58,z:32.26,angle:.026}},
+  malmo:{x:-25,z:33.92,a:-Math.PI/2,pitch:-.147,label:'Malmö Centralstation',car:{x:-21.58,z:32.26,angle:.026}},
   stockholm:{x:S-37.23,z:S+11.25,a:-1.195,pitch:-.203,label:'Sergels torg',car:{x:S-32.51,z:S+8.81,angle:-1.29}}
 }
 
@@ -19,6 +19,15 @@ function relative({x,z,a},u,d){
 }
 export function openingPose({city,moment=''}){
   const scene=stations[city],{a,pitch}=scene
+  if(city==='malmo'){
+    // Walk east along Skeppsbron. Shared links still put each subject
+    // within reach, with the charging sign clear of the backpack.
+    const pole=moment.endsWith('-pole'),suit=moment.endsWith('-trump')
+    const {x,z}=relative(scene,0,!moment?-10.6:pole||suit?-6.25:0)
+    const yaw=moment.endsWith('-tesla')?Math.atan2(x-scene.car.x,z-scene.car.z)
+      :a+(pole?-.075:suit?.062:0)
+    return {x,z,level:0,yaw,pitch,spawn:[x,z],angle:yaw+Math.PI}
+  }
   // Leave the selected actor beside the backpack, including in portrait.
   const car=moment.endsWith('-tesla'),punch=moment.endsWith('-trump')
   const {x,z}=relative(scene,car?-.20:punch?-.36:0,car?1.19:punch?.215:0)
@@ -40,13 +49,13 @@ export function cityOpening(city,world,player,driver,pavements,rewards,payoff,no
   const guests=['huang','trump'].map(id=>world.people.find(p=>p.guest===id))
   // The Stockholm lamp is a baked mesh with a navigation collider. Select
   // it in place. In Malmö the charging sign stands on the sidewalk itself.
-  const mount=relative(scene,.57,2.35)
+  const mount=relative(scene,.79,-3.95)
   const pole=stock?{object:{x:S-35,z:S+11,h:4.56,w:.25,d:.25,kind:'lamp'},
     searchMask:{geometry:new T.CylinderGeometry(.063,.099,4.56,8).translate(S-35,2.28,S+11)}}:
-    parkingPost(world,pavements,mount.x,mount.z)
+    parkingPost(world,pavements,mount.x,mount.z,a)
   const lamp=pole.object
   pole.guest=guests[1]
-  const aisle={x,z}
+  const aisle=stock?{x,z}:{x,z,startX:openingPose({city}).x}
   const {car,ports}=roadster(world,driver,scene.car,stock,pavements)
   const vapour=exhaust(world,car,ports)
   const pointsAtCar=roadsterTarget(car)
@@ -69,9 +78,10 @@ export function cityOpening(city,world,player,driver,pavements,rewards,payoff,no
   function start(moment=''){
     reset()
     for(const [i,p] of guests.entries()){
-      const point=relative(scene,i?1.24:-1.24,1.8)
+      const point=stock?relative(scene,i?1.24:-1.24,1.8)
+        :i?relative(scene,-1.03,-4.45):relative(scene,1.07,1.8)
       p.leaveDaily?.();p.daily=null;p.walker=false;p.initialDirection=0
-      p.home=[point.x,point.z,a+(i?-.46:.46)]
+      p.home=[point.x,point.z,a+(stock?1:-1)*(i?-.46:.46)]
       resetActor(p)
     }
     root.visible=true

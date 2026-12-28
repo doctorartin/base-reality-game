@@ -116,7 +116,7 @@ export function bake(context,kind){
   const knock=(t,v=1,hz=145)=>{
     tone(t,.145,v*.44,hz*1.72,hz)
     noise(t,.095,v*.31,100,1400,.001)
-    noise(t,.034,v*.13,1200,8200)
+    noise(t,.034,v*.077,1200,5400,.003)
   }
   const shatter=(t,v)=>{
     noise(t,.32,.28*v,1250,9700)
@@ -403,6 +403,10 @@ const exchanges=[
   ['Vart ska du nu?', 'Jag ska ner till hamnen.'],
   ['Vet du vägen till Stortorget?', 'Ja, gå över bron och sedan rakt fram.']
 ]
+// Attenuate after resolving aliases so a punch and its thud share one mix.
+// Leave quieter interaction cues and the persistent master switch alone.
+const trim={thud:.43,bat:.42,land:.44,crash:.47,glass:.44,metal:.53,wood:.55,slam:.55,
+  pop:.53,shotgun:.49,minigun:.52,explosion:.54,swish:.59,cry:.58}
 const pref='junction.audio'
 function mixer(){
   let ctx,bus,level,enabled=true,paused=false,bound=false
@@ -475,6 +479,7 @@ function mixer(){
     if(playing.size>=(loud?32:22))return
     const {gain,pan:position}=spatial(at,kind==='explosion'?43:loud?14:3.2)
     const pan=max(-1,min(1,position+stereoBias))
+    volume*=trim[kind]??1
     if(volume*gain<.026)return
     if(loud||kind==='puff'||kind==='burst'||kind==='vista'){cooldown=max(9,cooldown);hush()}
     const node=ctx.createBufferSource(),amp=ctx.createGain()
@@ -502,7 +507,7 @@ function mixer(){
     const pitch=(fast?1.035:.975)+.019*side
     const local=p===listener
     const bias=local?.092*side*Math.cos((p.angle||0)-heading):0
-    play(name,local?null:p,volume*weight,pitch,random()*.009,bias)
+    play(name,local?null:p,volume*weight*(local?.44:.35),pitch,random()*.009,bias)
   }
   function bed(kind,volume,pitch,pan=0){
     let voice=beds.get(kind)
@@ -617,7 +622,7 @@ function mixer(){
     const v=inside?null:driver||near
     const speed=v?(v.lane?.velocity||hypot(v.vx||0,v.vz||0)):0
     const accel=v&&v===previous.car?clamp((speed-previous.speed)/max(.001,dt*11)):0
-    const total=v?(driver?1:best*.7):0
+    const total=v?(driver?1:best*.41):0
     const pan=driver?0:spatial(near,6).pan
     if(v?.boat){
       const wash=(previous.roll||0)+speed*dt
@@ -637,7 +642,7 @@ function mixer(){
     for(const kind of ['motor','electric','diesel'])
       bed(kind,note?.bed===kind?note.volume*total:0,note?.rate||1,pan)
     const rolling=v&&!v.boat&&!v.tumble&&!v.inverted
-    bed('rolling',rolling?clamp(speed/(v.bike?5:21))*(v.bike?.077:.155)*total:0,.67+speed*.04,pan)
+    bed('rolling',rolling?clamp(speed/(v.bike?5:21))*(v.bike?.043:.085)*total:0,.67+speed*.04,pan)
     bed('skid',slip*.235*total,.81+.32*slip+.006*speed,pan)
     const stats=vehicle.stats
     if(stats){
@@ -755,7 +760,7 @@ function mixer(){
     if(lift&&!previous.lift){play('door',null,.58);play('bell',null,.36,.95)}
     if(previous.inside!==undefined&&!!inside!==previous.inside&&!lift&&!previous.lift)play('door',null,.69)
     bed('winch',rope?.14:lift?.087:0,rope?1.15:.64)
-    bed('air',inside?0:airborne?.43:player.rooftop?.13:.058,airborne?1.74:1)
+    bed('air',inside?0:airborne?.21:player.rooftop?.047:0,airborne?1.74:1)
     Object.assign(previous,{wet,airborne,jump,step,rope,climbing,lift,beat:floor(ctx.currentTime*4),inside:!!inside})
   }
   // Three schedules the next frame after the callback returns. Isolate

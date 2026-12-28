@@ -1,6 +1,6 @@
 # Contribute to Base Reality
 
-[Play](https://playbasereality.com/) · [V49 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+[Play](https://playbasereality.com/) · [V50 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
 
 ## Add a place
 
@@ -11,6 +11,8 @@
 5. Only **Publish** requires a profile. Review the place before sharing it. A 24-hour notice is advisory. Existing published areas and entrances stay protected.
 
 See [building rules](docs/creator-occupancy.md) and [playable activities](docs/activity-routes.md). Use the shared materials, people, vehicles and actions. Keep scripts, credentials and raw reference photos out of the returned package.
+
+At an eligible doorway, select **Build true interior** to enter the map editor. The gameplay actions on the door stay separate.
 
 ## Local checks
 
