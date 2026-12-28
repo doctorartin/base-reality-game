@@ -694,6 +694,97 @@ header:has(.stat-delta) #place{visibility:hidden}
 }
 @media(prefers-reduced-motion:reduce){.halfPad use{animation:none}}
 
+/* Feedback stays one tap away in Help and at the end of a run. */
+.feedbackLinks,.knockoutActions{display:grid;grid-template-columns:1fr 1.16fr;gap:7px}
+.feedbackLinks button,.knockoutActions button,#knockoutShare{
+  display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:44px;
+  padding:6px 4px;box-shadow:none;border-radius:13px;font-size:14px;line-height:1.24;text-wrap:balance
+}
+.feedbackLinks button{color:var(--mint);background:transparent;border-color:transparent}
+.feedbackLinks svg,.knockoutActions svg,#knockoutShare svg{width:18px;height:18px;pointer-events:none}
+#guide .feedbackLinks{margin:0 0 14px}
+#guide .feedbackLinks button{background:#123d3c;border-color:#85f8d550;min-height:48px}
+#knockout,#feedbackDialog{
+  --side:max(10px,env(safe-area-inset-left),env(safe-area-inset-right));
+  --base:max(12px,env(safe-area-inset-bottom));--safe:max(10px,env(safe-area-inset-top));
+  position:fixed;width:min(438px,calc(100vw - 2 * var(--side)));margin:0 auto;
+  background:#0d2029;border:1px solid #c7f1f334;box-shadow:0 12px 40px #04172466;overflow:auto;scrollbar-width:thin
+}
+#knockout :focus-visible,#feedbackDialog :focus-visible{outline:2px solid white;outline-offset:2px}
+
+/* Preserve the view of the street above the panel. */
+#knockout{
+  inset:auto 0 var(--base);max-height:calc(100dvh - var(--base) - var(--safe));
+  padding:14px 13px 5px;background:#0d2029f7
+}
+#knockout[open]{display:grid;gap:7px}
+#knockout::backdrop{background:linear-gradient(transparent 50%,#03141d45)}
+body:has(#knockout[open]) :is(header,#actions,#actionHint,#leaveCar,#trueInterior,#toast,#playLimit,#buildBadge,#speed){visibility:hidden}
+.knockoutHead,.feedbackHead,.feedbackMeta{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.knockoutHead{padding:0 5px 3px}
+#knockoutTitle{margin:0;font-size:21px;line-height:1.15}
+#knockoutStatus{font-size:13px;text-align:right;color:var(--mint)}
+#knockoutShare,#feedbackSend{width:100%;background:var(--mint);color:#082b26;font-size:16px;font-weight:720;min-height:46px;border-radius:14px}
+.knockoutActions{grid-template-columns:1fr 1.78fr}
+.knockoutActions button{background:#223a46;border-color:#d5faff26}
+#knockout .feedbackLinks{margin-top:-4px}
+@media(hover:hover){
+  #guide .feedbackLinks button:hover,#knockout button:hover,#feedbackSend:enabled:hover{filter:brightness(1.13);border-color:#aaffebad}
+}
+@media(max-width:370px){
+  .feedbackLinks button,.knockoutActions button{font-size:13px;gap:4px}
+  .knockoutActions svg,.feedbackLinks svg{display:none}
+  #guide #guideTitle{font-size:23px;line-height:1.1}
+}
+@media(orientation:landscape) and (min-width:540px){
+  #knockout{inset:auto var(--side) var(--base) auto;width:clamp(254px,41vw,412px)}
+}
+@media(orientation:landscape) and (max-width:900px){
+  #knockout .feedbackLinks button,.knockoutActions button{font-size:13px}
+  #knockout .feedbackLinks svg,.knockoutActions svg{display:none}
+}
+@media(orientation:landscape) and (max-width:700px){
+  #knockout{padding:10px 8px 4px}
+  #knockoutShare{font-size:14px}
+}
+
+#feedbackDialog{
+  --room:100dvh;--offset:0px;
+  inset:calc(var(--offset) + (var(--room) + var(--safe) - var(--base)) / 2) 0 auto;
+  transform:translateY(-50%);max-height:calc(var(--room) - var(--safe) - var(--base));
+  padding:12px clamp(14px,4vw,22px) 18px
+}
+#feedbackTitle{font-size:clamp(21px,6vw,24px);margin:0;line-height:1.2}
+#feedbackClose{background:#213742;border:none;box-shadow:none;padding:0;width:44px;min-height:44px;flex-shrink:0;font-size:26px}
+#feedbackQuestion{margin:12px 0 8px;font-size:15px;line-height:1.35;color:#e3eff4}
+#feedbackText{
+  display:block;font:400 16px/1.45 system-ui,sans-serif;resize:none;caret-color:var(--mint);
+  height:clamp(70px,calc(var(--room) - 262px),148px);border-radius:13px;-webkit-user-select:text
+}
+#feedbackText:focus{border-color:var(--mint);outline:2px solid #8affd535}
+.feedbackMeta{margin:7px 0 14px;color:#bfd0d9;font-size:13px;line-height:1.35}
+#feedbackCount{flex:none;font-variant-numeric:tabular-nums}
+#feedbackStatus{color:#ffb6ad;font-size:14px;margin:0 0 14px}
+#feedbackStatus:empty{margin:0}
+#feedbackStatus[data-state=sent]{margin:14px 0 22px;color:var(--mint);font-size:16px}
+#feedbackSend:disabled{background:#2c4752;color:#bfd0d9;border-color:transparent;cursor:default}
+@media(max-height:500px){
+  #feedbackDialog{padding-block:6px 11px}
+  #feedbackQuestion{margin:4px 0 6px}
+  .feedbackMeta{margin:5px 0 9px}
+}
+/* A landscape keyboard can leave barely enough room for two rows. */
+@media(max-height:500px) and (min-width:540px){
+  #feedbackDialog:has(#feedbackFields:not([hidden])){width:min(664px,calc(100vw - 2 * var(--side)));padding:8px 13px}
+  #feedbackForm:has(#feedbackFields:not([hidden])){display:grid;grid-template-columns:1fr 1.36fr;grid-template-rows:auto 1fr auto;column-gap:14px}
+  #feedbackFields{grid-area:1/2/4/3;min-width:0}
+  #feedbackTitle{font-size:19px}
+  #feedbackQuestion{margin:0 0 5px;font-size:14px}
+  #feedbackText{height:clamp(52px,calc(var(--room) - 112px),126px);padding:8px 10px}
+  #feedbackStatus[data-state=error]{margin:4px 0}
+  .feedbackMeta{margin:4px 0 0;font-size:12px}
+}
+
 .thumbModes{background:#07141b;border-radius:14px 14px 0 0;padding:5px}
 .thumbModes button{background:transparent;box-shadow:none;border:0;border-radius:10px;padding:0;min-height:42px;color:#c3d6dc}
 .thumbModes [aria-pressed=true]{background:var(--mint);color:#082a27}
@@ -1256,3 +1347,36 @@ header:has(#wanted:not([hidden])) .stat-delta{top:calc(100% + 40px)}
 #mapSheet a.text-link,#buildBody a.text-link{color:#075549;text-decoration:underline;text-align:center;padding:9px}
 #buildBody label :is(input,textarea){display:block;width:100%;margin:6px 0 14px;padding:12px;color:#12342e;background:white;border-radius:10px;border:1px solid #a4c7b8;font:inherit}
 @media(max-width:390px){#atlasNav button{padding-inline:8px}}
+
+/* Non-modal and off by default. Keep the sticks, minimap and world usable. */
+#traceInvite:not([hidden]){
+  position:fixed;z-index:6;left:50%;transform:translateX(-50%);top:max(15px,env(safe-area-inset-top));
+  width:min(340px,90vw);border-radius:18px;background:rgba(13,33,40,.95);color:#fff;
+  padding:12px 14px 10px;box-shadow:0 4px 20px #0003;font:14px/1.35 system-ui;text-align:left;
+}
+#traceInvite p{margin:0 0 7px}
+#traceInvite strong{display:block;color:#a6f7df;margin-bottom:3px}
+#traceInvite div{display:flex;gap:8px}
+#traceInvite button{flex:1;min-height:42px;font-size:14px;background:#224348;color:white;border:1px solid #ffffff50}
+#traceInvite #traceYes{background:#94f3d9;color:#092723}
+body:has(dialog[open],#picker:not([hidden]),#momentCue:not([hidden])) #traceInvite{display:none}
+#journeyChoice{margin:12px 0}
+#testNotice:not([hidden]){
+  position:fixed;z-index:6;left:50%;transform:translateX(-50%);pointer-events:none;
+  top:calc(max(14px,env(safe-area-inset-top)) + 125px);padding:8px 14px;
+  border-radius:15px;background:#0e2830ed;color:#acffdf;font-size:13px;font-weight:650;
+  width:max-content;max-width:90vw;text-align:center
+}
+#testStatus {margin:12px 0;padding:10px 12px;border-radius:13px;background:#80e7cb14}
+#guide #testStatus p{margin:3px 0;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+#guide #testStatus button{margin:5px 4px 5px 0;padding:8px 10px;min-height:42px;font-size:14px}
+#guide #localResult:empty{display:none}
+#guide #traceToggle{font-size:14px;padding:8px 12px;min-height:40px}
+#guide #traceInfo{font-size:14px;line-height:1.35;margin:5px 0}
+@media(max-width:850px) and (min-height:531px){
+  #traceInvite:not([hidden]){top:calc(max(14px,env(safe-area-inset-top)) + 127px);width:min(92vw,345px)}
+}
+@media(max-height:530px){
+  #traceInvite:not([hidden]){width:min(46vw,300px);font-size:12px;top:max(6px,env(safe-area-inset-top));padding:8px 10px}
+}
+@media(max-height:530px) and (max-width:570px){#traceInvite:not([hidden]){display:none}}

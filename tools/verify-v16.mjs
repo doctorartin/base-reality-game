@@ -83,7 +83,7 @@ assert.equal(panel.funnel.submitted,1)
 assert.equal((await run('moderate?id='+area,'owner',{status:'removed',created})).status,200)
 assert.equal(store.size,0)
 assert.equal((await run('file?id='+area)).status,404)
-for(const url of ['/admin','/admin/','/admin.html','/admin.js','/admin.css']){
+for(const url of ['/admin','/admin/','/admin.html','/admin.js','/admin-insights.js','/admin.css']){
  const r=await worker.fetch(new Request(origin+url),env)
  assert.equal(r.status,/css|js$/.test(url)?403:302,url)
  assert.equal((await worker.fetch(new Request(origin+url,{headers:fake('world','guest').headers}),env)).status,403)

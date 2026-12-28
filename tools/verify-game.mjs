@@ -96,6 +96,19 @@ globalThis.FakeRenderer=class{
  setAnimationLoop(f){globalThis.frame=f}
 }
 let source="import {offerSubmission} from './community.js';import {world as qaWorld} from './shared.js'\n"+fs.readFileSync('src/game.js','utf8').replace('new T.WebGLRenderer','new FakeRenderer').replace('renderer.setAnimationLoop((now)',"globalThis.qa={get interaction(){return interaction},pavements,get north(){return north},get stockActive(){return stockActive},camera,stockholmFloor,arriveStockholm,leaveStockholm,offerSubmission,qaWorld,dodge,input,gaze,aim(a){pitch=a},get armor(){return armor},mount(x,z){const level=groundMesh.roofAt(x,z,24)+.055;high={x,z,level,yaw:0,supports:(u,v)=>groundMesh.tread(u,v,level)!=null};player.rooftop=true;Object.assign(player,{x,z,level});hook.mount(high);displayYaw=yaw=0},lowerStep,get vista(){return hatchGear.item},seat,gesture,objects,get prop(){return selectedProp},drains,groundMesh,dog,dogWalker,get pet(){return pet},streetFX,get pipe(){return pipe},safeStep,keys,vault,reticle,hook,props,toys,vistaFX,reactions,balance,get near(){return near},get inspect(){return inspect},get lens(){return lens},player,outside,map,doors,vehicle,get roof(){return high},get trip(){return trip},get plan(){return sitePlan},get hp(){return hp},get member(){return editing},get inside(){return inside},get room(){return room},warp(x,z,angle){Object.assign(player,{x,z,angle:angle+Math.PI});displayYaw=yaw=angle},get pickup(){return pickup},get route(){return routeFocus},get target(){return doorway}};renderer.setAnimationLoop((now)").replace('await contributions({resolve:', 'await contributions(globalThis.publishHooks={resolve:').replace('start().catch','globalThis.started=start().catch')
+const knockoutLink=process.env.VERIFY_KNOCKOUT==='link'
+const testOwner=process.env.VERIFY_KNOCKOUT==='owner'
+const knockoutRun=testOwner||knockoutLink||process.env.VERIFY_KNOCKOUT==='1'
+if(knockoutRun){
+  document.body.dataset.creatorPreview=''
+  location.search=knockoutLink?'?try=knockout':'?utm_source=meta&utm_campaign=controls'
+  if(testOwner)document.body.dataset.testMode='owner'
+  // Only substitute the chart UI. Route the chosen pin to the real landing
+  // callback, keeping the simulation, damage, dialogs and city loading intact.
+  source=source.replace('globalThis.qa={','globalThis.qa={T,track,collapse,receiveHit,visitGround,dispatch,feedback,')
+    .replace("if(classic){track('map');map.open(player.x,player.z,true)}", "if(classic){track('map');el('creatorMap').showModal()}")
+  globalThis.localStorage={getItem:k=>k==='br.play-traces.1'?'yes':null,setItem(){}}
+}
 const burnout=process.env.VERIFY_BURNOUT==='1'
 const wallRun=burnout||process.env.VERIFY_TRAVERSAL==='1'
 if(wallRun){
@@ -154,6 +167,114 @@ await globalThis.started
 let now=performance.now()
 function tick(n=2){for(let i=0;i<n;i++){now+=70;frames.splice(0).forEach(f=>f(now));frame(now)}}
 tick()
+if(knockoutRun){
+  const {player,receiveHit,collapse,feedback,track,dispatch,visitGround,T}=qa
+  if(testOwner){
+    el('help').click()
+    assert(el('guide').open&&el('journeyChoice').hidden&&!el('testStatus').hidden&&el('testUndo').hidden)
+    assert(!track.enabled())
+    el('localCheck').click()
+    el('guide').close()
+    assert(track.enabled())
+    tick(20)
+    el('help').click()
+    assert.match(el('localResult').textContent,/events in this tab/)
+    el('localCheck').click()
+    assert(!track.enabled()&&!el('localResult').textContent)
+    el('guide').close()
+    for(let i=0;i<5;i++)receiveHit({x:player.x+5,z:player.z,armsDealer:true},true,false,true)
+    tick(32)
+    assert(feedback.open)
+    el('knockoutRespawn').click()
+    tick(1)
+    assert.equal(qa.hp,100)
+    assert(!tracked.some(s=>typeof s==='string'&&(s.includes('"schema":1')||s.includes('"step":"arrival"')||s.includes('"kind":"help"'))))
+    console.log('PASS owner game, voluntary local check, reload-safe exclusion and knockout without reporting a journey')
+    process.exit(0)
+  }
+  if(knockoutLink){
+    assert(!track.enabled())
+    assert.equal(qa.hp,10)
+    await new Promise(resolve=>setTimeout(resolve,1900))
+    tick(31)
+    assert.equal(qa.hp,0)
+    assert(player.g.visible&&player.ragdoll?.hip.y<.55&&feedback.open)
+    el('knockoutRespawn').click()
+    tick(3)
+    assert.equal(qa.hp,100)
+    assert(!collapse.active&&!feedback.open)
+    console.log('PASS private ?try=knockout automatic fall, menu and return to normal play without a journey')
+    process.exit(0)
+  }
+  assert(track.enabled())
+  const shooter={x:player.x+5,z:player.z,armsDealer:true}
+  function shot(){
+    for(let i=0;i<5;i++)receiveHit(shooter,true,false,true)
+    assert.equal(qa.hp,0)
+    assert.equal(player.action,'down')
+    assert(collapse.active&&player.ragdoll)
+    assert(!feedback.open)
+    tick(8)
+    assert(player.g.visible&&player.ragdoll.age>.35)
+    tick(20)
+    assert(feedback.open&&el('knockout').open)
+    assert(!el('toast').textContent.includes('Tap Reset'))
+    const r=player.ragdoll
+    assert(r.hip.y<.55&&r.chest.y<.7,'player fell')
+    const pt=new T.Vector3(player.x+r.chest.x,player.g.position.y+r.chest.y,player.z+r.chest.z).project(camera)
+    assert(Math.abs(pt.x)<.95&&pt.y>-.36&&pt.y<.98,'torso in exposed area '+pt.toArray())
+    const prior=player.ragdoll.age
+    window.onkeydown({code:'KeyW'})
+    tick(10)
+    assert.equal(player.ragdoll.age,prior)
+    assert(!qa.keys.has('KeyW'))
+    assert(!qa.input.button(qa.interaction,false))
+  }
+  shot()
+  el('knockoutFeature').click()
+  assert(feedback.writing&&el('feedbackDialog').open)
+  el('feedbackText').value='Knockout flood test'
+  el('feedbackText').oninput()
+  await el('feedbackForm').onsubmit({preventDefault(){}})
+  el('feedbackClose').click()
+  assert(feedback.open&&!feedback.writing)
+  const sent=tracked.find(b=>typeof b==='string'&&b.includes('Knockout flood test'))
+  assert.equal(JSON.parse(sent).source,'knockout')
+  let shared
+  Object.defineProperty(navigator,'share',{configurable:true,value:async d=>{shared=d}})
+  await el('knockoutShare').onclick()
+  assert.equal(new URL(shared.url).searchParams.get('from'),'knockout')
+  assert.equal(new URL(shared.url).searchParams.get('via'),'friend')
+  assert(feedback.open)
+  el('knockoutRespawn').click()
+  tick(2)
+  assert(qa.hp===100&&!player.ragdoll&&!collapse.active&&!feedback.open&&player.g.visible)
+  assert.equal(dispatch.heat.stars,0)
+  shot()
+  el('knockoutCity').click()
+  assert(el('creatorMap').open&&!feedback.open)
+  el('creatorMap').close()
+  tick(2)
+  assert(feedback.open&&qa.hp===0)
+  el('knockoutCity').click()
+  const {stockholmStop}=await import('../src/stockholm/places.js')
+  const loading=visitGround(...stockholmStop('STO-SERGELS-TORG').spawn)
+  tick(3)
+  assert(await loading)
+  el('creatorMap').close()
+  tick(3)
+  assert(qa.stockActive&&qa.hp===100&&!collapse.active&&!feedback.open)
+  await track.flush()
+  const rows=tracked.filter(s=>typeof s==='string'&&s.includes('"schema":1')).map(s=>JSON.parse(s))
+  assert(rows.length&&rows.every(p=>!JSON.stringify(p).includes('Knockout flood test')))
+  assert.equal(track.progress.counts.ko,2)
+  assert.equal(track.progress.counts.respawn,1)
+  assert.equal(track.progress.counts.change_city,2)
+  assert.equal(track.progress.counts.share,1)
+  assert.equal(track.progress.counts.returned,1)
+  console.log('PASS fatal shots, prone framing, input freeze, private feedback, KO link and respawn, cancel map and spawn Stockholm')
+  process.exit(0)
+}
 if(wallRun){
   const {vehicle,player,keys,homes}=qa
   tick(10)

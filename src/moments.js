@@ -3,9 +3,11 @@ import {newToken} from './first-play.js'
 
 // A resolved native request is a sheet return, never evidence of delivery.
 // Call the OS synchronously in the gesture. App selection belongs to the OS.
-export async function handoff({origin,area,title,source,moment='',copy=false,autoCopy=false,track,nav,manual}){
+export async function handoff({origin,area,build,title,source,moment='',copy=false,autoCopy=false,track,nav,manual}){
   const token=newToken()
-  const url=makeInvite(origin,area,source,token,moment)
+  const invitation=new URL(makeInvite(origin,area,source,token,moment))
+  if(build){invitation.searchParams.delete('area');invitation.searchParams.set('build',build)}
+  const url=invitation.href
   const data={title:'Base Reality',text:moment?moments[moment][2]:'Come explore '+title+' with me',url}
   const signal=stage=>track(stage,token,source,moment)
   signal('tap')

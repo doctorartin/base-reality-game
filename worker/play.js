@@ -87,7 +87,7 @@ export async function playApi(request,ctx){
     let distance
     try{distance=JSON.parse(new TextDecoder().decode(await bounded(request.body,128))).distance}catch{}
     if(!Number.isFinite(distance)||distance<2||distance>160)return bad('Move from the starting point.')
-    if(owner!==row.owner&&visitor!==row.browser){
+    if(!ctx.testing&&!row.browser.startsWith('test:')&&owner!==row.owner&&visitor!==row.browser){
       const recorded=await q('INSERT OR IGNORE INTO play_arrival VALUES(?,?,?)',id,visitor,now).run()
       if(recorded.meta.changes)await event('challenge_friend_moved',live.route.kind).run()
     }
@@ -133,7 +133,7 @@ export async function playApi(request,ctx){
   const {first,bonus,reward}=prize(route.kind,score,prior?.score)
   const place=route.place||''
   const result=await q('INSERT INTO play_result SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM play_attempt WHERE owner=? AND ticket=? AND fingerprint=?) AND (?=0 OR ?=(SELECT MAX(rev) FROM creator_versions WHERE id=?)) ON CONFLICT(ticket) DO NOTHING',
-    crypto.randomUUID(),ticket,owner,course,route.id,route.city,place,route.version,fingerprint,score,elapsed,+first,bonus,reward,now,visitor,
+    crypto.randomUUID(),ticket,owner,course,route.id,route.city,place,route.version,fingerprint,score,elapsed,+first,bonus,reward,now,ctx.testing?'test:'+visitor:visitor,
     owner,ticket,fingerprint,revision,revision,place).run()
   if(result.meta.changes)await event('challenge_complete',route.kind).run()
   return paid()
@@ -142,6 +142,6 @@ export async function playApi(request,ctx){
 // Mature return = another active day 24–48 hours after a browser's first
 // completed run. Exclude cohorts still inside the observation window.
 export async function playReport(q,from,to,now){
-  return q('SELECT count(*) eligible,count(returned) returned FROM play_cohort WHERE first_finish BETWEEN ? AND ?',
+  return q("SELECT count(*) eligible,count(returned) returned FROM play_cohort WHERE browser NOT LIKE 'test:%' AND first_finish BETWEEN ? AND ?",
     Date.parse(from+'T00:00:00Z'),Math.min(Date.parse(to+'T23:59:59.999Z'),now-172800000)).first()
 }

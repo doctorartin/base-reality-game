@@ -49,6 +49,8 @@
 <symbol id="arrowIcon" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
 <symbol id="hammer" viewBox="0 0 24 24"><path d="m3 18 10-10 3 3L6 21H3zM6 6l4-4q4-1 8 3l4 4-5 5-2-2 1-2-5-5z"/></symbol>
 <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12 12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="feedbackIcon" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-5 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M8 9h8m-8 4h5"/></symbol>
+<symbol id="featureIcon" viewBox="0 0 24 24"><path d="M9 17c0-3-4-3-4-8a7 7 0 1 1 14 0c0 5-4 5-4 8ZM10 21h4m-2-4v-6m-2-2 2 2 2-2"/></symbol>
 </svg>
 <canvas id="view" aria-label="Third person view of Base Reality"></canvas>
 <div id="actionHint" class="gestureRail" role="group" aria-label="Available actions" hidden>
@@ -154,8 +156,51 @@
   <div class="liftStops"></div>
   <div class="liftGrid"></div>
 </dialog>
+<output id="testNotice" role="status" hidden>Test mode · This visit won’t count</output>
+<aside id="traceInvite" aria-label="Optional play traces" hidden>
+  <p><strong>Help improve the controls?</strong> Let the owner review game taps, movement and actions on this browser for 30 days. No video or typing. Change anytime in Help.</p>
+  <div><button type="button" id="traceNo">No thanks</button><button type="button" id="traceYes">Allow</button></div>
+</aside>
+<dialog id="knockout" aria-labelledby="knockoutTitle" closedby="none">
+  <div class="knockoutHead"><h2 id="knockoutTitle">Knocked out</h2><output id="knockoutStatus" role="status"></output></div>
+  <button type="button" id="knockoutShare"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 10 6-4m-6 8 6 4"/></svg>Send this map to a friend</button>
+  <div class="knockoutActions">
+    <button type="button" id="knockoutRespawn" autofocus><svg aria-hidden="true"><use href="#turnIcon"/></svg>Respawn</button>
+    <button type="button" id="knockoutCity"><svg aria-hidden="true"><use href="#mapIcon"/></svg>Respawn in a different city</button>
+  </div>
+  <div class="feedbackLinks">
+    <button type="button" id="knockoutFeedback" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#feedbackIcon"/></svg>Give feedback</button>
+    <button type="button" id="knockoutFeature" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#featureIcon"/></svg>Request a feature</button>
+  </div>
+</dialog>
+<dialog id="feedbackDialog" aria-labelledby="feedbackTitle">
+  <form id="feedbackForm" method="dialog" autocomplete="off">
+    <div class="feedbackHead"><h2 id="feedbackTitle"></h2><button type="button" id="feedbackClose" aria-label="Close">×</button></div>
+    <div id="feedbackFields">
+      <label id="feedbackQuestion" for="feedbackText"></label>
+      <textarea id="feedbackText" maxlength="1200" aria-describedby="feedbackNote feedbackCount" autocomplete="off" spellcheck="false" required autofocus></textarea>
+      <div class="feedbackMeta"><span id="feedbackNote">Leave out personal details.</span><span id="feedbackCount"></span></div>
+    </div>
+    <p id="feedbackStatus" role="status"></p>
+    <button type="submit" id="feedbackSend">Send feedback</button>
+  </form>
+</dialog>
 <dialog id="guide" aria-labelledby="guideTitle">
-<div class="guideHead"><h2 id="guideTitle">Controls</h2><button class="close" aria-label="Close guide">×</button></div>
+<div class="guideHead"><h2 id="guideTitle">Help and controls</h2><button class="close" aria-label="Close guide">×</button></div>
+<div class="feedbackLinks">
+  <button type="button" id="guideFeedback" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#feedbackIcon"/></svg>Give feedback</button>
+  <button type="button" id="guideFeature" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#featureIcon"/></svg>Request a feature</button>
+</div>
+<div id="testStatus" hidden>
+  <p id="testLabel"></p>
+  <button type="button" id="localCheck">Check events locally</button>
+  <button type="button" id="testUndo">Count future visits</button>
+  <p id="localResult" role="status"></p>
+</div>
+<div id="journeyChoice">
+  <button type="button" id="traceToggle" aria-pressed="false" aria-describedby="traceInfo">Share gameplay details · Off</button>
+  <p id="traceInfo">Let the owner review game taps, controls, movement and actions across visits on this browser for 30 days. No typing, screen or audio recording. Turning this off stops collection and requests removal of this visit’s trace.</p>
+</div>
 <div class="controlModes" role="group" aria-label="Control layout">
   <button id="keyboardMode" aria-pressed="true"><svg aria-hidden="true"><use href="#keyboardIcon"/></svg>Keyboard &amp; mouse</button>
   <button id="touchMode" aria-pressed="false"><svg aria-hidden="true"><use href="#handIcon"/></svg>Touch</button>
@@ -233,7 +278,8 @@
 <details><summary>About and privacy</summary>
 <p id="gameVersion"></p>
 <p>18+ · Fictional violence and brief blood effects. Celebrity cameos are caricatures. Cash is fictional.</p>
-<p>A random browser ID groups visits, activity, features, uploads and shares. We record broad platform and input categories, such as desktop and touch. These counts can overlap. Performance reports include the version, screen orientation, game mode and error category. The owner can see activity under your public handle when signed in. A random tag connects an invite with its arrival. We record when a game is ready, when an action succeeds and whether a link was copied or the share sheet returned. Contacts and message contents stay on your device.</p></details>
+<p>A random browser ID groups visits, activity, features, uploads and shares. We record broad platform and input categories, such as desktop and touch. These counts can overlap. Performance reports include the version, screen orientation, game mode and error category. The owner can see activity under your public handle when signed in. A random tag connects an invite with its arrival. We record when a game is ready, when an action succeeds and whether a link was copied or the share sheet returned. Contact lists and private share messages stay on your device.</p>
+<p>We count gameplay and building milestones, time in play and campaign labels per visit for 30 days. Optional play traces add detailed inputs and in-game positions under a random browser code. Feedback and feature requests go to a separate private inbox for up to 90 days. Please leave out personal details.</p></details>
 <a class="authorLink" href="https://github.com/doctorartin" target="_blank" rel="noopener noreferrer">GitHub · @doctorartin ↗</a>
 </dialog>
 <output hidden class="glass" id="fps"></output>

@@ -1,3 +1,5 @@
+import {countLanding} from './insights.js'
+import {testRequest} from '../src/test-traffic.js'
 import {installApproved} from './creator.js'
 import {version} from '../package.json'
 import {api,ownerAccess,unchanged} from './api.js'
@@ -65,6 +67,18 @@ export default {
        const fallback=await installApproved(env.DB,atlas,areas,target)
        if(fallback)return new Response(null,{status:302,headers:{Location:fallback,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}})
      }else if(ctx?.waitUntil)ctx.waitUntil(installApproved(env.DB,atlas,areas))
+   }
+   if(key==='/index.html'){
+     // Decide before counting a tagged request or honoring an ETag. Never
+     // cache an owner's exclusion flag in an ordinary visitor's response.
+     const test=testRequest(request,await ownerAccess(request,owner))
+     if(test){
+       const [type,body]=assets[key]
+       const html=body.replace('<body','<body data-test-mode="'+test+'"')
+       return new Response(request.method==='HEAD'?null:html,{headers:{'Content-Type':type+'; charset=utf-8',
+         'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow'}})
+     }
+     if(ctx?.waitUntil)ctx.waitUntil(countLanding(request,env.DB).catch(()=>{}))
    }
    const restricted=key.startsWith('/admin')
    if(restricted&&!await ownerAccess(request,owner)){

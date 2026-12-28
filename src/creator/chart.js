@@ -592,6 +592,7 @@ export function chart(canvas,model,pick){
     }
     host.prepend(canvas);canvas.tabIndex=0
     canvas.setAttribute('aria-label','Tap a building or location to play or build. Drag to pan, pinch or scroll to zoom. Use arrows, plus, minus and Enter to choose the centre.')
+    let zoomGesture=false
     host.onpointerdown=e=>{
       if(e.button!==0||model.busy||e.target.closest('.area-step'))return
       model.autoFit=false
@@ -599,12 +600,14 @@ export function chart(canvas,model,pick){
       const p=loc(e)
       host.setPointerCapture(e.pointerId)
       if(!contacts.size){
+        zoomGesture=false
         down=p;moved=false;handle=null;clicked=e.target.closest('button')?.action
         if(!clicked&&model.point&&model.canDrag){
           const [x,y]=v.project(model.point),dx=p[0]-x,dy=p[1]-y
           if(Math.hypot(dx,dy+15)<24||Math.hypot(dx,dy)<12)handle=[dx,dy]
         }
       }else{
+        zoomGesture=true
         moved=true;clicked=handle=null;model.drag=null
       }
       contacts.set(e.pointerId,p)
@@ -627,6 +630,11 @@ export function chart(canvas,model,pick){
     host.onpointerup=e=>{
       if(!contacts.delete(e.pointerId))return
       if(!contacts.size){
+        if(model.trace?.enabled?.()){
+          const fraction=(n,size)=>Math.min(1000,Math.max(0,Math.round(1000*n/size)))
+          model.trace('map_gesture',{gesture:zoomGesture?'zoom':!moved?'tap':handle?'pin':'pan',
+            x:fraction(e.clientX,innerWidth),y:fraction(e.clientY,innerHeight)})
+        }
         const next=handle&&model.drag?{ll:model.drag,drag:true}:!moved&&clicked
         handle=clicked=model.drag=null
         if(next)pick(next)

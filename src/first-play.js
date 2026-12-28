@@ -1,4 +1,4 @@
-import {buildId,productionOrigin,excluded,tokenPattern} from './moment-catalog.js'
+import {buildId,isProduction,excluded,tokenPattern} from './moment-catalog.js'
 
 export const newToken=()=>crypto.randomUUID().replaceAll('-','')
 
@@ -20,6 +20,7 @@ export function firstPlay({query,plan,platform,previous,send,clock=()=>performan
     try{send(record)?.catch(()=>{})}catch{}
   }
   return {
+    run,
     begin(){if(!sequence)log('arrival',{link:ref,previous:!!previous,moment:plan.moment})},
     ready(){
       if(atReady!==null)return
@@ -46,6 +47,6 @@ export function firstPlay({query,plan,platform,previous,send,clock=()=>performan
 }
 
 export function productionTraffic(where,query,nav,playtest){
-  return where.origin===productionOrigin&&!playtest&&!excluded(query)&&!nav.webdriver&&
+  return isProduction(where.origin)&&!playtest&&!excluded(query)&&!nav.webdriver&&
     !/bot\b|spider|crawler|headless|preview|lighthouse|prerender|facebookexternalhit/i.test(nav.userAgent||'')
 }

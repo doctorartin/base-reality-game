@@ -2,9 +2,123 @@ import { speedInput, wheelInput } from './drive-feel.js'
 import { DirectDriver } from './direct.js'
 import { topSpeed } from './control.js'
 
+// Keep observation separate from game state. Only contacts that started with
+// consent can generate later samples. Neither a PointerEvent nor a game object
+// reaches the observer. Each thumb and the combined drive command have their
+// own 200 ms clock. A held stick produces no new records.
+function inputTrace(trace) {
+  const contacts = new Map(), nextDrag = Object.create(null)
+  let nextDrive = 0, lastTurn = 0, lastPower = 0, owner
+  const coord = (value, size) => Math.min(1000, Math.max(0, Math.round(1000 * value / size) || 0))
+  const percent = value => Math.min(100, Math.max(-100, Math.round(100 * value) || 0))
+  const duration = (p, t) => Math.min(86400000, Math.max(0, Math.round(t - p.start) || 0))
+  const count = () => Math.min(2, contacts.size)
+  const ignore = () => {}
+  function enabled() {
+    try { if (trace.enabled() === true) return true } catch {}
+    contacts.clear()
+    lastTurn = lastPower = 0
+    owner = null
+    return false
+  }
+  function send(kind, fields) {
+    try { trace(kind, fields)?.catch?.(ignore) } catch {}
+  }
+  function position(c, x, y, n = count()) {
+    return {side:c.side, mode:c.mode, input:c.input, count:n, dual:+(n === 2),
+      x:coord(x, globalThis.innerWidth), y:coord(y, globalThis.innerHeight)}
+  }
+  function press(p, side, input) {
+    if (!enabled() || (input !== 'touch' && input !== 'mouse' && input !== 'pen')) return
+    const c = {side, input, mode:p.drive ? 'drive' : 'walk', start:p.t}
+    contacts.set(p, c)
+    const fields = position(c, p.x, p.y)
+    c.x = fields.x
+    c.y = fields.y
+    send('press', fields)
+  }
+  function drag(p, t) {
+    const c = contacts.get(p)
+    if (!c || !enabled() || t < nextDrag[c.side]) return
+    const x = coord(p.x, globalThis.innerWidth), y = coord(p.y, globalThis.innerHeight)
+    if (Math.abs(x - c.x) < 4 && Math.abs(y - c.y) < 4) return
+    c.x = x
+    c.y = y
+    nextDrag[c.side] = t + 200
+    send('drag', position(c, p.x, p.y))
+  }
+  function end(p, cancelled, t, x = p.x, y = p.y) {
+    const c = contacts.get(p)
+    if (!c || !enabled()) return
+    c.count = count()
+    contacts.delete(p)
+    if (!contacts.size) {
+      lastTurn = lastPower = 0
+      owner = null
+    }
+    const fields = position(c, cancelled ? p.x : x, cancelled ? p.y : y, c.count)
+    fields.ms = duration(c, t)
+    send(cancelled ? 'cancel' : 'release', fields)
+    return c
+  }
+  function tap(c, p, t, repeat) {
+    if (!c || !enabled()) return
+    const fields = position(c, p.sx, p.sy, c.count)
+    fields.ms = duration(c, t)
+    fields.direct = +!!p.direct
+    fields.repeat = repeat
+    send('tap', fields)
+  }
+  function pinch(p, other, t, final = false) {
+    const c = contacts.get(p)
+    if (!c || !contacts.has(other) || !enabled() || (!final && t < c.nextPinch)) return
+    if (p.kind !== 'aim' && p.kind !== 'zoom') return
+    // Sum the actual, clamped changes between samples, including the tail
+    // before lift. Finger travel at a zoom limit is not a zoom change.
+    const value = percent(p.effect), change = value - (c.value || 0)
+    if (!change) return
+    c.value = value
+    c.nextPinch = t + 200
+    const fields = position(c, (p.x + other.x) / 2, (p.y + other.y) / 2)
+    fields.side = p.kind
+    fields.change = Math.min(100, Math.max(-100, change))
+    send('pinch', fields)
+  }
+  function resumeCamera(p) {
+    // The second finger can become the camera contact after the first lifts.
+    // Preserve its original down time and leave the aim role free for reuse.
+    const c = contacts.get(p)
+    if (c) c.side = 'right'
+  }
+  function sticks(left, right, x, y) {
+    if (!contacts.size) return
+    const p = right?.wheel ? right : left || right
+    const c = contacts.get(p)
+    if (!c || !p.drive || (left && !contacts.has(left)) || (right && !contacts.has(right))) return
+    const turn = percent(x), power = percent(y)
+    if (turn === lastTurn && power === lastPower && (owner === c.side || !turn && !power)) return
+    const now = performance.now()
+    if (now < nextDrive || !enabled()) return
+    nextDrive = now + 200
+    lastTurn = turn
+    lastPower = power
+    owner = c.side
+    const n = count()
+    send('sticks', {side:owner, mode:'drive', input:c.input, count:n, dual:+(n === 2), turn, power})
+  }
+  function reset(pair, other) {
+    if (!contacts.size) return
+    const t = performance.now()
+    if (pair) pinch(pair, other, t, true)
+    for (const p of contacts.keys()) end(p, true, t)
+  }
+  return {press, drag, end, tap, pinch, resumeCamera, sticks, reset}
+}
+
 // Pointer roles stay fixed. Two left contacts belong to Malmö's pinch,
 // and a drag can never be promoted back into a click or tap.
-export function controls(canvas, { driving, driveTask, look, begin, steer, cue, zoom, magnify, aim, offer, immediate, runningTap, movingAim, flick, act, exit, paused }) {
+export function controls(canvas, { driving, driveTask, look, begin, steer, cue, zoom, magnify, aim, offer, immediate, runningTap, movingAim, flick, act, exit, paused, trace }) {
+  const observer = typeof trace === 'function' ? inputTrace(trace) : null
   const driver = new DirectDriver()
   let active = false, wheelSlop=9
   function stop() {
@@ -56,6 +170,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
     pending = null
   }
   function reset() {
+    observer?.reset(pinch || lens, pinch ? left : right)
     stop()
     aim(null)
     cancelTap()
@@ -67,9 +182,10 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
   const current = point => driving?.() ? driveTask?.()||leaving : offer(point)
   const same = (a,b) => !!a && !!b && a.target === b.target &&
     a.primary?.id === b.primary?.id && a.alternate?.id === b.alternate?.id
-  function tap(t, point) {
+  function tap(t, point, contact) {
     const choice = point.choice
     const double = pending && same(pending.choice,choice) && point.t-pending.t<=255
+    observer?.tap(contact, point, t, double ? 2 : 1)
     if(!point.mouse&&choice!==leaving&&point.sx>=innerWidth/2)
       cue?.tap?.(point,double?2:1)
     if (choice!==leaving && (point.mouse || !choice.alternate || immediate?.())) {
@@ -173,6 +289,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
         lens=p
         lens.last=Math.hypot(right.x-p.x,right.y-p.y)
         canvas.setPointerCapture(p.id)
+        observer?.press(p, 'aim', e.pointerType)
       }
       return
     }
@@ -197,6 +314,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
       }
     }
     canvas.setPointerCapture(p.id)
+    observer?.press(p, mouse ? 'mouse' : p === pinch ? 'zoom' : onLeft ? 'left' : 'right', e.pointerType)
   }
   canvas.onpointermove = (e) => {
     const p = [left, right, pinch, lens].find((a) => a?.id === e.pointerId)
@@ -231,11 +349,13 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
       if (!p.moved && !driving?.()) aim(null)
       p.moved=true
       if(pending && !(p===left && pending.running))cancelTap()
+      observer?.drag(p, e.timeStamp)
     }
     if(lens && p!==left){
       const now=Math.hypot(right.x-lens.x,right.y-lens.y)
       if(Math.abs(now-lens.last)>=(lens.magnifying?1:9)){
         change(lens,magnify((now-lens.last)/110))
+        observer?.pinch(lens, right, e.timeStamp)
         lens.last=now
         lens.magnifying=true
       }
@@ -245,6 +365,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
       const now = gap()
       if(Math.abs(now-pinch.last)>=(pinch.zooming?1:9)){
         change(pinch,zoom((pinch.last-now)/Math.min(105,innerWidth*.22)))
+        observer?.pinch(pinch, left, e.timeStamp)
         pinch.last=now
         pinch.zooming=true
       }
@@ -278,14 +399,21 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
   function finish(e, interrupted) {
     const p = [left, right, pinch, lens].find((a) => a?.id === e.pointerId)
     if (!p || p.up) return // Normal capture loss follows pointerup.
+    if (observer) {
+      if (lens && p !== left) observer.pinch(lens, right, e.timeStamp, true)
+      if (pinch && p !== right) observer.pinch(pinch, left, e.timeStamp, true)
+    }
+    const contact = observer?.end(p, interrupted, e.timeStamp, e.clientX, e.clientY)
     if (lens && p !== left) {
       // Either finger can stay down for the next spread or a fresh drag.
       // Neither is a tap. A cancelled gesture never hands off a live drag.
+      if (interrupted) observer?.end(p === right ? lens : right, true, e.timeStamp)
       finishUse(lens,interrupted)
       right = interrupted ? null : p === right ? lens : right
       lens = null
       cancelTap()
       if (right) {
+        observer?.resumeCamera(right)
         right.paired = true
         right.t = e.timeStamp
         right.sx=right.x;right.sy=right.y
@@ -303,6 +431,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
     }
     if (!p.mouse) driver.release(p.id, e.timeStamp)
     if(pinch&&(walking||p===pinch)){
+      if (interrupted) observer?.end(walking ? pinch : left, true, e.timeStamp)
       if(!pinch.up&&!left.up)finishUse(pinch,interrupted)
     }else finishUse(p,interrupted)
     const duration=e.timeStamp-p.t
@@ -327,7 +456,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
     } else left = null
     if (eligible) {
       p.committed=true
-      tap(e.timeStamp,p)
+      tap(e.timeStamp,p,contact)
     }
     else if(pending && !(walking && pending.running))cancelTap()
   }
@@ -349,6 +478,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
       const power=car?.tune?speedInput(left,car):left?.drive?raw*(.48+.52*Math.abs(raw)):raw
       sampleLeft=!!power||!!(turn&&!right?.wheel)
       sampleRight=!!(right?.wheel&&turn)
+      if (observer && (left?.drive || right?.drive)) observer.sticks(left, right, turn, power)
       return [turn,power]
     }
     driver.tick(Math.min(dt, 0.075),!!lens)

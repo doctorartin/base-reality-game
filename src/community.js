@@ -1,5 +1,7 @@
 import {sharePlace} from './creator/store.js'
-import {landingPlan,excluded,productionOrigin} from './moment-catalog.js'
+import {startJourney,campaign} from './journey.js'
+import {testBrowser} from './test-traffic.js'
+import {landingPlan,excluded,isProduction} from './moment-catalog.js'
 import {firstPlay,productionTraffic} from './first-play.js'
 import {handoff,sharing} from './moments.js'
 import {stockProps} from './stock-props.js'
@@ -14,6 +16,7 @@ import {activityKinds,inputContext} from './input-context.js'
 export const postal='MMA-REACH-NEPTUNIGATAN-1'
 const find=id=>document.getElementById(id)
 const query=new URLSearchParams(location.search)
+const testing=testBrowser(query)
 // This opt-in encounter link cannot take over an area, draft or invitation.
 export const escapeTest=location.search==='?playtest=escape'&&!location.hash
 let device=crypto.randomUUID(),previous=false
@@ -25,16 +28,20 @@ if(!escapeTest)try{
 }catch{}
 import {world,shared} from './shared.js'
 export {shared}
-const headers={'X-Junction':'16','X-Visit':device}
+const headers={'X-Junction':'16','X-Visit':device,...(testing.active?{'X-BR-Test':'1'}:{})}
 export const controlsUsed=inputContext(navigator,matchMedia('(pointer: coarse)').matches===true)
 const playtest=document.body.dataset.playtest==='first-three'
 export const entryPlan=landingPlan(escapeTest?new URLSearchParams('opening=classic'):query,document.body.dataset.previewArea,device,location.hash)
 const collect=productionTraffic(location,query,navigator,playtest)
 export const journey=firstPlay({query,plan:entryPlan,platform:controlsUsed.platform,previous,send:record=>{
-  if(!collect)return
+  if(!collect||testing.active)return
+  if(record.step==='tap')record.channel=campaign(query)
   return fetch('/api/loop',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
-    credentials:'omit',referrerPolicy:'no-referrer',keepalive:true,body:JSON.stringify(record)})
+    credentials:'same-origin',referrerPolicy:'origin',redirect:'error',keepalive:true,body:JSON.stringify(record)})
 }})
+const preview=document.body.dataset.creatorPreview!==undefined
+export const track=startJourney({active:collect||preview&&!excluded(query)&&!playtest&&!['drive','try','rooms','trial'].some(key=>query.has(key))&&location.protocol!=='file:',
+  query,run:journey.run,platform:controlsUsed.platform,city:entryPlan.city,previous,headers,testing})
 const silent=()=>{}
 export const sharingLoop=escapeTest?{payoff:silent,city:silent,describe:silent,dismiss:silent}:
   sharing(find,journey,(id,...args)=>share(id||here(),...args),entryPlan)
@@ -46,14 +53,28 @@ export async function api(url,body){
     throw Error('This playtest keeps changes in this tab.')
   }
   if(location.protocol==="file:")throw Error("Community features require the hosted game")
-  const res=await fetch('/api/'+url,{keepalive:url==='play/commit',headers:{...headers,'Content-Type':body instanceof Uint8Array?'application/zip':'application/json'},method:body?'POST':'GET',body:body instanceof Uint8Array?body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(/^creator\/(publish-city|renew)/.test(url)?60000:body instanceof Uint8Array?35000:8000)})
+  const res=await fetch('/api/'+url,{keepalive:url==='play/commit',headers:{...headers,'Content-Type':body instanceof Uint8Array?'application/zip':'application/json'},method:body?'POST':'GET',body:body instanceof Uint8Array?body:JSON.stringify(body),cache:'no-store',
+    ...(url==='feedback'?{referrerPolicy:'origin',redirect:'error'}:{}),
+    signal:AbortSignal.timeout(/^creator\/(publish-city|renew)/.test(url)?60000:body instanceof Uint8Array?35000:8000)})
   if(!res.headers.get('content-type')?.includes('application/json'))throw Error('Community service offline')
   const data=await res.json()
   if(!res.ok)throw Object.assign(Error(data.error||'Try again later.'),{status:res.status})
   return data
 }
 export function event(kind,area=''){
-  if(playtest||excluded(query)||location.origin===productionOrigin&&!collect)return Promise.resolve()
+  if(testing.active){
+    // Keep daily rewards working for signed-in testers. The Worker
+    // validates and applies them without writing an activity event.
+    if(!playtest&&['ready','drive','roof','interior'].includes(kind))return api('event',{kind,area}).then(data=>{
+      if(data.profile&&world.profile&&world.profile.xp<data.profile.xp)world.profile.xp=data.profile.xp
+    }).catch(()=>{})
+    return Promise.resolve()
+  }
+  if(playtest||excluded(query)||isProduction(location.origin)&&!collect)return Promise.resolve()
+  if(['health_error','health_rejection','health_stopped','health_gpu'].includes(kind))track('error',{stage:'game',reason:'failed'})
+  if(kind==='first_move')track('move')
+  if(kind==='help'||kind==='signin'||kind==='upload')track(kind)
+  if(kind==='failed_load'||kind==='invalid')track('error',{stage:kind==='invalid'?'upload':'load',reason:'failed'})
   const data={kind,area}
   if(!area&&activityKinds.includes(kind)){
     data.platform=controlsUsed.platform
@@ -116,8 +137,9 @@ export async function offerSubmission(unit,bytes){
 }
 export async function share(id,button,source,moment='',copy=false){
   if(escapeTest)return 'cancelled'
-  if(world.currentBuild&&!moment&&button?.id!=='invite')return sharePlace(world.currentBuild,copy)
   source=source||({invite:'map',shareBuild:'player',shareHere:'guide'}[button.id]||'guide')
+  if(world.currentBuild&&!moment&&!world.currentBuild.draft&&button?.id!=='invite')return sharePlace(world.currentBuild,copy,source,true)
+  track('share',{source})
   if(!stockholmStop(id)&&!findStop(id)&&!shared(id)&&!['core','ebba'].includes(id))id='core'
   const title=stockholmStop(id)?.label||findStop(id)?.label||streets.find(u=>u.id===id)?.label||({core:'Malmö Central',ebba:'Ebbas hus'}[id]||'Malmö')
   const outcome=await handoff({origin:location.origin,area:id,title,source,moment,copy,autoCopy:!['guide','interaction'].includes(source),nav:navigator,
@@ -127,6 +149,7 @@ export async function share(id,button,source,moment='',copy=false){
       if(stage==='tap'){event('share_tap',id);event('invite_'+origin,id)}
       else event(stage==='returned'?'shared':'copied',id)
     }})
+  track(outcome,{source})
   if(['map','player','published'].includes(source)&&outcome==='copied'){
     const original=button.textContent
     button.textContent='Link copied'
@@ -134,6 +157,7 @@ export async function share(id,button,source,moment='',copy=false){
   }
   return outcome
 }
+export const shareAfterKnockout=button=>share(here(),button,'knockout')
 export function bindCommunity(player){
   dress=locker(player)
   here=()=>inStockholm(player.x,player.z)?nearestStop(player.x,player.z).id:
@@ -184,7 +208,7 @@ export function bindCommunity(player){
   }
   find('shareBuild').onclick=e=>share(here(),e.currentTarget)
   // Capture before the existing touch release handler creates a click.
-  // Never send keys, coordinates, a user agent or a second visitor identifier.
+  // The existing controls report uses only broad platform and input categories.
   const observe=method=>{if(controlsUsed.observe(method))event('input_used')}
   window.addEventListener('pointerdown',e=>observe(e.pointerType),{capture:true,passive:true})
   window.addEventListener('keydown',e=>{
@@ -195,12 +219,15 @@ export function bindCommunity(player){
   if(query.get('via')==='friend'){
     const from=query.get('from'),area=query.get('area')||'core'
     event('referral',area)
-    if(['map','roof','player','published','guide','find','interaction','escape'].includes(from))event('arrival_'+from,area)
+    if(['map','roof','player','published','guide','find','interaction','escape','knockout'].includes(from))event('arrival_'+from,area)
     const clean=new URL(location.href)
     clean.searchParams.delete('via');clean.searchParams.delete('from');clean.searchParams.delete('ref')
     history.replaceState(history.state,'',clean)
   }
-  return api('world').then(data=>{Object.assign(world,data);profile()}).catch(()=>{find('profileButton').textContent='Profile offline'})
+  return api('world').then(data=>{
+    if(data.admin)testing.block()
+    Object.assign(world,data);profile()
+  }).catch(()=>{find('profileButton').textContent='Profile offline'})
 }
 export async function populateShared(resolve,addStreet,enter,notify){
   spawnHere=enter

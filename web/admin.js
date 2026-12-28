@@ -114,11 +114,13 @@ function firstMinutes(rows=[]){
   render('loopFriends',['Tagged arrivals','Game ready','Active','Reshared'],
     r=>[r.arrivals,stage(r.friendReady,r.arrivals),stage(r.friendActive,r.friendReady),stage(r.friendReshare,r.friendActive)])
 }
+const playerReports=globalThis.ownerInsights?.({el,add,call,table})
 async function refresh(){
  const date='from='+el('from').value+'&to='+el('to').value
  const report=await call('admin?'+date)
  const {stats,daily,places,funnel,recent,from,to}=report
  const creators=report.creator
+ playerReports?.load(from,to)
  table('creatorFunnel',['Type','Kits','Uploads','Published','Updates','Rollbacks'],(creators?.groups||[]).map(row=>[
    row.category==='area'?'Areas':'Interiors',row.kits,row.uploads,row.published,row.updates,row.rollbacks]))
  table('creatorReports',['UTC','Revision','Report','Inspect'],(creators?.reports||[]).map(row=>[
@@ -154,7 +156,7 @@ async function refresh(){
  metrics('stats',stats,{visit:'Visited',ready:'Game ready',upload:'Uploaded',submitted:'Published',profile:'Saved profile',invalid:'Invalid ZIPs'})
  metrics('sharing',stats,{share_tap:'Share taps',shared:'Sheet returns',copied:'Copies',referral:'Referred',failed_load:'Load errors'})
  const count=kind=>stats.find(s=>s.kind===kind)?.people||0
- table('sources',['Placement','Tapped','Arrived'],Object.entries({published:'After publishing',map:'Place on map',roof:'Rooftop',player:'Profile',guide:'Guide',interaction:'First interactions',find:'Finding supplies',escape:'Dodging under fire'}).map(([k,label])=>[label,count('invite_'+k),count('arrival_'+k)]))
+ table('sources',['Placement','Tapped','Arrived'],Object.entries({knockout:'Knocked out',published:'After publishing',map:'Place on map',roof:'Rooftop',player:'Profile',guide:'Guide',interaction:'First interactions',find:'Finding supplies',escape:'Dodging under fire'}).map(([k,label])=>[label,count('invite_'+k),count('arrival_'+k)]))
  const panel=el('places');panel.replaceChildren()
  if(!places.some(p=>p.id===post))places.push({id:post,label:'Neptunigatan',status:'verified',created:0})
  for(const p of places){

@@ -13,7 +13,7 @@ import {regionalMatches,exactCoordinates} from './creator/reference.js'
 import {precision,mDist} from './creator/site.js'
 import {pinPlan} from './creator/kit.js'
 import infill from './infill.gz'
-import {share,shared,listShared,event,postal} from './community.js'
+import {share,shared,listShared,event,postal,track} from './community.js'
 import capitals from './capitals.json' with {type:'json'}
 import stockholm from './stockholm.gz'
 import guide from './view-checklist.md'
@@ -87,6 +87,7 @@ export function planner(scene,spawnHere) {
       if(!landings.includes(stop)||!await spawnHere(...stop.spawn))return false
       event('spawn',stop.id)
     }else if(!near?.spots.length||!await spawnHere(...near.spots[0],near))return false
+    track('spawn',{city:stop?.cityKey||near?.city||'malmo'})
     if(!picker.hidden)el('resume').click()
     return true
   })

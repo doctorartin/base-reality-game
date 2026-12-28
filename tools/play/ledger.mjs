@@ -141,4 +141,13 @@ assert.equal((await get('walker')).state.wallet.cash,5)
 assert.equal((await post('walker',1,[{...walletDrop,source:'owner:street:invalid'}]))[0],400)
 const w={cash:1000000,karma:0,small:'pop',big:'crowbar'}
 assert.deepEqual(advance(w,[{type:'case'},{type:'case'}],['legacy-case']).wallet,w)
+const horizon=Date.now()+3*86400000
+const eligible=await measure(horizon)
+const completed=db.prepare("SELECT sum(hits) AS n FROM activity WHERE kind='challenge_complete'").get().n
+const personal=await finish('curator',await attempt('curator'))
+assert(personal.verified&&personal.first)
+assert.equal((await get('curator')).scores[0].score,personal.score)
+assert.deepEqual(await measure(horizon),eligible)
+assert.equal(db.prepare("SELECT sum(hits) AS n FROM activity WHERE kind='challenge_complete'").get().n,completed)
+console.log('PASS owner challenge result saved, completion and return measurements unchanged')
 console.log('PASS profile CAS, reload, guest isolation, slots, purchase, one-shot rewards, start and version, verifier, first / repeat / PB, shared score, movement and cohort maturity')

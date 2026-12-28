@@ -1,4 +1,5 @@
-import {api} from '../community.js'
+import {handoff} from '../moments.js'
+import {api,track,event,journey} from '../community.js'
 import {checkPackage} from './contract.js'
 import {siteFor,intersectsPlace} from './site.js'
 const data=new Map()
@@ -49,12 +50,16 @@ export async function readBuild(id,draft=false){
   return {site,pkg:checked.package,place,draft:draft?res:null}
 }
 export const conflictOf=(site,places,id)=>places.find(p=>p.id!==id&&intersectsPlace(site,p))
-export async function sharePlace(place,copy=false){
-  const url=location.origin+route(place.id)
-  if(!copy&&navigator.share){
-    try{await navigator.share({title:place.name,text:'Play '+place.name+' in Base Reality'+(place.detail==='approximate'?' · Approximate layout':''),url});return ''}
-    catch(e){if(e.name==='AbortError')return ''}
-  }
-  try{await navigator.clipboard.writeText(url);return 'Link copied'}
-  catch{window.prompt('Copy the link to '+place.name,url);return ''}
+export async function sharePlace(place,copy=false,source='map',raw=false){
+  if(place.draft||place.study)return raw?'unavailable':'Publish this place to share it.'
+  track('share',{source})
+  const outcome=await handoff({origin:location.origin,build:place.id,area:'core',title:place.name+(place.detail==='approximate'?' · Approximate layout':''),
+    source,copy,autoCopy:true,nav:navigator,manual:url=>window.prompt('Copy the link to '+place.name,url),
+    track(stage,token,origin,key){
+      journey.link(stage,token,origin,key)
+      if(stage==='tap'){event('share_tap',place.id);event('invite_'+origin,place.id)}
+      else event(stage==='returned'?'shared':'copied',place.id)
+    }})
+  track(outcome,{source})
+  return raw?outcome:outcome==='copied'?'Link copied':''
 }

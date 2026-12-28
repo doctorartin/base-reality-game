@@ -9,6 +9,7 @@ import {setup} from './env.mjs'
 import {siteFor} from '../../src/creator/site.js'
 import {checkPackage} from '../../src/creator/contract.js'
 import worker from '../../dist/server/index.js'
+import {journeyLog} from '../../src/journey.js'
 
 // npm run test:creator:preview -- path/to/guest.tar checks the immutable
 // artifact too. Sites reads the root journal, never the copy under dist/.
@@ -30,7 +31,7 @@ if(process.argv[2]){
       assert.deepEqual(fromTar(prefix+path),file(tag==='0004_drive_trials'?'tools/drive-lab/'+tag+'.sql':path))
     }
   }
-  for(const path of ['dist/server/index.js','dist/index.html','dist/game.js','dist/style.css'])
+  for(const path of ['dist/server/index.js','dist/index.html','dist/game.js','dist/style.css','dist/admin.html','dist/admin.js','dist/admin-insights.js','dist/admin.css'])
     assert(fromTar(path).equals(file(path)),'Changed artifact '+path)
   console.log('PASS hosted archive includes root migration journal, SQL, binding and identical Worker and client')
 }
@@ -73,6 +74,46 @@ assert.equal((await issue(req('admin',null))).status,401)
 assert.equal((await issue(req('admin','builder'))).status,403)
 assert.equal((await issue(req('event',null,{kind:'health_gap',area:'v34.0.0.tall.interior'}))).status,200)
 console.log('PASS isolated preview Worker, schema migrations, anonymous access, protected admin and health format')
+{
+  const query=new URLSearchParams('utm_source=meta&utm_campaign=trial&utm_content=drive')
+  const jobs=[]
+  const result=await worker.fetch(new Request('https://playtest.invalid/?'+query),env,{waitUntil:p=>jobs.push(p)})
+  const entry=await result.text()
+  assert(!entry.includes('data-test-mode='))
+  for(const [suffix,headers] of [['&qa=owner',{}],['',{cookie:'b=1; __Host-br-no-stats=1'}]]){
+    const r=await worker.fetch(new Request('https://playtest.invalid/?'+query+suffix,
+      {headers:{...headers,'if-none-match':result.headers.get('etag')}}),env,{waitUntil:p=>jobs.push(p)})
+    assert.equal(r.status,200)
+    assert.match(r.headers.get('cache-control'),/no-store/)
+    const body=await r.text()
+    assert.match(body,/<body data-test-mode="browser" data-creator-preview>/)
+    assert(body.includes('Check events locally'))
+  }
+  assert(!(await (await page('')).text()).includes('data-test-mode='))
+  for(const id of ['guideFeedback','guideFeature','knockoutShare','knockoutRespawn','knockoutCity','traceToggle'])
+    assert(entry.includes('id="'+id+'"'))
+  await Promise.all(jobs)
+  assert.equal(db.prepare("SELECT hits FROM campaign_landings WHERE source='meta'").get().hits,1)
+  assert.equal((await page('admin-insights.js')).status,403)
+  const post=async(path,payload)=>{
+    const task=req(path,null,payload)
+    task.headers.set('content-type','application/json')
+    const response=await issue(task)
+    assert.equal(response.status,200)
+    assert.equal((await response.json()).ok,true)
+  }
+  const msg={id:'a'.repeat(32),category:'feature',source:'knockout',text:'Guest fixture'}
+  await post('feedback',msg);await post('feedback',msg)
+  assert.equal(db.prepare('SELECT count(*) n FROM feedback_inbox').get().n,1)
+  const log=journeyLog({run:'b'.repeat(32),previous:false,platform:'mobile',city:'malmo',query,consent:true,
+    send:s=>post('journey',JSON.parse(s))})
+  log('ready')
+  log('move')
+  await log.flush()
+  assert.equal(db.prepare('SELECT count(*) n FROM journey_packets').get().n,1)
+  for(const route of ['feedback','insights','replay'])assert.equal((await issue(req(route,'builder'))).status,403)
+  console.log('PASS compiled guest entry, ad landing, KO actions, feedback retry, visit upload and owner restrictions')
+}
 const profile=await issue(req('profile','builder',{handle:'NewMaker',color:'mint'}))
 assert.equal(profile.status,200)
 const ids=['garden-radio','posthuset','pildammsvagen','tantolunden','husavik']

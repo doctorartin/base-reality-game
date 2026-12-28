@@ -37,3 +37,52 @@
 #firstMinutes details{margin-top:1rem}
 #firstMinutes summary{cursor:pointer;color:var(--mint);margin-bottom:.65rem}
 #firstMinutes .loopNote{font-size:.875rem;max-width:90ch}
+
+#insights,#messages{margin:2rem 0 2.8rem;border-top:1px solid var(--line);font-size:.92rem}
+.journeyHead,.journeyFilters,.timeline,#pathPicker{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
+.journeyHead{justify-content:space-between;margin:1.2rem 0 1rem}
+.journeyHead h2{margin:0}
+.journeyFilters{align-items:flex-end;margin-bottom:1rem}
+.journeyFilters label{min-width:0;font-size:.81rem}
+#insights select{font:inherit;font-size:.9rem;display:block;margin-top:.25rem;max-width:min(100%,36rem);height:43px;background:#10292e;color:white;border:1px solid #37535d;border-radius:.65rem;padding:0 .7rem}
+#pulse,.journeyColumns,#inbox{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,144px),1fr));gap:.75rem}
+#pulse>div,#inbox article,.journeyColumns>div,#review{background:#10272f;border:1px solid var(--line);border-radius:1rem;padding:1rem;min-width:0}
+#pulse strong{display:block;color:var(--mint);font-size:1.65rem;letter-spacing:-.04em}
+#pulse small{font-size:.82rem}
+.journeyColumns,#inbox{margin:1rem 0;grid-template-columns:repeat(2,minmax(0,1fr))}
+.journeyColumns h3{margin:.1rem 0 .65rem}
+#insights p,#messages p{font-size:.87rem;line-height:1.55}
+.journeyColumns p{margin:1rem 0 0}
+#pathPicker{gap:.4rem;margin-bottom:.75rem}
+#pathPicker button{padding:.52rem .76rem;font-size:.86rem}
+#insights button[aria-pressed=true],#reviewPlay{background:var(--mint);color:#082024}
+#insights .playbook{max-width:760px;padding:.2rem 0 1rem}
+#insights .playbook p{font-size:1rem}
+#insights .playbook h3{margin:1rem 0 .4rem}
+#insights .playbook code{display:block;color:var(--mint);border:1px solid var(--line);border-radius:8px;padding:.75rem;overflow-wrap:anywhere;user-select:all}
+#insights details{border-bottom:1px solid var(--line);padding:.52rem 0 1rem}
+#insights summary{font-weight:680;cursor:pointer;color:var(--mint);padding:.65rem 0}
+#insights .table,#steps,#lastMarks,#review{font-variant-numeric:tabular-nums}
+#insights td,#insights th{padding:.68rem}
+#insights td:first-child,#insights th:first-child{position:sticky;left:0;background:#0d222a}
+#insights .barLabel{display:flex;justify-content:space-between;gap:.4rem;margin-top:.7rem;align-items:baseline}
+#insights .barLabel small{text-align:right}
+#insights progress{appearance:none;display:block;width:100%;height:.38rem;margin-top:.38rem;background:#20434a;border:0;border-radius:20px;overflow:hidden}
+#insights progress::-webkit-progress-bar{background:#20434a}
+#insights progress::-webkit-progress-value{background:var(--mint);border-radius:20px}
+#insights progress::-moz-progress-bar{background:var(--mint)}
+#lastMarks progress::-webkit-progress-value{background:#f4cd83}
+#lastMarks progress::-moz-progress-bar{background:#f4cd83}
+#inbox{max-height:34rem;overflow:auto}
+#inbox p{white-space:pre-wrap;overflow-wrap:anywhere;color:#f0f8f6;margin:.5rem 0 0}
+#inbox strong{color:var(--mint)}
+#inbox small{display:block}
+#reviewGrid{display:grid;grid-template-columns:minmax(210px,310px) minmax(0,1fr);gap:1.2rem}
+#thumbTrace{max-width:100%;display:block;margin:0 auto}
+.timeline{margin-bottom:1.2rem}
+#reviewTime{min-width:80px;flex:1;padding:0;accent-color:var(--mint)}
+#eventRows button{display:flex;width:100%;gap:.7rem;font-size:.87rem;text-align:left;background:none;border:none;padding:.55rem .65rem;font-weight:450;overflow-wrap:anywhere}
+#eventRows button:hover{background:#1b3c44}
+#eventRows time{font:12px/1.5 ui-monospace,monospace;white-space:nowrap;opacity:.85}
+#reviewState{color:#c6dadd;text-align:center;margin-top:.5rem;font-size:.87rem}
+@media(max-width:720px){.journeyColumns,#reviewGrid,#inbox{grid-template-columns:1fr}#pulse{grid-template-columns:repeat(2,minmax(0,1fr))}#insights button,#messages button{font-size:.85rem;padding:.65rem}#thumbTrace{max-height:285px;width:auto}#insights td,#insights th{font-size:.85rem}.journeyFilters label{max-width:100%}}

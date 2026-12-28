@@ -86,7 +86,7 @@ export async function legacyGuard(q,rows,areas,id,examples=[]){
 }
 export async function creatorReport(rows,from,to){
   const start=Date.parse(from),end=Date.parse(to)+day
-  const kits=await rows('SELECT category,count(*) n,sum(downloaded) downloads FROM creator_kits WHERE issued>=? AND issued<? GROUP BY category',start,end)
+  const kits=await rows('SELECT category,count(*) n,sum(downloaded) downloads FROM creator_kits WHERE downloaded>0 AND issued>=? AND issued<? GROUP BY category',start,end)
   const uploads=await rows("SELECT area category,sum(hits) n FROM activity WHERE kind='creator_upload' AND day BETWEEN ? AND ? GROUP BY area",from,to)
   const pubs=await rows("SELECT category,sum(rev=1) n,sum(rev>1 AND source=0) edits,sum(source>0) reverts FROM creator_versions WHERE uid!=':sample' AND created>=? AND created<? GROUP BY category",start,end)
   const reports=await rows('SELECT id,rev,reason,created FROM creator_reports WHERE created>=? AND created<? ORDER BY created DESC LIMIT 100',start,end)
@@ -96,7 +96,7 @@ export async function creatorReport(rows,from,to){
       published:p?.n||0,updates:p?.edits||0,rollbacks:p?.reverts||0}
   }),reports}
 }
-export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path}){
+export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path,testing}){
   const action=path.slice('creator/'.length)
   if(!write&&action==='core')return json(assets.kit)
   if(!write&&['registry','context'].includes(action)){
@@ -119,7 +119,7 @@ export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profi
   if(['builder','cities','reserve','renew','release','publish-city'].includes(action))
     return cityApi({action,write,request,id,uid,admin,assets,q,rows,now,batch,digest,raw,areas,
       atlas:()=>catalog(assets),snapshots,occupied,metadata})
-  const notices=async()=>(await rows('SELECT footprint,issued FROM creator_kits WHERE issued>? AND visitor<>?',now-day,visitor||''))
+  const notices=async()=>(await rows('SELECT footprint,issued FROM creator_kits WHERE downloaded>0 AND issued>? AND visitor<>?',now-day,visitor||''))
     .map(r=>({...JSON.parse(r.footprint),until:r.issued+day}))
   if(!write&&action==='catalog')return json({places:await snapshots(),notices:await notices(),now})
   if(!write&&action==='play'&&validId(id)){
@@ -173,8 +173,10 @@ export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profi
       const until=await warning()
       if(until)return json({warning:true,until,now})
     }
-    const result=await q('INSERT INTO creator_kits SELECT ?,?,?,?,?,1 WHERE EXISTS(SELECT 1 FROM creator_kits WHERE visitor=? AND selection=?) OR (SELECT COUNT(*) FROM creator_kits WHERE visitor=? AND issued>?)<80 ON CONFLICT(visitor,selection) DO UPDATE SET downloaded=downloaded+1',
-      visitor,key,groupOf(site),JSON.stringify(briefSite(site)),now,visitor,key,visitor,now-day).run()
+    // Keep the existing abuse limit for all browsers. A test does not
+    // add a download or show a competing kit notice to a real builder.
+    const result=await q('INSERT INTO creator_kits SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM creator_kits WHERE visitor=? AND selection=?) OR (SELECT COUNT(*) FROM creator_kits WHERE visitor=? AND issued>?)<80 ON CONFLICT(visitor,selection) DO UPDATE SET downloaded=downloaded+excluded.downloaded, issued=CASE WHEN downloaded=0 AND excluded.downloaded=1 THEN excluded.issued ELSE issued END',
+      visitor,key,groupOf(site),JSON.stringify(briefSite(site)),now,testing?0:1,visitor,key,visitor,now-day).run()
     if(!result.meta.changes)return bad('Too many new places today. You can still download an existing kit.',429)
     const received=await when()
     return json({issued:received.issued,until:received.issued+day,also:await warning(),now})

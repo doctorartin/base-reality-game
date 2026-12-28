@@ -1,9 +1,10 @@
-import {buildId,productionOrigin,tokenPattern,moments,cityForMoment} from '../src/moment-catalog.js'
+import {buildId,isProduction,tokenPattern,moments,cityForMoment} from '../src/moment-catalog.js'
+import {campaigns,tag} from '../src/play-events.js'
 import {platforms} from '../src/input-context.js'
 
 const arms=['opening','classic','friend','fallback','other']
 const steps=['arrival','ready','move','action','prompt','tap','returned','copied']
-const sources=['interaction','guide','map','player','published']
+const sources=['interaction','guide','map','player','published','knockout','find','escape','roof']
 const verbs=new Set([
   ...Object.keys(moments),'attack','hug','plead','shoot','grapple','slide','dodge','inspect','pet','kick','vault',
   'climb','drop','take','search','return','roof','enter','drive','bus','bike','switch off','light up','request',
@@ -14,15 +15,15 @@ const verbs=new Set([
 // No account suffix, new persistent ID, URL, contact, free text or user agent
 // is stored here. A tag is random for each tap. An anonymous browser key is
 // the same hash already used by the controls report.
-export async function recordStep(q,request,entry,visitor,day,now){
+export async function recordStep(q,request,entry,visitor,day,now,testing=false){
   if(!entry||typeof entry!=='object'||Array.isArray(entry))return false
   const u=new URL(request.url)
-  if(u.origin!==productionOrigin||u.search||
+  if(!isProduction(u.origin)||u.search||
     /bot\b|spider|crawler|headless|preview|lighthouse|prerender|facebookexternalhit/i.test(request.headers.get('user-agent')||''))return false
   const {run,step,seq,city,platform,build,arm,ms,previous,verb='',source='',moment='',link=''}=entry
   if(![run,verb,source,moment,link].every(v=>typeof v==='string')||!tokenPattern.test(run)||
     !steps.includes(step)||!platforms.includes(platform)||!arms.includes(arm)||!['malmo','stockholm'].includes(city)||
-    build!==buildId||!Number.isInteger(ms)||ms<0||ms>86400000||!Number.isInteger(seq)||seq<1||seq>10000)return false
+    (build!==buildId&&build!=='push5.preview1')||!Number.isInteger(ms)||ms<0||ms>86400000||!Number.isInteger(seq)||seq<1||seq>10000)return false
   const share=['tap','returned','copied'].includes(step),arrival=step==='arrival'
   if((moment&&(!Object.hasOwn(moments,moment)||arrival&&cityForMoment(moment)!==city))||
       (step==='action'?!verbs.has(verb):verb!=='')||
@@ -30,6 +31,9 @@ export async function recordStep(q,request,entry,visitor,day,now){
       (!share&&!arrival&&!!link)||(!share&&!arrival&&step!=='prompt'&&!!moment)||
       (step==='prompt'&&!moment)||arrival!==(seq===1))return false
   if(arrival&&(typeof previous!=='boolean'||(link&&!tokenPattern.test(link))||!!moment!==(arm==='friend')))return false
+  const ch=entry.channel
+  if(ch!==undefined&&(step!=='tap'||!campaigns(ch?.source)||!tag(ch?.campaign)||!tag(ch?.creative)))return false
+  if(testing)return true
   const detail=share?link:verb
   // Immutable inserts make network retries harmless. Client sequence gives
   // causality even if the native UI suspends the tab and requests race.
@@ -37,6 +41,9 @@ export async function recordStep(q,request,entry,visitor,day,now){
      (visitor,run,day,created,city,platform,build,arm,step,seq,ms,detail,link,source,moment,fresh)
      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,visitor,run,day,now,city,platform,build,arm,step,seq,
      ms,detail,link,source,moment,Number(arrival&&!previous)).run()
+  if(ch)await q(`INSERT OR IGNORE INTO journey_invites(link,created,source,campaign,creative)
+    SELECT link,created,?,?,? FROM loop_steps WHERE step='tap' AND link=? AND visitor=? AND run=?`,
+    ch.source,ch.campaign,ch.creative,link,visitor,run).run()
   return true
 }
 

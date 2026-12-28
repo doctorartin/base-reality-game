@@ -8,7 +8,7 @@ const amount=(id,n)=>(id==='cash'?'$':'')+Math.abs(n).toLocaleString('en-US')
 
 // Each event stores an absolute landing value. A second hit uses the last
 // authoritative sample, even if the previous icon has not reached the HUD.
-export function statFeedback(el,player,camera) {
+export function statFeedback(el,player,camera,observe) {
   const projected=new Vector3()
   const reduced=matchMedia('(prefers-reduced-motion: reduce)')
   const live=el('statUpdates')
@@ -108,6 +108,7 @@ export function statFeedback(el,player,camera) {
       const delta=value-row.target
       row.target=value
       if(!Number.isFinite(delta)){display(row,value);continue}
+      observe?.(row.id==='hp'?'health':row.id,delta,value)
       const event={row,value,delta}
       if(reduced.matches)announcements.push(land(event))
       else launch(event)

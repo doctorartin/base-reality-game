@@ -18,6 +18,7 @@ drizzle/0001_share_loop.sql
 drizzle/0002_creator.sql
 drizzle/0003_play.sql
 drizzle/0005_city.sql
+drizzle/0006_insights.sql
 drizzle/meta/_journal.json
 package-lock.json
 package.json
@@ -183,11 +184,13 @@ src/input-context.js
 src/interaction.js
 src/interior-kit.js
 src/interior.css
+src/journey.js
 src/junction.js
 src/junction.json
 src/keepsakes.js
 src/kit-metadata.js
 src/kit-names.js
+src/knockout.js
 src/layout.js
 src/ledges.js
 src/life-rules.js
@@ -344,8 +347,11 @@ src/people.js
 src/photo-review.js
 src/places.gz
 src/planner.js
+src/play-events.js
 src/play-health.js
+src/play-observer.js
 src/play-options.js
+src/play-places.js
 src/play-rules.js
 src/play/armorer.js
 src/play/cargo.js
@@ -385,6 +391,7 @@ src/play/stores.js
 src/play/symbols.js
 src/play/wanted.js
 src/playable.js
+src/player-feedback.js
 src/playtest.js
 src/polis.js
 src/post-context.json
@@ -505,6 +512,7 @@ src/studio-load.js
 src/teaching.js
 src/terrain.js
 src/tesla-stunt.js
+src/test-traffic.js
 src/tip-preference.js
 src/traffic.js
 src/transit.js
@@ -639,13 +647,18 @@ tools/verify-car-pairs.mjs
 tools/verify-contact.mjs
 tools/verify-driving.mjs
 tools/verify-driving.py
+tools/verify-exclusions.mjs
 tools/verify-expansion.mjs
+tools/verify-feedback.mjs
 tools/verify-feel.mjs
 tools/verify-game.mjs
 tools/verify-gear.mjs
 tools/verify-hud.mjs
 tools/verify-hud.py
+tools/verify-input-trace.mjs
+tools/verify-insights.mjs
 tools/verify-interactions.mjs
+tools/verify-knockout.mjs
 tools/verify-launch.mjs
 tools/verify-ledge-spin.mjs
 tools/verify-ledges.mjs
@@ -655,6 +668,7 @@ tools/verify-loop.mjs
 tools/verify-mobility.mjs
 tools/verify-orbit.mjs
 tools/verify-original.mjs
+tools/verify-owner.mjs
 tools/verify-paint.py
 tools/verify-patrol-contact.mjs
 tools/verify-photo-gate.py
@@ -673,6 +687,7 @@ tools/verify-v20.mjs
 tools/verify-v23.mjs
 tools/verify-wall.mjs
 verify.mjs
+web/admin-insights.js
 web/admin.css
 web/admin.html
 web/admin.js
@@ -683,6 +698,7 @@ worker/cities.js
 worker/covers.js
 worker/creator.js
 worker/index.js
+worker/insights.js
 worker/play.js
 worker/quay-catalog.json
 worker/scene.js

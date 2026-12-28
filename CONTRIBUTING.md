@@ -1,6 +1,8 @@
 # Contribute to Base Reality
 
-[Play](https://playbasereality.com/) · [V56 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+[Play](https://playbasereality.com/) · [V57 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+
+For changes to feedback, respawning or activity reports, run `npm run test:insights`. Use a local test database and synthetic messages and visits. Check that declining detailed reporting still allows play and that two browsers on the same network can make independent choices. Keep real messages, player activity and account settings out of issues and commits.
 
 For driving or pursuit changes run `npm run test:handling`, `npm run test:response` and `npm run test:play`. Check armed boarding, shallow wall scrapes, offscreen reinforcement arrivals and loss of sight in both cities.
 
@@ -42,6 +44,7 @@ npm run test:handling
 npm run test:response
 npm run test:rooms
 npm run test:play
+npm run test:insights
 npm run dev
 ```
 

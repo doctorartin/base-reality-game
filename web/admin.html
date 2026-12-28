@@ -1,8 +1,84 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>City desk · Base Reality</title><link rel="stylesheet" href="/admin.css"><script defer src="/admin.js"></script></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>City desk · Base Reality</title><link rel="stylesheet" href="/admin.css"><script defer src="/admin-insights.js"></script><script defer src="/admin.js"></script></head>
 <body><main><nav><strong>Base Reality <span>/ Owner</span></strong><a href="/">Play Base Reality</a></nav>
 <section id="gate"><h1>City desk</h1><p id="message" role="status">Checking owner access…</p><a id="login" target="_top" href="/signin-with-chatgpt?return_to=%2Fadmin" hidden>Sign in with ChatGPT</a></section>
 <div id="dash" hidden><form><label>From <input type="date" id="from" required></label><label>Through <input type="date" id="to" required></label><button>Refresh</button></form>
 <section class="live"><div><strong id="live" aria-live="polite">—</strong> browser IDs live now</div><small>Gameplay reports in the last 75 seconds. Updates every 30 seconds, independent of the selected dates.</small></section>
+<section id="insights" aria-labelledby="insightsTitle">
+  <div class="journeyHead"><h2 id="insightsTitle">Player journeys</h2><button id="exportRuns" disabled>Save report</button></div>
+  <details id="paidTest">
+    <summary>How to learn from the first 1,000 players</summary>
+    <div class="playbook">
+      <h3>Before launch</h3>
+      <p>Signed-in owner visits are excluded automatically. For guest testing, open <a href="/?qa=owner">Play without counting my visits</a> once in each browser. Keep this link out of ads. Help confirms test mode and offers a local event check. Game saves and messages you intentionally send still work.</p>
+      <p>Give each creative a different link. Keep the name short, start with a letter, and use only letters, digits, hyphens and underscores. Use up to 32 characters and avoid long numbers, names and click IDs. Load the link once on a phone, open Help and check the new visit here before paying for traffic.</p>
+      <code>https://playbasereality.com/?utm_source=meta&amp;utm_campaign=launch_se&amp;utm_content=drive_a</code>
+      <h3>First 100 visits</h3>
+      <p>Compare ad clicks, page requests, script starts and game readiness. If starts disappear before the first frame, check loading and device failures. If players arrive but stand still, compare short opted-in visits with players who made it to a first action. Look for missed taps, repeated turns, blocked car entry and early crashes. Read the inbox alongside those patterns.</p>
+      <h3>Sharing</h3>
+      <p>Count other browsers that open the link, then those that play. Compare the knockout invitation with Help and the map. A high tap count with few arrivals calls for checking delivery and link previews. Many arrivals with little play suggest improving the destination. A player who shares again is a stronger signal than a sheet return.</p>
+      <h3>Building</h3>
+      <p>Look for the largest loss between map, selection, ZIP, upload, preview and publication. Check errors and sign-in prompts. Allow at least seven days for builders to return. Compare smaller kits with whole centres. Keep private previews separate from published work.</p>
+      <h3>Next 900 visits</h3>
+      <p>Test one change at a time. Randomly assign new browsers to one experience, use the same ad audience, and agree on the success measure and end date first. Compare activated friends per eligible browser or successful private previews per builder. Watch 60-second play, repeat visits, FPS and errors. A small difference with few outcomes is inconclusive.</p>
+      <p>Each refresh is a visit. One person can have several browser IDs. Shared devices can combine several people. Traces are voluntary samples, and comparisons between campaigns or button placements alone cannot establish cause.</p>
+    </div>
+  </details>
+  <div class="journeyFilters">
+    <label>Campaign and creative<select id="cohort"><option>All traffic</option></select></label>
+    <label>Platform<select id="segment"><option value="">All platforms</option><option value="mobile">Mobile</option><option value="desktop">Desktop</option><option value="unknown">Unknown</option></select></label>
+    <label>Visits<select id="visitType"><option value="">All visits</option><option value="new">New browser</option><option value="return">Returning</option><option value="traces">With trace</option><option value="stuck">Ready, no movement</option><option value="crash">Crashed</option><option value="ko">Knocked out</option><option value="kit">ZIP without upload</option><option value="error">Encountered an error</option></select></label>
+  </div>
+  <p id="runStatus" role="status"></p>
+  <div id="pulse"></div>
+  <div class="journeyColumns">
+    <div><h3>Where players stop</h3>
+      <div id="pathPicker" role="group" aria-label="Choose a journey"></div>
+      <div id="steps"></div><p id="pathNote"></p>
+    </div>
+    <div><h3>Last milestone</h3><div id="lastMarks"></div><p id="endNote"></p></div>
+  </div>
+  <details><summary>Builder activity</summary><div class="table" id="buildActivity"></div><div class="table" id="scaleActivity"></div><p>Visits that reached each step, including people who came back to upload a file or publish later. These counts can overlap.</p></details>
+  <details><summary>What happens after a knockout?</summary><div class="table" id="recoveryActivity"></div>
+    <p>Share of visits that saw the recovery menu. A player can tap several options. Spawning again includes changing cities within the same visit.</p></details>
+  <details><summary>Where people explored</summary>
+    <p>Opted-in visits only. We check the closest map stop within 60 metres of the character in the game about once a second. Visits include starting positions and driving past. Each stop counts once per visit.</p>
+    <div class="table" id="exploration"></div>
+  </details>
+  <details open><summary>Ad arrivals and loading</summary>
+    <div class="table" id="adLoads"></div>
+    <p>Tagged page requests can include repeat visits or cached pages. Script starts count visits that reached the game code. Compare these with the ad platform’s link clicks before judging where players leave. All platforms and visit types are included.</p>
+  </details>
+  <details open><summary>Channels and creatives</summary><p>Each row counts visits. ¹ Share taps express intent. The next table checks what happened after the tap.</p><div class="table" id="channels"></div></details>
+  <details open><summary>Invites that led to play</summary>
+    <p>New friends opened an invite on a different, first-time browser and moved or acted after loading. The first table counts each browser once per campaign and creative across all buttons. Sharing again includes returning players.</p>
+    <div class="table" id="referrals"></div>
+    <p>Results follow each link from its tap date, including later visits. A recipient can appear in more than one button row. The campaign filter applies here across all platforms and visit types.</p>
+    <div class="table" id="inviteQuality"></div>
+  </details>
+  <details><summary>Who came back to play or build?</summary>
+    <p>New opted-in browsers grouped by their first visit, including direct returns in the selected dates. Only the campaign filter applies. Playing again requires movement or an action in a new visit.</p>
+    <div class="table" id="returnActivity"></div>
+    <p>Return rates require a full 48 hours of follow-up. Building counts use a full seven days after the first ZIP offer. They follow file selection, preview and publication in order. A builder can switch projects.</p>
+  </details>
+  <details><summary>Driving, controls and play time</summary><div class="table" id="handling"></div><p>Thumb time counts actual paired contacts and solo contacts. Driving includes stopped traffic. FPS is sampled during play. A slow frame took over 50 ms.</p></details>
+  <details id="traceLibrary"><summary>Review opted-in sessions</summary>
+    <p>These are sampled controls and game events. No screen, typed text or audio is recorded. Each refresh starts a new visit.</p>
+    <div class="journeyFilters"><label>Browser<select id="who"></select></label><label>Visit<select id="which"></select></label>
+    <button id="reviewRun">Review</button><button id="exportTrace" disabled>Save trace</button><button id="sampleTrace">Try a sample replay</button></div>
+    <p id="reviewNote" role="status"></p>
+    <div id="review" hidden>
+      <div class="timeline"><button id="reviewPlay">Play</button><input id="reviewTime" type="range" min="0" step="1" value="0" aria-label="Visit time"><output id="timeStamp"></output></div>
+      <div id="reviewGrid"><div><canvas id="thumbTrace" width="360" height="440" aria-label="Relative control positions and route"></canvas><div id="reviewState"></div></div>
+        <div><div class="journeyFilters"><button id="reviewPrev" aria-label="Previous event">‹</button><button id="reviewNext" aria-label="Next event">›</button>
+        <label>Show<select id="kindFilter"><option value="">All events</option><option value="key">Key moments</option><option value="input">Controls</option><option value="build">Building</option></select></label></div>
+        <div id="eventRows"></div></div></div>
+    </div>
+  </details>
+</section>
+<section id="messages"><div class="journeyHead"><h2>Player inbox</h2><button id="refreshInbox">Refresh</button></div>
+  <p>Feedback and feature requests from the last 90 days. Messages are private and separate from session traces.</p>
+  <p id="inboxStatus" role="status"></p><div id="inbox"></div><button id="moreInbox" hidden>Older messages</button>
+</section>
 <div id="stats"></div>
 <section id="firstMinutes">
 <h2>First three minutes</h2>

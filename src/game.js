@@ -1,4 +1,7 @@
-import {api as gameApi} from './community.js'
+import {api as gameApi,shareAfterKnockout,track} from './community.js'
+import {knockoutFall} from './knockout.js'
+import {playerFeedback} from './player-feedback.js'
+import {observePlay} from './play-observer.js'
 import {world as communityState} from './shared.js'
 import {cityResponse} from './play/response.js'
 import {playMap} from './play/map-play.js'
@@ -225,7 +228,7 @@ async function start() {
   const vehicle = play.car && ride(outside,player,notify,(_car,loss,total)=>{
     const after=crashHealth(hp,loss,total)
     if(after!==hp){hp=after;updateStats()}
-  },camera)
+  },camera,(kind,speed)=>observer.contact(kind,speed))
   let board = false, playful=null, mooring=null
   // The station and installed quay share the same walkable ground guard.
   const vault=vaulting(player),groundMesh=terrain(outside.block,outside.boxes)
@@ -387,6 +390,7 @@ async function start() {
   }
   let visitGround
   const map = await makeMap(outside.scene,visitGround=function spawnHere(x,z,approach){
+    if(pickingCity&&!hp)reset()
     // Spawn at a tested landing in the selected block. A green roof,
     // canal boundary or moved car never becomes a spawn point.
     if(inside||falling||vehicle.active||rail?.active||balance.picking||player.action||!hp||
@@ -460,7 +464,74 @@ async function start() {
   const drawPeople=crowdPass(outside,camera,player,renderer)
   const routinesToday=routines(outside,vehicle)
   const dodge=evasion(player,outside.scene)
-  const counters=statFeedback(el,player,camera)
+  const collapse=knockoutFall(player)
+  const observer=observePlay(track)
+  function completed(verb){
+    journey.action(verb)
+    observer.action(verb)
+  }
+  const counters=statFeedback(el,player,camera,observer.stat)
+  let pickingCity=false,downTime=0
+  const cityKey=()=>created?.remote?'community':stockActive?'stockholm':'malmo'
+  const feedback=playerFeedback({
+    track,send:body=>gameApi('feedback',body),share:shareAfterKnockout,
+    respawn(){
+      reset()
+      if(created.primary)arriveBuild(created.primary)
+      track('respawn')
+      observer.spawn(cityKey())
+    },
+    chooseCity(){
+      track('change_city')
+      pickingCity=true
+      release()
+      // The usual world map keeps its playable pins and builder entry points.
+      // Closing it without spawning should leave the player on the same screen.
+      if(classic){track('map');map.open(player.x,player.z,true)}
+      else openStudio({city:'world',mode:'area'}).catch(()=>{if(!studioOpen())feedback.show()})
+      event('map')
+    }
+  })
+  function endLife(cause){
+    if(collapse.active||falling)return
+    const airborne=!inside&&!stockActive&&!homes.inside&&(gear.moving||drains.moving||hook.moving||vault.active||lowerStep.active||roof.view)
+    const floor=airborne?groundMesh.roofAt(player.x,player.z,player.level+.05):undefined
+    collapse.start({boxes,vehicle,seat,floor,water:player.basin?.y??outside.canal.position.y})
+    downTime=0
+    cancelLiftTap()
+    release()
+    balance.cancel()
+    dodge.reset()
+    gesture.reset()
+    sharingLoop.dismiss()
+    zoomed=lens=overview=0
+    notify('')
+    track('ko',{cause})
+  }
+  const fallenTarget=new T.Vector3(),fallenLook=new T.Vector3()
+  function downPose(dt){
+    if(!collapse.active)endLife('other')
+    collapse.pose(dt)
+    downTime+=dt
+    const r=player.ragdoll
+    if(r&&player.g.visible){
+      // Follow the pelvis and chest as the body drops. Aim slightly below
+      // the settled pose to keep it clear of the mobile action panel.
+      fallenTarget.set(player.x+(r.hip.x+r.chest.x)*.5,player.g.position.y+(r.hip.y+r.chest.y)*.5-.39,
+        player.z+(r.hip.z+r.chest.z)*.5)
+      const dist=camera.position.distanceTo(fallenTarget)
+      camera.getWorldDirection(fallenLook).multiplyScalar(dist).add(camera.position)
+      camera.lookAt(fallenLook.lerp(fallenTarget,T.MathUtils.smoothstep(downTime,0,.83)))
+      camera.updateMatrixWorld()
+    }
+    if(downTime>1.3&&(collapse.settled||r?.grounded>=12||downTime>3.9)&&!feedback.open&&!studioOpen()&&picker.hidden){
+      pickingCity=false
+      if(!opening){
+        feedback.show()
+        track('menu')
+      }
+    }
+  }
   let armor=0
   const compass=radar(map,player,outside.people)
   function receiveHit(attacker,bullet=false,arcade=false,ownTrace=false){
@@ -474,14 +545,15 @@ async function start() {
       return null
     }
     if(hp<=loss||balance.item?.id!=='wallet')balance.cancel()
+    track('hurt',{cause:'hit'})
     hp = Math.max(0, hp - loss)
     hud()
-    if(!hp)notify('Knocked out. Tap Reset.',Infinity)
+    if(!hp)endLife('hit')
     return hp === 0
   }
   const reactions = social(player, outside.people, outside.boxes,receiveHit,(hug,person,special,origin)=>{
     const moment=tour?.contact(hug,person,special,gesture.kind==='slam',origin)
-    if(!moment)journey.action(hug?'hug':gesture.kind==='slam'?'slam':special&&ranged(balance.equipped)?'shoot':'attack')
+    if(!moment)completed(hug?'hug':gesture.kind==='slam'?'slam':special&&ranged(balance.equipped)?'shoot':'attack')
     health.discover(hug?'hug':'attack')
     if(!hug&&special&&ranged(balance.equipped))health.discover('shoot')
     balance.social(hug,person)
@@ -507,7 +579,7 @@ async function start() {
   function startMeeting(city,moment=''){
     if(tour&&tour.city!==city)tour.leave()
     if(!meets.has(city))meets.set(city,cityOpening(city,outside,player,vehicle,pavements,rewards,id=>{
-      journey.action(id)
+      completed(id)
       sharingLoop.payoff(id)
     },notify))
     tour=meets.get(city)
@@ -533,7 +605,7 @@ async function start() {
     return views.get(frame)
   }
   const objects=propPlay({p:player,outside,gesture,seat,vehicle,streetFX,props,balance,reactions,notify,updateStats,
-    boxes:pavements,safe:safeStep,heal(){hp=Math.min(100,hp+8);hud()}})
+    boxes:pavements,safe:safeStep,heal(){if(hp){hp=Math.min(100,hp+8);hud()}}})
   function perform(kind,point,effect,opts){
     if(gesture.start(kind,point,inside?boxes:pavements,effect,opts)){release();return true}
     notify('Step closer for a clear approach',1100)
@@ -816,7 +888,7 @@ async function start() {
   let zoomed = 0,
     opening = false
   const paused = () =>
-    floorPicker.open || studioOpen() || stall?.open || reporting() || el('playerCard').open || !picker.hidden || editor.open || guide.open || opening || document.hidden
+    feedback.open || feedback.writing || floorPicker.open || studioOpen() || stall?.open || reporting() || el('playerCard').open || !picker.hidden || editor.open || guide.open || opening || document.hidden
   const health=playHealth(canvas,version,event,{paused})
   sound.onFailure(()=>health.issue('audio'))
   function canZoom(){
@@ -1053,7 +1125,7 @@ async function start() {
     if(inside||high||roof.active||player.swimming||vehicle.active||rail?.active||gear.occupied||vault.active||lowerStep.active||
       gesture.active||seat.active||balance.picking||trip||drains.moving||player.action||!hp||!dodge.alert)return false
     if(!dodge.begin(x,y,axis==null?displayYaw:-axis))return false
-    order=null;lens=0;health.discover('dodge');journey.action('dodge');sound.play('roll');return true
+    order=null;lens=0;health.discover('dodge');completed('dodge');sound.play('roll');return true
   }
   const input = controls(canvas, {
     immediate:()=>!!lens&&!sightPickup&&!sightBoard&&(playful===freePulse||automatic(balance.equipped)),
@@ -1094,7 +1166,8 @@ async function start() {
       if(lens<.03)lens=0
       return ['aim',lens-before]
     },
-    paused,
+    trace:track,
+    paused:()=>!hp||paused(),
     look(dx, dy) {
       if(rail?.driving)return
       if(vehicle.active)return vehicle.look(dx,dy)
@@ -1107,7 +1180,9 @@ async function start() {
     movingAim:()=>encounter?.active,
     runningTap: focus => focus===player||gear.firing||focus===balance.equipment&&automatic(balance.equipped)||(board&&focus===board) || focus===freePulse || (focus===playful&&!!focus) || (focus===near&&!!near&&(encounter?.active||ranged(balance.equipped))),
     act(op,point) {
+      if(!hp)return
       const id=op.id
+      observer.attempt(point?.choice||interaction,id)
       if(!paused()&&id==='hoist')return vehicle.hoist()
       if(!paused()&&id==='exit')return leaveVehicle()
       if(paused()||dodge.rolling||lowerStep.active||gesture.active||drains.moving||vault.active||vehicle.active||player.action||balance.picking||!hp||order||trip||falling||hook.moving)return
@@ -1143,7 +1218,7 @@ async function start() {
           if(!toys.impact(kind,board))return
         }else if(!fireAtVehicle(board,kind))return
         player.pulse=.32
-        journey.action('shoot');health.discover('shoot')
+        completed('shoot');health.discover('shoot')
         return
       }
       if(id==='take'&&sightPickup)return takeLoose(sightPickup)
@@ -1151,7 +1226,7 @@ async function start() {
         const target=point?.choice?.target||interaction?.target
         if(gear.act(id,target&&(target===sightPickup||target===sightBoard)?balance.equipment:target,point)){
           if(id==='gear:hook'){
-            journey.action('grapple')
+            completed('grapple')
             if(gear.rappelling){
               // Turn over the ledge with the climber before dropping. An
               // outward view would trap the boom in the wall behind them.
@@ -1160,8 +1235,8 @@ async function start() {
               pitch=.41
             }
           }
-          if(id==='gear:start'||id==='gear:shoot'){journey.action('shoot');health.discover('shoot')}
-          if(id==='gear:drop')journey.action('drop')
+          if(id==='gear:start'||id==='gear:shoot'){completed('shoot');health.discover('shoot')}
+          if(id==='gear:drop')completed('drop')
           if(gear.occupied)lens=inspect=0
         }
         return
@@ -1202,7 +1277,7 @@ async function start() {
               asset.signal(target.o.next)
               balance.social(false);updateStats()
             }
-            journey.action('object');health.discover('object')
+            completed('object');health.discover('object')
           }
           if(target.ink){
             if(other)return perform('brush',target,()=>{target.ink.reset();sound.play('click');done()},{stationary:true})
@@ -1219,7 +1294,7 @@ async function start() {
         gestureVerb=verb.motion
         return perform(verb.motion,target,()=>{
           asset.act(target,other,notify,(name,at)=>sound.play(name,at))
-          journey.action('object');health.discover('object')
+          completed('object');health.discover('object')
         },{stationary:true})
       }
       if(stallTarget){
@@ -1237,7 +1312,7 @@ async function start() {
           if(id==='inspect')return perform('inspect',hook.highlight.position,()=>{}, {stationary:true})
           const heading=hook.launch()
           if(heading!==undefined){
-            journey.action('grapple')
+            completed('grapple')
             release();lens=0;displayYaw=yaw=heading;player.angle=heading+Math.PI;pitch=.21
           }
           return
@@ -1281,9 +1356,9 @@ async function start() {
       if(pipe){
         if(id==='inspect')return perform('inspect',pipe.mesh?.position||ebbaPerch,()=>{},{stationary:true})
         if(!pipe.museum&&!roof.active){
-          drains.start(pipe,!!high);if(drains.moving)journey.action('climb');release();lens=0;return
+          drains.start(pipe,!!high);if(drains.moving)completed('climb');release();lens=0;return
         }
-        if(roof.act(true)){journey.action('climb');high=null;hook.reset();release();lens=0}
+        if(roof.act(true)){completed('climb');high=null;hook.reset();release();lens=0}
         return
       }
       if(pet){
@@ -1292,7 +1367,7 @@ async function start() {
           if(toys.impact(id,{x:dog.position.x,z:dog.position.z,level:dog.position.y-.62})){
             player.angle=Math.atan2(dog.position.x-player.x,dog.position.z-player.z)
             player.pulse=.32
-            journey.action('shoot')
+            completed('shoot')
             if(id!=='puff')outside.hitDog()
           }
           return
@@ -1336,7 +1411,7 @@ async function start() {
       }
       if(id==='drop'){
         if(canDrop()&&balance.drop(gear.dropPoint())){
-          journey.action('drop')
+          completed('drop')
           release()
           notify('Item dropped',850)
         }
@@ -1371,7 +1446,7 @@ async function start() {
             hit=vistaFX.pick(camera,range,kind!=='puff',lookVector)
         }
         if(hit&&kind==='puff'?toys.impact(kind,hit.p):gear.fireRay(kind,camera.position,lookVector,range,hit)){
-          journey.action('shoot')
+          completed('shoot')
           health.discover('shoot')
           if(kind!=='puff'&&toys.result==='tyre')notify('Tyre hit',750)
           player.pulse=.32
@@ -1385,7 +1460,7 @@ async function start() {
         if(playful!==toys.floor&&carOffset(playful)===null)return
         if(playful===toys.floor)shotDirection(point)
         if(playful===toys.floor?toys.spark('puff',camera.position,lookVector,actionRange()):toys.impact('puff',playful,displayYaw)){
-          journey.action('shoot')
+          completed('shoot')
           player.pulse=.32
           if(playful!==toys.floor){balance.social(false);updateStats();reactions.claim(null)}
         }
@@ -1438,6 +1513,7 @@ async function start() {
   const vendors=stores({outside,player,balance,props,homes,gear,notify,
     retaliate:p=>receiveHit(p,true),
     vitals:()=>({hp,armor}),consume(heal,protection){
+      if(!hp)return
       hp=Math.min(100,hp+heal)
       armor=Math.min(100,armor+protection)
       if(protection)sound.play('armor')
@@ -1698,6 +1774,7 @@ async function start() {
          drains.moving||seat.active||gesture.active||gear.occupied||dodge.rolling)return false
       gear.stop();balance.cancel();dodge.reset();order=null;lens=inspect=0
       compass.warn(car)
+      track('down')
       hp=Math.min(hp,cap);hud()
       return true
     }
@@ -1705,6 +1782,7 @@ async function start() {
   outside.onOffence=dispatch.report
   outside.onTrafficOffence=(kind,m,hit)=>dispatch.report(kind,hit?.vehicle||hit)
   outside.onTag=(p,id=balance.equipped)=>{
+    observer.hit(p,id)
     vendors.guard.tag(p,id);games.tag(p)
     const shot=ranged(id)&&id!=='paintball'
     dispatch.report(p.responseGuard||p.armed?.police?'officer':shot?'shot':'punch',p)
@@ -1727,6 +1805,9 @@ async function start() {
     hud()
   }
   function reset(replaying=false) {
+    feedback.hide()
+    collapse.reset()
+    pickingCity=false
     dispatch.reset()
     cancelLiftTap()
     if(floorPicker.open)floorPicker.close()
@@ -1780,7 +1861,7 @@ async function start() {
   reset()
   bindStudio(release,playMap({vendors,games,activity,created,visitGame}))
   if(!classic)el('globe').setAttribute('aria-controls','creatorMap')
-  el('reset').onclick = ()=>{reset();if(created.primary)arriveBuild(created.primary)}
+  el('reset').onclick = ()=>{track('reset');reset();if(created.primary)arriveBuild(created.primary);observer.spawn(cityKey())}
   el('loadPhase').textContent='Connecting shared streets…'
   await (account??bindCommunity(player))
   const invitation=await activity.load()
@@ -1895,7 +1976,7 @@ async function start() {
       displayYaw=yaw=stop?.yaw??installedStreet(...landing)?.viewYaw ?? -2.65
       pitch=stop?.pitch??installedStreet(...landing)?.viewPitch??.12
       Object.assign(player,{x:landing[0],z:landing[1],level:0,angle:yaw+Math.PI,pace:0})
-      if(!hp){hp=100;counters.reset(hp,balance)}
+      if(!hp){collapse.reset();feedback.hide();pickingCity=false;hp=100;counters.reset(hp,balance)}
       hud()
     }
   })
@@ -1949,7 +2030,7 @@ async function start() {
   document.addEventListener('visibilitychange', release)
   window.addEventListener('resize', release)
   el('globe').onclick = () => {
-    if (paused() || inside || input.pinching) return
+    if (!hp || paused() || inside || input.pinching) return
     if(rail?.active)return notify('Leave the train to open Map',1350)
     release()
     if(!classic)visit.add('atlas_opened')
@@ -1958,7 +2039,7 @@ async function start() {
       openStudio(place.draft||place.study?{ll:site.mark,existing:{selection:site.selection,name:place.name}}:{})
     }
     else if(!classic)openStudio({city:stockActive?'stockholm':'malmo'})
-    else map.open(player.x, player.z, true)
+    else {track('map');map.open(player.x, player.z, true)}
     event('map')
     health.discover('map')
   }
@@ -1991,7 +2072,8 @@ async function start() {
     opening = true
   }
   window.onkeydown = (e) => {
-    if (paused() || input.pinching) return
+    if (!hp || paused() || input.pinching) return
+    if(!e.repeat)observer.key(e,1)
     if (mapShortcut(e)) {
       e.preventDefault()
       el('globe').click()
@@ -2015,7 +2097,7 @@ async function start() {
     if(/^Key[WASD]$|^Arrow/.test(e.code))aim=null
     keys.add(e.code)
   }
-  window.onkeyup = (e) => keys.delete(e.code)
+  window.onkeyup = (e) => {if(!paused()&&hp)observer.key(e,0);keys.delete(e.code)}
   const soloText=el('moveDirections').textContent
   for(const dual of [false,true])el(dual?'dualView':'soloView').onclick=()=>{
     el('soloView').setAttribute('aria-pressed',String(!dual))
@@ -2029,6 +2111,7 @@ async function start() {
     el('guide').dataset.controls=touch?'touch':'keyboard'
   }
   el('restoreGuides').onclick=()=>{
+    track('restore')
     cue.restore()
     hints.restore()
     guide.close()
@@ -2040,11 +2123,13 @@ async function start() {
     el('globe').click()
   }
   el('help').onclick = () => {
+    if(!hp)return
     release()
     sharingLoop.describe()
     showControls(controlsUsed.touch)
     el('guideMap').hidden=inside
     guide.showModal()
+    track.review?.()
     guide.scrollTop=0
     event('help')
   }
@@ -2069,19 +2154,19 @@ async function start() {
       return
     }
     if(hug&&near?.angry){
-      if(reactions.plead(near)){journey.action('plead');release()}
+      if(reactions.plead(near)){completed('plead');release()}
       else if(reactions.asked)notify('Already pleaded this pursuit',850)
       return
     }
     if(!hug&&near&&ranged(balance.equipped)&&!toys.canPlay(balance.equipped))return notify('Recharging…',450)
     if(!hug&&near&&balance.equipped==='puff'){
-      if(toys.impact('puff',near)){journey.action('shoot');player.pulse=.32;visit.action(false)}
+      if(toys.impact('puff',near)){completed('shoot');player.pulse=.32;visit.action(false)}
       return
     }
     if(!hug&&near&&!near.guest&&ranged(balance.equipped)){
       if(automatic(balance.equipped))gear.act(gear.firing?'gear:stop':'gear:start',near,point)
       else if(gear.strikeActor(near,balance.equipped,point)){
-        journey.action('shoot');health.discover('shoot');visit.action(false)
+        completed('shoot');health.discover('shoot');visit.action(false)
       }
       return
     }
@@ -2179,7 +2264,7 @@ async function start() {
     yaw = 0
     pitch = 0.12
     displayYaw = 0
-    journey.action('enter')
+    completed('enter')
     event('interior')
     visit.add('room_entered')
     inside = true
@@ -2216,7 +2301,7 @@ async function start() {
     hud()
   }
   function arrive(site){
-    journey.action('roof')
+    completed('roof')
     event("roof")
     high=site
     if(site.district)hook.reset()
@@ -2317,6 +2402,7 @@ async function start() {
   let walkingStep=false
   function move(dt) {
     walkingStep=false
+    if(!hp&&!falling)return
     dodge.tick(dt)
     if(player.action==='knockdown'){vehicle.idle(dt);return}
     if(gear.moving){vehicle.idle(dt);gear.pull(dt);return}
@@ -2334,7 +2420,7 @@ async function start() {
       // Count the contact once, even if the pose subsequently gets interrupted.
       // Several real actions reuse the same hand animation. Sitting resets on contact.
       const hit=!before&&(gesture.contacted||(kind==='sit'&&!gesture.active&&seat.active))
-      if(hit&&!player.action&&kind!=='slam')journey.action(gestureVerb||kind)
+      if(hit&&!player.action&&kind!=='slam')completed(gestureVerb||kind)
       if(!gesture.active&&!player.action&&kind!=='inspect'){
         health.discover('object')
         if(['tag','pet','sit'].includes(kind))health.discover(kind)
@@ -2413,7 +2499,7 @@ async function start() {
         high=falling=null;player.rooftop=false;roof.abandon()
         player.action=shallow?'':'down';player.t=0
         player.pace=0;deck.show(null);hud()
-        if(!shallow)notify('Fell from the roof · Tap Reset',Infinity)
+        if(!shallow)endLife('fall')
       }
       return
     }
@@ -3446,6 +3532,7 @@ async function start() {
     if(!row||!await visitGame(row))notify('Course unavailable · Choose another on the map',4000)
   }
   async function visitGame(row){
+    if(pickingCity&&!hp)reset()
     if(games.active||gear.occupied||inside||falling||vehicle.active||balance.picking||player.action||!hp||outside.people.some(p=>p.angry))return false
     const {x,z,city,place}=row,goal=row.points?.[1]||row.door||row
     const turn=Math.atan2(x-goal.x,z-goal.z)
@@ -3508,7 +3595,7 @@ async function start() {
       nextCheck=now+75000
       checkRelease()
     }
-    if (floorPicker.open || stall?.open || reporting() || el('playerCard').open || !picker.hidden || guide.open || editor.open || document.hidden) {
+    if (feedback.open || feedback.writing || (!hp&&studioOpen()) || floorPicker.open || stall?.open || reporting() || el('playerCard').open || !picker.hidden || guide.open || editor.open || document.hidden) {
       gear.stop()
       active = false
       health.pause()
@@ -3550,7 +3637,7 @@ async function start() {
     if(homes.inside&&!previousBuilding&&!walkLine)notify(homes.inside.b.label+' · Approximate game interior',2200)
     artActions.update(dt)
     player.rooftop=!!high||roof.perched
-    if(!rail?.active&&!gear.moving&&!homes.inside&&!trip&&!roof.active&&!high&&!vault.active&&!lowerStep.active&&!drains.moving){
+    if(!collapse.active&&!rail?.active&&!gear.moving&&!homes.inside&&!trip&&!roof.active&&!high&&!vault.active&&!lowerStep.active&&!drains.moving){
       const onSteps=!inside&&Math.abs(player.x)<4.44&&player.z>.55&&player.z<5.56
       player.level = vehicle.aboard?vehicle.surface:
         player.swimming?(player.climb?.level??swimLevel(player,player.basin?.y??outside.canal.position.y)):
@@ -3613,7 +3700,7 @@ async function start() {
     else if(player.swimming)swimPose(player)
     if (vehicle.active) vehicle.pose()
     if (seat.active) seat.pose()
-    if(!inside&&!opening)reactions.pose(dt,vehicle?.riderFall,lowerStep.landing)
+    if(hp&&!inside&&!opening)reactions.pose(dt,vehicle?.riderFall,lowerStep.landing)
     gesture.pose()
     objects.update(dt)
     const rummage=balance.item?.shrub?Math.sin(balance.progress*Math.PI):0
@@ -3640,7 +3727,8 @@ async function start() {
       }
       const reclaimed=item?.claimed
       if(crossed?balance.walkOver(item):balance.tick(dt)){
-        journey.action(item?.shrub?'search':kind==='claim'?'take':'return')
+        if(kind==='claim')track('pickup')
+        completed(item?.shrub?'search':kind==='claim'?'take':'return')
         if(item?.shrub){health.discover('search');props.leaves.equip(item)}
         if(kind==='claim'&&!item.find&&!reclaimed)reactions.claim(item.owner)
         updateStats()
@@ -3901,6 +3989,7 @@ async function start() {
     stall?.tick(dt,!inside&&!stockActive&&!flat,gaze)
     const shading=shade&&!player.action&&!gesture.active&&!vehicle.active&&!balance.equipped&&!dodge.alert&&!vault.active&&!falling&&!hook.moving&&!drains.moving
     gesture.shadeEyes(shading?T.MathUtils.smoothstep(shade,0,1):0,gaze.transform)
+    if(!hp&&!falling)downPose(dt)
     const locationRing = el('position')
     locationRing.hidden = overview < 0.78
     if (!locationRing.hidden)
@@ -3924,7 +4013,11 @@ async function start() {
     targets(dt)
     const ready=!!hp&&!opening&&!gesture.active&&!player.action&&!trip&&!falling&&!balance.picking&&
       (!vehicle.active||vehicle.driving&&!vehicle.coasting)
-    cue.frame(playTime,{drive:vehicle.driving||!!rail?.driving,car:vehicle.occupied,ready,zoom:canZoom()&&!lens,aim:canAim(),pinching:input.pinching,gesture:input.gesture})
+    const gestureState=input.gesture
+    cue.frame(playTime,{drive:vehicle.driving||!!rail?.driving,car:vehicle.occupied,ready,zoom:canZoom()&&!lens,aim:canAim(),pinching:input.pinching,gesture:gestureState})
+    if(playTime&&hp)observer.frame(playTime,player,cityKey(),vehicle,rail,inside||homes.inside,player.rooftop,
+      gestureState,displayYaw,dispatch.heat.stars,hp,interaction,!!lens,zoomed,vault.active,!!games.active,!!vendors.current,
+      Math.hypot(player.x-xBefore,player.z-zBefore),input.looking,balance.equipped,gear.firing,pitch)
     if (now > noticeUntil) el('toast').hidden = true
     if (restoreSun && !inside && !flat) {
       outside.scene.children.find(o => o.isDirectionalLight).shadow.needsUpdate = true
@@ -3964,8 +4057,17 @@ async function start() {
       }
       finishLoading()
       journey.ready()
+      track.ready?.()
+      observer.spawn(cityKey())
       visit.add('scene_ready')
       rendered = true
+      // An isolated, one-shot QA start. No production query can trigger it.
+      if(privatePlay&&location.search==='?try=knockout'&&!location.hash){
+        hp=10;counters.reset(hp,balance)
+        setTimeout(()=>{
+          if(hp===10&&!paused())receiveHit({x:player.x+5,z:player.z,armsDealer:true},true,false,true)
+        },1800)
+      }
       afterStart()
     }
     if (!el('fps').hidden) trial.add(now)
@@ -3997,6 +4099,7 @@ async function start() {
 }
 start().catch((e) => {
   finishLoading()
+  track('error',{stage:'load',reason:'failed'})
   visit.add(acquired ? 'startup_failed_scene' : 'startup_failed_webgl')
   el('toast').textContent = '3D unavailable. Enable WebGL 2 and reload. ' + e.message
   console.error(e)
@@ -4007,7 +4110,7 @@ start().catch((e) => {
 // The map pauses gameplay. Use one native activation for its controls. An
 // early synthetic tap on Build inside can replace the sheet before Chrome's
 // real click, causing it to expand Kit details under the same finger.
-const fastTouchButton = 'button:not(#openStats):not(#creatorMap button)'
+const fastTouchButton = 'button:not(#openStats):not(#creatorMap button):not(#help):not(#guide button):not(#knockout button):not(#feedbackDialog button):not(#traceInvite button)'
 const presses = new Map()
 document.addEventListener('pointerdown', (e) => {
   const target = e.target.closest(fastTouchButton)

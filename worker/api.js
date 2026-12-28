@@ -1,3 +1,5 @@
+import {insightsApi} from './insights.js'
+import {testRequest} from '../src/test-traffic.js'
 import {playApi,playReport} from './play.js'
 import {creatorApi,creatorReport,legacyGuard} from './creator.js'
 import {loopReport,recordStep} from './share-report.js'
@@ -12,7 +14,7 @@ const today=t=>new Date(t).toISOString().slice(0,10)
 const kinds=[...activityKinds,'kit','upload','invalid','preview','signin','share_tap','shared','copied','referral','spawn','roof','interior','drive','failed_load']
 kinds.push(...['map','hug','attack','dodge','shoot','aim','object','search','tag','pet','sit','bike','drive','interior','roof','vault'].map(k=>'found_'+k),
    ...['frame','audio','error','rejection','gpu','restored','stopped','gap','slow'].map(k=>'health_'+k))
-for(const source of ['published','map','roof','player','guide','interaction','find','escape'])kinds.push('invite_'+source,'arrival_'+source)
+for(const source of ['published','map','roof','player','guide','interaction','find','escape','knockout'])kinds.push('invite_'+source,'arrival_'+source)
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('')
 const post='MMA-REACH-NEPTUNIGATAN-1'
 export function unchanged(request,etag){
@@ -32,6 +34,9 @@ export async function api(request,env,{owner,areas,stock,cover,atlas}){
  const write=request.method==='POST',now=Date.now()
  if(write&&(request.headers.get('origin')!==url.origin||request.headers.get('x-junction')!=='16'))return bad('Open the game to submit.',403)
  if(!write&&request.method!=='GET')return bad('Unsupported method',405)
+ const testing=!!testRequest(request,admin)
+ // Owner checks suppress measurements, never ledger, identity or
+ // publishing operations. No alternate way to gain account privileges.
  if(path==='loading')return loading(request,env,admin,cover)
  const q=(sql,...args)=>args.length?env.DB.prepare(sql).bind(...args):env.DB.prepare(sql)
  const rows=async(...a)=>(await q(...a).all()).results
@@ -40,14 +45,16 @@ export async function api(request,env,{owner,areas,stock,cover,atlas}){
  // Keep the first 64 characters as the stable browser key, including
  // legacy rows. Only an authenticated request may add a profile suffix.
  const activityKey=uid?visitor+':'+uid:visitor
- const event=(kind,area='')=>q('INSERT INTO activity VALUES(?,?,?,?,1,?) ON CONFLICT(day,visitor,kind,area) DO UPDATE SET hits=hits+1,last=excluded.last',today(now),activityKey,kind,area,now)
+ const event=(kind,area='')=>testing?q('SELECT 1 AS excluded'):q('INSERT INTO activity VALUES(?,?,?,?,1,?) ON CONFLICT(day,visitor,kind,area) DO UPDATE SET hits=hits+1,last=excluded.last',today(now),activityKey,kind,area,now)
  const reward=(action,xp)=>q('INSERT OR IGNORE INTO rewards VALUES(?,?,?)',uid,action,xp)
  const profile=async()=>uid?await q('SELECT handle,color,(SELECT coalesce(sum(xp),0) FROM rewards WHERE uid=?) xp FROM profiles WHERE uid=?',uid,uid).first():null
  const listed="SELECT p.id,p.label,p.status,p.created,p.size,h.handle FROM places p LEFT JOIN profiles h ON p.uid=h.uid"
  const list=async()=>rows(listed+" ORDER BY p.created DESC")
  const data=async()=>JSON.parse(new TextDecoder().decode(await bounded(request.body,2048)))
- if(path.startsWith('play/'))return playApi(request,{assets:atlas,q,rows,uid,profile,visitor,now,event,id,write,path,digest})
- if(path.startsWith('creator/'))return creatorApi(request,{batch:items=>env.DB.batch(items),digest,assets:atlas,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path})
+ if(['journey','feedback','insights','replay'].includes(path))
+   return insightsApi(request,{admin,visitor,device,now,url,path,write,id,q,rows,digest,batch:items=>env.DB.batch(items),json,bad,testing})
+ if(path.startsWith('play/'))return playApi(request,{assets:atlas,q,rows,uid,profile,visitor,now,event,id,write,path,digest,testing})
+ if(path.startsWith('creator/'))return creatorApi(request,{batch:items=>env.DB.batch(items),digest,assets:atlas,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path,testing})
  if(path==='world'&&!write)return json({signed:!!uid,account:uid?request.headers.get('oai-authenticated-user-email')||'Account '+uid.slice(0,8):null,admin,profile:await profile(),places:await rows(listed+" WHERE p.status!='removed' ORDER BY p.created DESC"),stockDisabled:!!(await q('SELECT id FROM places WHERE id=?',post).first())})
  if(path==='file'&&!write){
    const place=await q("SELECT file FROM places WHERE id=? AND status!='removed'",id).first()
@@ -65,7 +72,7 @@ export async function api(request,env,{owner,areas,stock,cover,atlas}){
    if(!visitor||!/^[a-f0-9-]{36}$/.test(device))return bad('Missing browser key')
    let entry
    try{entry=await data()}catch{return bad('Invalid step')}
-   const valid=await recordStep(q,request,entry,visitor,today(now),now)
+   const valid=await recordStep(q,request,entry,visitor,today(now),now,testing)
    return valid?json({ok:true}):bad('Invalid step')
  }
  if(path==='event'&&write){
@@ -78,10 +85,11 @@ export async function api(request,env,{owner,areas,stock,cover,atlas}){
    const tagged=platform!==undefined||input!==undefined
    if(area.startsWith('ui.')||tagged&&(!activityKinds.includes(kind)||area||
       !platforms.includes(platform)||!inputs.includes(input)))return bad('Invalid input context')
-   const a=[event(kind,tagged?'ui.'+platform+'.'+input:area)]
+   const a=testing?[]:[event(kind,tagged?'ui.'+platform+'.'+input:area)]
    if(uid&&['ready','drive','roof','interior'].includes(kind))a.push(reward(kind+today(now),5))
+   if(!a.length)return json({ok:true,excluded:true})
    await env.DB.batch(a)
-   return json(a.length>1?{ok:true,profile:await profile()}:{ok:true})
+   return json(a.length>(testing?0:1)?{ok:true,profile:await profile()}:{ok:true})
  }
  if(!uid)return bad('Sign in with ChatGPT first.',401)
  if(path==='profile'&&write){

@@ -53,7 +53,7 @@ function overlaps(v,box,b,c,s){
   return 2*abs(x*c-z*s)<v.length+b.w*abs(c)+b.d*abs(s) &&
     2*abs(x*s+z*c)<v.width+b.w*abs(s)+b.d*abs(c)
 }
-export function ride(outside, player, notify, crash=()=>false, camera){
+export function ride(outside, player, notify, crash=()=>false, camera, observeContact){
   const {fleet,people,boxes,scene}=outside
   const port=marina(outside,player,notify)
   const ground=(m,x,z)=>m.stock?roadY(x-S,z-S):0
@@ -927,6 +927,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     if(openFrame(m))shock(m,part,controlled)
     m.spring=min(.72,loss*.084)
     if(controlled){
+      observeContact?.(total?'total':peer?'vehicle':q.corner?'corner':wallKind?'wall':'object',closing)
       crash(m,loss,total)
       if(loss>6)impactView=max(impactView,min(wallKind==='angled'?.32:1,loss/23))
     }
@@ -941,6 +942,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     if(m!==v||mode!=='driving'||m.tumble||m.wrecked||openFrame(m)||abs(tangent)<1.3)return
     if(!rubTime){
       stats.scrapes++
+      observeContact?.('slide',tangent)
       shell.scuff(m,q,abs(tangent))
     }
     rubTime=.16
@@ -1147,7 +1149,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       stats.impacts++
       sound.play('crash',m,min(1,.38+loss*.042),.94)
       const offset=side*m.width*.5
-      const corner={x:m.x+c*m.length*.5+s*offset,z:m.z-s*m.length*.5+c*offset}
+      const corner={x:m.x+c*m.length*.5+s*offset,z:m.z-s*m.length*.5+c*offset,corner:true}
       react({m,loss,torque:0},corner,false,loss,'angled')
     }else{
       // Move only far enough to clear the lip. Try to make forward
@@ -1542,7 +1544,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     v.spring+=h*((height-v.lift)*150-16*v.spring)
     v.lift+=v.spring*h
     place(v,false,h)
-    if(!was&&v.slide)stats.slides++
+    if(!was&&v.slide){stats.slides++;observeContact?.('drift',v.speed)}
     marks.add(v)
     stats.marks=marks.count;stats.wheels=v.wheels||0
     player.x=v.x;player.z=v.z;player.angle=v.angle+PI/2

@@ -3,7 +3,7 @@ import {cityIndex,cityLabels,term} from './city-index.js'
 import {cityDistricts,proposeCity,estimatedCity,cityLimits,growsAround} from './city-plan.js'
 import {makeCityKit} from './city-kit.js'
 import {maxCityBytes,checkCityPackage,cityFormat} from './city-contract.js'
-import {api,event} from '../community.js'
+import {api,event,track} from '../community.js'
 import {world} from '../shared.js'
 import {availableMarks} from './picker.js'
 import {mapShortcut} from '../input-context.js'
@@ -86,10 +86,14 @@ function repairText(draft){
       'Use the original kit and uploaded file. Fix the cited fault only. ')+
     'Preserve protected buildings, streets, entrances, existing gameplay and unaffected targets. Run node finish.mjs work.json and return one checked .br.json file using the regional filename in START.md.'
 }
+const kitScale=site=>site?.selection?.kind==='interior'||site?.kind==='interior'||site?.entry?'interior':'block'
+const fault=(stage,e)=>track('error',{stage,reason:e?.status===409?'conflict':
+  [401,403].includes(e?.status)?'denied':e?.name==='TypeError'||e?.name==='TimeoutError'?'offline':stage==='upload'?'invalid':'failed'})
 function fileChooser(known){
+  track('upload_open')
   const input=el('creatorFile')
   input.value=''
-  input.onchange=()=>{if(input.files?.[0])upload(input.files[0],known).catch(e=>issue(e.message))}
+  input.onchange=()=>{if(input.files?.[0])upload(input.files[0],known).catch(e=>{fault('upload',e);issue(e.message)})}
   input.click()
 }
 async function archive(item){
@@ -97,6 +101,7 @@ async function archive(item){
   catch{throw Error('Local storage is unavailable. Keep the original file and allow browser storage to test this build.')}
 }
 async function correction(d,error,conflict){
+  fault('upload',conflict?{status:409}:null)
   d.error=error;d.conflict=!!conflict
   await archive(d)
   const stale=d.edit&&conflict
@@ -115,8 +120,10 @@ async function correction(d,error,conflict){
   command('Download original file',()=>download('saved.br.json','application/json',d.raw))
 }
 async function upload(file,known){
+  if(!known?.trial)track('upload')
   panel('Package check','Checking your build…')
   if(file.size>maxCityBytes){
+    fault('upload')
     paragraph('This file is '+Math.ceil(file.size/1024)+' KiB. Ask for the finished .br.json file, at most '+maxCityBytes/1024+' KiB. Keep the original on your device.','br-box br-warn')
     command('Choose a smaller file',()=>fileChooser(known),true)
     return
@@ -164,6 +171,7 @@ function busy(label){
 }
 async function publish(d){
   if(!world.signed){
+    track('signin_needed')
     panel('Publish','Keep your build on the map')
     paragraph('You can keep playing as a guest. Sign in with ChatGPT to publish under your own public handle.')
     const login=node(el('buildCommands'),'a','Sign in to publish','br-primary')
@@ -189,11 +197,14 @@ async function publish(d){
   const data={package:d.package,revision:d.revision}
   busy('Checking current map…')
   try{
+    track('publish_start',{scale:kitScale(d)})
     const answer=await call('publish',data,d.edit)
+    track('publish',{scale:kitScale(d)})
     d.shared=answer.id;d.sharedRev=answer.rev
     await archive(d).catch(()=>{})
     location.replace(route(answer.id,false,'&saved=1'))
   }catch(e){
+    fault('publish',e)
     busy(d.edit?'Publish update':'Publish')
     if(/Already built|another place|newer version|Update refused/.test(e.message))await correction(d,e.message,true)
     else issue(e.message+' Your draft is saved.')
@@ -382,7 +393,7 @@ function reset(stage,point=null){
   selectionId++
   content().inert=false;el('uploadBuild').disabled=false
   if(el('atlasTip').lastChild)el('atlasTip').lastChild.textContent='Tap anywhere to play or build'
-  Object.assign(model,{stage,point,proposal:null,chosenCity:null,cityStep:'',cityOptions:null,cityRange:null,citySizes:null,lockedCity:null,growthFrom:null,centre:null,adjusting:false,opportunity:null,house:null,doors:[],door:null,room:null,stop:null,city:null,site:null,name:'',edit:null,
+  Object.assign(model,{stage,point,selectionCounted:false,proposal:null,chosenCity:null,cityStep:'',cityOptions:null,cityRange:null,citySizes:null,lockedCity:null,growthFrom:null,centre:null,adjusting:false,opportunity:null,house:null,doors:[],door:null,room:null,stop:null,city:null,site:null,name:'',edit:null,
     published:null,survey:null,areaPlan:null,choices:[],chosen:null,success:null,reason:'',warning:null,
     queue:null,returnTo:null,mappedPlan:null,refit:false,join:null,sharedRooms:[],engine:0,expanded:false,busy:false,canDrag:false,drag:null,choosing:false})
   restricted(el('siteNote'))
@@ -459,8 +470,10 @@ function signIn(host,returnTo,label){
   const a=node(host,'a',label,'text-link')
   a.href='/signin-with-chatgpt?return_to='+encodeURIComponent(returnTo)
   a.target='_top'
+  a.onclick=()=>track('signin')
 }
 function selectCity(city){
+  track('city',{city:Number(city.id),playable:+!!(city.founder||city.areas?.length||city.partial)})
   hideFind()
   model.saved??=model.controller.save()
   reset('city',city.ll)
@@ -525,6 +538,7 @@ async function propose(options){
   restricted(el('siteNote'))
   render()
   function apply(p){
+    if(!model.proposal)track('select',{scale:opts.scale})
     model.citySizes=new Map([[0,p]])
     if(centre)model.centre={p,opts,range:model.cityRange,sizes:model.citySizes}
     showProposal(p,opts)
@@ -546,6 +560,7 @@ async function propose(options){
     if(!here(token))return
     early()
     if(model.proposal)return
+    fault('select')
     model.cityStep='unavailable'
     render()
     issue('We couldn’t draw an area here. Try a nearby street.')
@@ -576,6 +591,7 @@ async function resizeCity(delta){
       const p=sizes.get(n)
       if(!p)continue
       if(opts.scale==='centre')model.centre={p,opts:next,range,sizes:model.citySizes}
+      track('resize',{scale:opts.scale,change:delta})
       showProposal(p,next,delta>0?old.stats.hours:null)
       return
     }
@@ -634,7 +650,8 @@ function reservation(host,c){
     return
   }
   link(host,reserved?'Release reservation':'Reserve 72 hours',async()=>{
-    await call(reserved?'release':'reserve',{city:c.id})
+    try{await call(reserved?'release':'reserve',{city:c.id})}catch(e){fault('claim',e);throw e}
+    track(reserved?'unreserve':'reserve')
     await loadCities()
     if(model.chosenCity!==c)return
     const updated=model.cityLabels.find(v=>v.id===c.id)
@@ -681,6 +698,8 @@ function offerCityKit(p){
     if(model.adjusting||model.proposal!==p)return
     const current=++selectionId
     const progress=t=>{button.textContent=t}
+    const scope={scale:p.plan.scale}
+    track('kit_start',scope)
     progress('Preparing ZIP…')
     try{
       const core=await call('core')
@@ -689,8 +708,9 @@ function offerCityKit(p){
       const zip=await makeCityKit({plan:p.plan,maps,atlas:model.atlas,core,progress})
       if(!here(current))return
       download(p.plan.name+' Builder Kit.zip','application/zip',zip)
+      track('kit',scope)
       model.cityStep='done';render()
-    }catch(e){if(here(current)){button.textContent='Retry download';throw e}}
+    }catch(e){if(here(current)){fault('kit',e);button.textContent='Retry download';throw e}}
   },'cityDownload',true)
   if(p.plan.scale==='centre')submit.setAttribute('aria-describedby','cityWarning')
   icon(submit,'M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4')
@@ -824,6 +844,7 @@ async function cityUpload(pkg,known){
   if(partial){
     if(checked.city!==known.renewCity)throw Error('Choose a checkpoint for this city.')
     const result=await call('renew',{package:pkg})
+    track('renew')
     await loadCities()
     closePanel()
     selectCity(model.cityLabels.find(v=>v.id===checked.city))
@@ -852,12 +873,15 @@ async function cityReview(d){
   command('Publish complete '+(root.cityPlan.scale==='centre'?'centre':'district'),async()=>{
     const reg=await call('cities')
     if(!reg.signed){
+      track('signin_needed')
       panel('Publish','Sign in to publish')
       signIn(body(),route(root.ids[0],true,'&publish=1'),'Sign in with ChatGPT')
       return
     }
     if(!reg.me)return profileCard(null,root)
-    const result=await call('publish-city',{package:await combine()})
+    track('publish_start',{scale:root.cityPlan.scale})
+    const result=await call('publish-city',{package:await combine()}).catch(e=>{fault('publish',e);throw e})
+    track('publish',{scale:root.cityPlan.scale})
     root.shared=result.id
     await archive(root).catch(()=>{})
     location.replace(route(result.id,false,'&saved=1'))
@@ -1012,6 +1036,7 @@ function changeSection(choice){
   const next=choice.next||model.areaPlan.step(model.chosen,choice,fault)
   if(!next){issue(fault.message);return}
   restricted(el('siteNote'))
+  track('resize',{scale:'block',change:choice.remove?-1:1})
   model.chosen=next;model.site=next.site;model.point=next.site.mark
   publishable(next.site,model.survey)
   focusSite()
@@ -1131,6 +1156,7 @@ function showEvidence(host,e){
   }
 }
 function publishable(site,map){
+  if(!model.selectionCounted){track('select',{scale:kitScale(site)});model.selectionCounted=true}
   if(model.areaPlan?.directional)model.choices=model.areaPlan.controls(model.chosen)
   model.survey=map;model.audit=evidence(site,map)
   setWarning()
@@ -1238,6 +1264,7 @@ async function select(selection,name,edit=null,room=null){
   }
 }
 function blocked(ll,reason){
+  track('blocked')
   reset('unavailable',ll)
   const nearest=model.marks.extension.map(row=>({row,d:mDist(row.ll,ll)})).sort((a,b)=>a.d-b.d)[0]
   model.join=nearest?.d<75&&(!reason||reason.includes('overlaps'))?nearest.row:null
@@ -1309,7 +1336,7 @@ async function selectionAt(input){
   return outside(ll,input.name,input.drag)
 }
 function handle(input){
-  selectionAt(input).catch(e=>{if(el('creatorMap').open)issue(e.message||'Try another point on the map.')})
+  selectionAt(input).catch(e=>{fault('select',e);if(el('creatorMap').open)issue(e.message||'Try another point on the map.')})
 }
 async function setupKit(atlas,selection,name,edit){
   closePanel()
@@ -1322,6 +1349,8 @@ async function downloadSelection(button,acknowledge){
   const name=model.name.trim(),engine=engines[model.engine],normal=button.textContent
   const present=()=>here(id)&&['build','inside'].includes(model.stage)&&model.site===site
   if(!name||/[<>{}\n\r]|https?:|www\./i.test(name))return issue('Choose a short location name in kit details.')
+  const selectionType={scale:kitScale(site)}
+  track('kit_start',selectionType)
   const progress=t=>{if(present())button.textContent=t}
   model.busy=true;model.controller.invalidate()
   el('sheetContent').inert=true;el('uploadBuild').disabled=true
@@ -1345,6 +1374,7 @@ async function downloadSelection(button,acknowledge){
     const result=await call('notice',{selection,edit:edit?.id,acknowledge})
     if(!present())return
     if(result.warning){
+      track('warning',selectionType)
       model.warning=result;render()
       return
     }
@@ -1363,10 +1393,12 @@ async function downloadSelection(button,acknowledge){
     await drafts('put',item).catch(()=>{})
     if(!present())return
     save()
+    track('kit',selectionType)
     model.stage='downloaded'
     model.success={filename,engine,save,result}
     render();focusSite()
   }catch(e){
+    if(present())fault('kit',e)
     if(present())issue((e.message||'The kit service did not respond.')+' Your selection is unchanged. Retry the download.')
   }finally{
     if(here(id)){
@@ -1382,6 +1414,7 @@ function hideFind(){
   el('findAddress').value=''
 }
 function gotoSearch(q){
+  track('search')
   if(q.globalCity||q.poi)return handle(q)
   if(q.city)return region(q.city)
   if(q.place||q.stop||q.selection)return handle(q.stop||q.place?q:{row:q})
@@ -1424,6 +1457,7 @@ function find(){
   return options
 }
 function region(city){
+  track('region',{city})
   hideFind();dismiss(false)
   model.region=city
   if(city==='world')model.controller.showWorld()
@@ -1431,11 +1465,13 @@ function region(city){
 }
 export function bindStudio(cancel,gameplay){
   model.gameplay=gameplay
+  model.trace=track
   release=cancel
   const modal=el('creatorMap')
   modal.addEventListener('cancel',e=>{e.preventDefault();back()})
   modal.addEventListener('close',()=>{
     openToken++;selectionId++
+    track('map_exit')
     const done=model.returnView;model.returnView=null
     model.controller?.unmount()
     reset('browse')
@@ -1480,6 +1516,7 @@ export function identify(place,pending){
 }
 export function afterStart(){
   const params=new URLSearchParams(location.search)
+  if(active?.draft&&draft&&!draft.trial)track('preview',{scale:active.scale||draft.place?.scale||kitScale(draft)})
   if(params.get('publish')==='1'&&draftId&&draft&&active?.draft){
     review(draft)
     if(!draft.cityRoot&&world.signed&&!world.profile)publish(draft)
@@ -1608,7 +1645,7 @@ export async function openStudio({ll,door,city,cityId,mode,point,scale,viewport,
   const modal=el('creatorMap')
   if(!modal)return
   release()
-  if(!modal.open)modal.showModal()
+  if(!modal.open){modal.showModal();track('map')}
   el('globe').setAttribute('aria-expanded','true')
   el('expandMap').setAttribute('aria-expanded','true')
   hideFind()

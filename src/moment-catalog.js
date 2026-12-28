@@ -18,8 +18,9 @@ export const moments = {
 }
 export const cityForMoment = id => id?.startsWith('stockholm-') ? 'stockholm' : 'malmo'
 export const tokenPattern = /^[a-f0-9]{32}$/
-export const productionOrigin = 'https://malmo-junction.claynoodle64.chatgpt.site'
-export const buildId = 'push5.preview1'
+export const productionOrigin = 'https://playbasereality.com'
+export const isProduction = origin => origin===productionOrigin || origin==='https://malmo-junction.claynoodle64.chatgpt.site'
+export const buildId = 'creator-journeys-v1'
 // No production split is enabled. Raise to e.g. 50 for an approved experiment.
 // Bucket the existing random browser key, preserving the assignment on reload.
 const controlPercent = 0

@@ -31,7 +31,7 @@ const covers={}
 if(['wide','tall'].every(orientation=>existsSync('covers/'+orientation+'.webp'))){
  for(const shape of ['wide','tall'])covers[shape]=file('covers/'+shape+'.webp').toString('base64')
 }
-for(const f of ['index.html','game.js','style.css','three-license.txt','admin.html','admin.js','admin.css']){
+for(const f of ['index.html','game.js','style.css','three-license.txt','admin.html','admin.js','admin-insights.js','admin.css']){
  const mime={js:'text/javascript',html:'text/html',css:'text/css',txt:'text/plain'}[f.split('.').pop()]
  const body=file('dist/'+f,'utf8')
  assets['/'+f]=[mime,body,'"'+createHash('sha256').update(body).digest('hex')+'"']
@@ -150,7 +150,29 @@ atlas.kit.inspect=atlas.kit.inspect.replace('# STAMP RELEASE HERE','STAMP = '+JS
 // embed the production identifier, admin email or account records in a preview.
 const configured=existsSync('worker/owner.sha256')?file('worker/owner.sha256','utf8').trim():''
 const owner=preview&&configured?'preview:'+createHash('sha256').update('br-preview:'+configured).digest('hex'):configured
-const data={areas,assets,atlas,source,covers,owner}
+// Compiling every coordinate in the legacy area index as JS exhausted
+// the host's startup budget. Keep the ID dictionary and decode one JSON
+// value on first lookup. No area parsing is needed to play or log a visit.
+function areaTable(index){
+  return new Proxy(index,{
+    get(rows,id){
+      if(!Object.hasOwn(rows,id))return undefined
+      const row=rows[id]
+      return typeof row==='string'?(rows[id]=JSON.parse(row)):row
+    }
+  })
+}
+const packedAreas=Object.fromEntries(Object.entries(areas).map(([id,row])=>[id,JSON.stringify(row)]))
+const areaModule='export const areas=('+areaTable.toString()+')('+JSON.stringify(packedAreas)+');'
+const checkAreas=areaTable({...packedAreas})
+for(const id of Object.keys(areas)){
+  const decoded=checkAreas[id]
+  if(!Object.hasOwn(checkAreas,id)||JSON.stringify(decoded)!==packedAreas[id]||checkAreas[id]!==decoded)
+    throw Error('Legacy area encoding mismatch '+id)
+}
+if(checkAreas.__proto__!==undefined||checkAreas.constructor!==undefined)throw Error('Invalid area dictionary')
+console.log('PASS '+Object.keys(areas).length+' legacy areas checked with deferred geometry decoding')
+const data={assets,atlas,source,covers,owner}
 mkdirSync('dist/server',{recursive:true})
 mkdirSync('dist/.openai',{recursive:true})
 if(existsSync('.openai/hosting.json'))cpSync('.openai/hosting.json','dist/.openai/hosting.json')
@@ -165,5 +187,5 @@ if(preview&&process.env.BR_KEEP_TRIALS==='1'||driveLab){
 }
 await build({entryPoints:[driveLab?'tools/drive-lab/server.js':'worker/index.js'],outfile:'dist/server/index.js',bundle:true,minify:true,format:'esm',target:'es2022',plugins:[{name:'junction',setup(ctx){
  ctx.onResolve({filter:/generated\.js$/},()=>({path:'generated',namespace:'junction'}))
- ctx.onLoad({filter:/.*/,namespace:'junction'},()=>({contents:Object.entries(data).map(([k,v])=>'export const '+k+'='+JSON.stringify(v)).join(';')+stockRange}))
+ ctx.onLoad({filter:/.*/,namespace:'junction'},()=>({contents:areaModule+Object.entries(data).map(([k,v])=>'export const '+k+'='+JSON.stringify(v)).join(';')+stockRange}))
 }}]})

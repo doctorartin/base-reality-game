@@ -207,6 +207,10 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
         }
       }
     }
+    if(!alive&&partner){
+      if(['hug','brace','pause','decline'].includes(partner.action))act(partner,'')
+      partner=null;refused=mercy=player.combo=player.pry=false;verdict=0
+    }
     player.t += dt
     const t = player.t
     if(partner&&refused){

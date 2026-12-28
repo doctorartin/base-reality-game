@@ -1,10 +1,16 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V56 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V57 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V56 · Creator Expansion
+## Production V57 · Feedback and respawning
+
+Open **?** and choose **Give feedback** or **Request a feature**. Both options are also on the knockout screen. After a fall, choose **Respawn** to return, **Respawn in a different city** to open the map, or **Send this map to a friend**.
+
+The game measures milestones such as starting to play, sharing and downloading a kit. Detailed taps, controls and movement are optional. Change **Share gameplay details** in Help. Detailed activity is available for up to 30 days. It excludes typing, video and audio. Feedback goes to a separate inbox. Leave personal information out of messages.
+
+## Creator Expansion
 
 [Open World](https://playbasereality.com/?create=area) and choose a city. Mint names mark a playable centre. A yellow city may already have playable blocks. Tap its name to see what is open, adjust the area and download a kit for a centre, district or block. Compare the options in [Helsinki](https://playbasereality.com/?create=area&city=658225). A kit is free to download as a guest. Read [how to build and get credit](CONTRIBUTING.md#add-a-place).
 
