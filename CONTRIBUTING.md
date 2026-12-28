@@ -1,6 +1,8 @@
 # Contribute to Base Reality
 
-[Play](https://playbasereality.com/) · [V51 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+[Play](https://playbasereality.com/) · [V53 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+
+For pickup changes run `VERIFY_OPENING=1 node tools/verify-game.mjs` and `node tools/verify-gear.mjs`. Check the camera handoff between a pedestrian and a wallet, plus automatic collection with empty and full slots.
 
 ## Shared pedestrian pickups
 

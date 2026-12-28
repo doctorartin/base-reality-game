@@ -1,12 +1,16 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V51 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V53 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V51 · Street pickups and sidewalk detail
+## Production V53 · Independent camera
 
-Punching a pedestrian for the first time drops a wallet, equipment or a prop. Take or return the item by their feet. The special cash case and Tesla keys keep their own interactions. At the bend on Skeppsbron, the curb stones, setts and white line follow the outside of the fork.
+Hold forward with your left thumb and sweep the right thumb around to look back. Your legs keep running in the direction of travel while your shoulders and head turn. Raise the weapon or fire to line it up with the shot.
+
+## Walk-over pickups
+
+Walk over wallets, keys and loose equipment. Empty slots fill automatically. Point at an item to select it, even with a pedestrian in front of you. Tap Swap to replace gear. With a weapon aimed, Fire stays primary and the item appears as the second action.
 
 ## First walk and Tesla recovery
 

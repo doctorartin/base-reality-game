@@ -10,12 +10,13 @@ const black=0x202732,dark=0x363f48,steel=0x62707d,rim=0xb3bebe,oak=0xab6d3e,birc
 // Local exit points for the shared hand pose. The ray is still selected
 // through the reticle. Only the visible emission follows the moving model.
 const tips={
-  pop:[0,.074,.142],burst:[0,.086,.59],shotgun:[0,.103,.649],
+  puff:[0,.075,.918],vista:[0,.086,.59],pop:[0,.074,.142],burst:[0,.086,.59],shotgun:[0,.103,.649],
   paintball:[0,.06,.275],bow:[.039,.0,.394],hose:[0,.037,.41],extinguisher:[.146,-.07,.417]
 }
 export function muzzle(player,item,out){
   if(!item||!player.festival?.active||player.heldArcade!==item.id)return null
   const {id,mesh}=item
+  if(id==='vista'&&player.aimZoom&&!player.g.visible)return null
   if(id==='minigun'){
     const angle=mesh.children[0].rotation.z
     out.set(.088*cos(angle),.045+.088*sin(angle),.806)

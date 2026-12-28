@@ -407,7 +407,7 @@ export function resetActor(p) {
   p.level = 0
   Object.assign(p, { action: '', t: 0, angry: false, staysDown:false, pacified:false, stride: 0, pace: 0, hit: false })
   if(p.festival){
-    p.heldArcade=null
+    p.heldArcade=p.weaponAim=null
     p.aimZoom=p.pulse=0
   }
   p.studyBlend=0
@@ -424,12 +424,28 @@ const ease = (t) => T.MathUtils.smoothstep(t, 0, 1)
 // illustrated palm location. No target, camera or world queries in this pose.
 const downAxis=new T.Vector3(0,-1,0),reach=new T.Vector3(),bend=new T.Vector3()
 const forearm=new T.Vector3(),inverseArm=new T.Quaternion()
-function support({arm,elbow,s},anchor,compact,wide){
-  if(s<0)reach.set(-.03,-.052,-.073)
+// Palm centres in the same +Z models used on the street and at the shop.
+// The bow's rear hand draws the string, the forward hand wraps the riser.
+const grips={
+  bow:[[.025,0,-.335],[0,-.027,0]],
+  minigun:[[-.111,-.098,-.2],[0,.273,-.01]],
+  hose:[[-.077,-.108,-.075],[0,.012,.188]],
+  extinguisher:[[0,.067,-.079],[.146,-.071,.254]],
+  shotgun:[[0,-.064,-.09],[0,.022,.18]],
+  puff:[[0,-.066,-.08],[0,-.031,.19]],
+  paintball:[[-.02,-.05,-.043],[.028,-.057,-.016]],
+}
+function gripVector({arm,s},anchor,compact,wide,palms){
+  if(palms)reach.fromArray(palms[s<0?0:1])
+  else if(s<0)reach.set(-.03,-.052,-.073)
   else if(compact)reach.set(.028,-.064,-.048)
   else reach.set(.02,wide ? -.031 : -.007,wide ? .184 : .148)
   reach.multiplyScalar(.92).applyQuaternion(anchor.quaternion)
     .add(anchor.position).sub(arm.position)
+}
+function support(limb,anchor,compact,wide,palms){
+  const {arm,elbow,s}=limb
+  gripVector(limb,anchor,compact,wide,palms)
   const upper=-elbow.position.y,palm=.312
   const distance=clamp(reach.length(),.05,upper+palm-.002)
   reach.normalize()
@@ -443,7 +459,91 @@ function support({arm,elbow,s},anchor,compact,wide){
   elbow.quaternion.setFromUnitVectors(downAxis,forearm.applyQuaternion(inverseArm))
 }
 
-function festivalPose(p,step){
+const rotation=new T.Euler(0,0,0,'YXZ'),untwist=new T.Quaternion()
+const wrap=a=>Math.atan2(sin(a),cos(a))
+
+// Keep the original running stride. Even in sights (where the interaction
+// heading follows the view), only displacement can turn the running base.
+function weaponStance(p,step,dt,beat){
+  const {weaponAim:aim,festival:anchor,body,trunk}=p
+  if(!anchor.tracking||Math.abs(p.x-anchor.lastX)>2||Math.abs(p.z-anchor.lastZ)>2){
+    anchor.travel=p.angle
+    anchor.turn=anchor.look=anchor.side=0
+    anchor.tracking=true
+  }
+  anchor.lastX=p.x
+  anchor.lastZ=p.z
+  if(aim.moving!==false)
+    anchor.travel+=wrap(aim.moveYaw-anchor.travel)*Math.min(1,dt*15)
+  p.g.rotation.y=anchor.travel
+  anchor.raise=aim.sighted||aim.firing?1:(anchor.raise||0)*Math.exp(-10*dt)
+
+  // A narrow overlap at the back keeps small stick corrections from
+  // swapping shoulders. Cross through neutral, never twist through the back.
+  const delta=wrap(aim.yaw-anchor.travel)
+  if(!anchor.side||Math.abs(delta)<3.05)anchor.side=Math.sign(delta)
+  const bearing=anchor.side*Math.abs(delta)
+  const goal=clamp(bearing*.68,-1.84,1.84)
+  anchor.turn+=clamp(goal-anchor.turn,-16*dt,16*dt)
+  const glance=clamp(bearing-goal,-1.08,1.08)
+  anchor.look+=clamp(glance-anchor.look,-12*dt,12*dt)
+
+  // A small pelvic turn carries the waist. Cancel it at the hip sockets
+  // so the existing knee, foot and stride animation still faces travel.
+  body.rotation.y=.19*anchor.turn
+  untwist.setFromEuler(rotation.set(0,-body.rotation.y,0))
+  for(const {hip} of p.limbs)hip.quaternion.premultiply(untwist)
+  const lean=.045+p.pace*.073+clamp(.42*aim.pitch,-.61,.58)-.035*beat
+  trunk.quaternion.setFromEuler(rotation.set(lean,.81*anchor.turn+.035*step,.024*step,'YXZ'))
+}
+
+const local=new T.Matrix4(),axis=new T.Vector3(),right=new T.Vector3(),up=new T.Vector3()
+// Called again after late shot selection and secondary poses. Transform the
+// firing axis through the full scaled rig. Adding Euler angles would leave a
+// pitch error on the traveller and a sideways error during a running lean.
+export function alignWeapon(p){
+  const {festival:anchor,weaponAim:aim,heldArcade:id,trunk}=p
+  if(!anchor?.active||!anchor.tracking||!aim)return
+  const compact=id==='pop'||id==='paintball',bow=id==='bow',wide=id==='puff'
+  const rotary=id==='minigun',spray=id==='hose'||id==='extinguisher'
+  const raise=aim.sighted||aim.firing?1:anchor.raise
+  anchor.lowered=(1-raise)*.14
+  // Let the lowered weapon travel with the chest during a free orbit.
+  // Sighted and firing shots always use the exact resolved world bearing.
+  const chest=anchor.travel+anchor.turn
+  const yaw=aim.yaw-(1-raise)*wrap(aim.yaw-chest)
+  const pitch=aim.pitch+anchor.lowered
+  trunk.updateWorldMatrix(true,false)
+  local.copy(trunk.matrixWorld).invert()
+  axis.set(sin(yaw)*cos(pitch),-sin(pitch),cos(yaw)*cos(pitch)).transformDirection(local)
+  right.set(cos(yaw),0,-sin(yaw)).transformDirection(local)
+  up.crossVectors(axis,right).normalize()
+  right.crossVectors(up,axis)
+  anchor.quaternion.setFromRotationMatrix(local.makeBasis(right,up,axis))
+  if(bow)anchor.rotateZ(.18+.58*Math.abs(sin(pitch))-.11*anchor.beat)
+
+  // Pivot about the shoulder. Keep recoil along the barrel, so the visible
+  // axis still agrees with the shot at the peak of a burst.
+  const x=compact?-.076:wide?-.195:bow?-.061:rotary?-.108:-.143
+  const height=wide?.451:rotary?.197:spray?.324:bow?.5:id==='pop'?.495:.414
+  const extension=compact?.505:wide?.296:rotary?.416:spray?.309:bow?.548:.415
+  anchor.position.set(x,height-(1-raise)*.074+anchor.bob,0)
+    .addScaledVector(axis,extension-.027*anchor.beat)
+  anchor.position.z=Math.max(anchor.position.z,wide?.177:bow?.36:rotary?.34:.24)
+  // At steep angles, pull the whole item towards the limiting shoulder
+  // before solving either elbow. The hands stay on the grips without
+  // stretching a sleeve or steering the barrel away from the target.
+  for(const limb of p.limbs){
+    gripVector(limb,anchor,compact,wide,grips[id])
+    const length=reach.length(),limit=.305-limb.elbow.position.y
+    if(length>limit)anchor.position.addScaledVector(reach,limit/length-1)
+  }
+  // Keep the muzzle outside the silhouette during the shoulder crossover.
+  if(axis.z<0)anchor.position.x=Math.min(anchor.position.x,.32*axis.z)
+  for(const limb of p.limbs)support(limb,anchor,compact,wide,grips[id])
+}
+
+function festivalPose(p,step,dt){
   const anchor=p.festival,id=p.heldArcade,compact=id==='pop'||id==='paintball'
   const wide=id==='puff'||id==='minigun',bow=id==='bow',spray=id==='hose'||id==='extinguisher'
   const close=ease(p.aimZoom||0)
@@ -451,6 +551,13 @@ function festivalPose(p,step){
   const kick=id==='shotgun'?1.7:bow?.58:id==='minigun'?.32:spray?.15:1
   const beat=kick*ease(elapsed/.075)*(1-ease((elapsed-.075)/.245))
   const bob=.012*step+.004*sin(p.t*2)
+  if(p.weaponAim){
+    anchor.beat=beat
+    anchor.bob=bob
+    weaponStance(p,step,dt,beat)
+    alignWeapon(p)
+    return
+  }
   // A brief, shared lift and soft return. Walking continues underneath.
   p.trunk.rotation.y*=.36
   p.trunk.rotation.x-=.045*beat
@@ -471,13 +578,20 @@ export function advanceGait(p){
   p.studyClock=p.t
   p.studyBlend=blend(p.studyBlend,studyWeight(p.pace),1-Math.exp(-ds/.083))
 }
-export function pose(p) {
+export function pose(p,dt=1/60) {
   if(p.nwPose)clearPose(p)
   const { g, body, trunk, limbs, t, action: a } = p
   const kneel=a==='plead'?ease(t/.23)*(1-ease((t-1.42)/.30)):0
   const hug = a === 'hug' ? ease(t / 0.45) * ease((1.85 - t) / 0.44) : 0
   const festival=!!p.festival && (!a || a==='strike') && !!p.heldArcade
-  if(p.festival)p.festival.active=festival
+  if(p.festival){
+    if(p.festival.tracking)body.rotation.y=0
+    p.festival.active=festival
+    if(!festival||!p.weaponAim){
+      p.festival.tracking=false
+      p.festival.raise=0
+    }
+  }
   const punch = a === 'strike' && !festival ? ease((t - 0.12) / 0.15) * ease((0.58 - t) / 0.31) : 0
   const fall = a === 'fall' || a === 'down' ? ease((t - 0.18) / 0.57) * (a==='fall'?1-ease((t-1.84)/.76):1) : 0
   const flinch = a === 'fall' || a === 'ouch' ? sin(PI * clamp(t / 0.48, 0, 1)) : 0
@@ -574,7 +688,7 @@ export function pose(p) {
       elbow.rotation.x=-.19-.08*p.pace;elbow.rotation.z=-.064;
     }
   }
-  if(festival)festivalPose(p,step)
+  if(festival)festivalPose(p,step,dt)
   if(p.pry&&p.action==='strike'){
     const swing=sin(PI*clamp(t/.54,0,1))
     trunk.rotation.y=-.52+1.23*swing

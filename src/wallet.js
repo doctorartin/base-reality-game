@@ -62,7 +62,7 @@ export function wallet(enabled) {
     return !!(enabled&&!loan&&!time&&key&&(!slots[key]||validPoint(point)))
   }
   function ground(prop,{x,z,level=0}){
-    Object.assign(prop,{x,z,level,age:0,reveal:0,state:'ground'})
+    Object.assign(prop,{x,z,level,age:0,reveal:0,state:'ground',walkBlocked:true})
   }
   function equip(prop,point){
     if(!prop||!canEquip(prop.id,point))return false
@@ -73,7 +73,46 @@ export function wallet(enabled) {
     slots[key]=prop;active=key
     return true
   }
+  function commit(){
+    const picked=item,kind=pending,before=cash,point=dropSite
+    item=pending=dropSite=null
+    if(kind==='token'){
+      collected=true
+      if(guard?.('token',kind)===false)return true
+      cash++
+      return changed(kind,before,0,'token')
+    }
+    if(picked.state!=='ground')return false
+    const first=!picked.claimed
+    if(kind==='return'){
+      picked.state='returned'
+      karma++
+    }else{
+      const found=picked.find||picked.claimed
+      if(!picked.supply&&picked.id!=='wallet'){
+        const site=landing&&slots[slotOf(picked.id)]?landing(picked):point
+        if(!equip(picked,site))return false
+      }else{
+        const amount=picked.id==='coins'?15:picked.id==='wallet'?5:0
+        if(amount&&guard?.(sourceOf(picked),kind)!==false)cash+=amount
+        picked.state='taken';picked.claimed=true
+      }
+      if(!found)karma--
+    }
+    if(kind==='claim'&&picked.supply&&before===cash)return true
+    return changed(kind,before,0,picked,first)
+  }
   return {
+    replaces(prop){return !!slots[slotOf(prop.id)]},
+    walkOver(prop){
+      if(!prop||prop.walkBlocked||loan||this.replaces(prop)||!this.start('claim',prop))return false
+      // Resolve through the normal receipt and inventory path without a crouch.
+      const held=active
+      time=0
+      const ok=commit()
+      if(held)active=held
+      return ok
+    },
     reset,save,restore,canEquip,
     onChange(fn){change=fn},
     claimGuard(fn){guard=fn},
@@ -155,33 +194,7 @@ export function wallet(enabled) {
       if(!time)return false
       time=Math.max(0,time-dt)
       if(time)return false
-      const picked=item,kind=pending,before=cash,point=dropSite
-      item=pending=dropSite=null
-      if(kind==='token'){
-        collected=true
-        if(guard?.('token',kind)===false)return true
-        cash++
-        return changed(kind,before,0,'token')
-      }
-      if(picked.state!=='ground')return false
-      const first=!picked.claimed
-      if(kind==='return'){
-        picked.state='returned'
-        karma++
-      }else{
-        const found=picked.find||picked.claimed
-        if(!picked.supply&&picked.id!=='wallet'){
-          const site=landing&&slots[slotOf(picked.id)]?landing(picked):point
-          if(!equip(picked,site))return false
-        }else{
-          const amount=picked.id==='coins'?15:picked.id==='wallet'?5:0
-          if(amount&&guard?.(sourceOf(picked),kind)!==false)cash+=amount
-          picked.state='taken';picked.claimed=true
-        }
-        if(!found)karma--
-      }
-      if(kind==='claim'&&picked.supply&&before===cash)return true
-      return changed(kind,before,0,picked,first)
+      return commit()
     }
   }
 }

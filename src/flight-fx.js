@@ -50,21 +50,28 @@ export function flightFX(scene,arrive){
  let event=null,time=0,duration=0
  group.visible=false
  return {
-  launch(player,to,subject){
+  launch(player,to,subject,muzzle){
    const yaw=Math.atan2(to.x-player.x,to.z-player.z)
    start.set(player.x+.29*Math.cos(yaw)+.64*Math.sin(yaw),(player.level||0)+1.28,player.z-.29*Math.sin(yaw)+.64*Math.cos(yaw))
    end.copy(to)
+   // Keep the original flight clock even if a close wall is already
+   // inside the visible barrel. Never animate a reverse flight.
    duration=uniforms.duration.value=Math.min(1.36,.24+start.distanceTo(end)*.009)
-   event={subject};uniforms.age.value=time=0
+   if(muzzle)start.copy(muzzle)
+   const aim=player.weaponAim
+   const blocked=aim&&muzzle&&((end.x-start.x)*Math.sin(aim.yaw)+(end.z-start.z)*Math.cos(aim.yaw))*
+     Math.cos(aim.pitch)-(end.y-start.y)*Math.sin(aim.pitch)<=0
+   if(blocked)start.copy(end)
+   event={subject,blocked};uniforms.age.value=time=0
    tip.position.copy(start);tip.lookAt(end)
-   tip.visible=group.visible=true
+   tip.visible=group.visible=!blocked
   },
   update(dt,street){
    blast.update(dt,street)
    if(!event)return
    time+=dt;uniforms.age.value=time
-   group.visible=street
-   tip.visible=time<duration
+   group.visible=street&&!event.blocked
+   tip.visible=!event.blocked&&time<duration
    tip.position.lerpVectors(start,end,Math.min(1,time/duration))
    if(!event.done&&time>=duration){
     event.done=true

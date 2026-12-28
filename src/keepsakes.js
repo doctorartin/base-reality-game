@@ -342,7 +342,7 @@ export function keepsakes(scene,player,balance,people,boxes,walkable=()=>true,pa
       item.mesh.visible=false
       scene.add(item.mesh)
       if(item.find)Object.assign(item,item.home)
-      Object.assign(item,{state:item.market?'stock':item.find?'ground':'owned',claimed:false,age:2,reveal:0})
+      Object.assign(item,{state:item.market?'stock':item.find?'ground':'owned',claimed:false,walkBlocked:false,age:2,reveal:0})
     }
   }
   function drop(owner,held,punch=false){
@@ -372,18 +372,33 @@ export function keepsakes(scene,player,balance,people,boxes,walkable=()=>true,pa
     }
     if(punch)return land(player.x,player.z,player.level||0)
   }
-  function closest(project=()=>0,previous,precise=false){
+  function reachable(item){
+    return item.state==='ground'&&(!item.hatch||item.claimed)&&item.age>=.34&&
+      Math.abs((player.level??0)-item.level)<=1&&Math.hypot(player.x-item.x,player.z-item.z)<=3
+  }
+  function closest(project=()=>0){
     let best=null,score=Infinity
     for(const item of items){
-      // The hatch offers its own alternate until claimed. A dropped
-      // rifle competes with other loose items by the ordinary rules.
-      if(item.state!=='ground'||item.hatch&&!item.claimed||item.age<.34||Math.abs((player.level??0)-item.level)>1)continue
-      const d=Math.hypot(player.x-item.x,player.z-item.z)
-      if(d>(item.find?3:1.64))continue
-      const x=project(item)
-      if(x===null)continue
-      const value=precise?Math.abs(x)+.002*d:d*.28+Math.abs(x)-(previous===item?.13:0)
-      if(value<score){best=item;score=value}
+      if(!reachable(item))continue
+      const value=project(item)
+      if(Number.isFinite(value)&&value<score){best=item;score=value}
+    }
+    return best
+  }
+  // Sweep just the step the player actually took. A parked player, a warp
+  // and a drop at the player's feet must never trigger a pickup.
+  function crossed(x,z,clear,hatch){
+    const dx=player.x-x,dz=player.z-z,length=dx*dx+dz*dz
+    if(length<1e-8||length>1)return null
+    let best=null,score=.68**2
+    for(const item of items){
+      if(item.state!=='ground'||item.age<.34||item.walkBlocked||
+        Math.abs((player.level??0)-item.level)>.45||item.hatch&&!item.claimed&&item!==hatch)continue
+      const u=item.x-x,v=item.z-z
+      if(Math.abs(u)>1.7||Math.abs(v)>1.7)continue
+      const t=Math.max(0,Math.min(1,(u*dx+v*dz)/length))
+      const d=(u-t*dx)**2+(v-t*dz)**2
+      if(d<score&&!balance.replaces(item)&&clear(item)){best=item;score=d}
     }
     return best
   }
@@ -415,6 +430,7 @@ export function keepsakes(scene,player,balance,people,boxes,walkable=()=>true,pa
         Math.hypot(player.x-x,player.z-z)>90)){
         discard(item);continue
       }
+      if(item.walkBlocked&&Math.hypot(x-player.x,z-player.z)>1.15)item.walkBlocked=false
       if(item.state==='flight')continue // owned by the throw simulation
       const carried=item===balance.equipment||item===balance.small||item===balance.big&&!balance.loan
       const held=carried&&item===balance.equipment&&carry&&!['hug','plead'].includes(player.action)
@@ -483,5 +499,5 @@ export function keepsakes(scene,player,balance,people,boxes,walkable=()=>true,pa
       burst.scale.setScalar(1+(.26-time)*4)
     }
   }
-  return {make,discard,place,branch,leaves,items,marketItem,drop,update,closest,reset}
+  return {make,discard,place,branch,leaves,items,marketItem,drop,update,closest,reachable,crossed,reset}
 }

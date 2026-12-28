@@ -73,7 +73,7 @@ import { bridgeDive, walkingBoxes, moveOutside, swimWalls, swimLevel, fallingPos
 import { PlayerLook } from './head.js'
 import { visit, measure, reporting } from './playtest.js'
 import { FrameSample } from './sample.js'
-import { actor, pose } from './people.js'
+import { actor, pose, alignWeapon } from './people.js'
 import { keepsakes } from './keepsakes.js'
 import { advance, dist, social, orbit, interactionView, reach, arcadeReach, vistaReach, clearTag, unobstructed } from './motion.js'
 import {controls,guardNavigation} from './controls.js'
@@ -541,7 +541,19 @@ async function start() {
   const nearRig=shoulderRig(),streetRigView=streetRig()
   const homes=walkIns(outside,player,key=>key===slot||layouts.has(key)||!!created.roomKey(key))
   const hatchGear=roofPickups({props,player,balance,blocked:hook.blocked,visible:homes.visible})
-  const takeSniper=action('take','Equip sniper')
+  const sniper=action('take','Equip sniper'),swapSniper=action('take','Swap for sniper')
+  let sightPickup=null
+  function takeAction(p){
+    if(p.hatch)return balance.replaces(p)?swapSniper:sniper
+    const label=p.id==='wallet'?'Take wallet':p.supply?'Collect '+p.label:
+      (balance.replaces(p)?'Swap for ':'Equip ')+p.label
+    return action('take',label,p.find||p.claimed?0:-1)
+  }
+  function takeLoose(item){
+    if(!props.reachable(item)||!Number.isFinite(dropX(item)))return
+    if(balance.start('claim',item)){pickup=false;sightPickup=null;release()}
+    else notify('Make room to swap equipment',1100)
+  }
   let pointedRifle=false
   outside.buildings=homes.hits
   outside.surfaceFeedback=edit=>{
@@ -630,6 +642,69 @@ async function start() {
       }
     }
   })
+  // The reticle resolves gameplay. The visible shoulder and barrel then
+  // converge on that exact world point, including off-centre taps.
+  const stance={yaw:0,pitch:0,moveYaw:0,sighted:false,firing:false}
+  const shotPose={item:null,pan:0,tilt:0,left:0}
+  const aimAxis=new T.Vector3(),barrel=new T.Vector3()
+  function trackWeapon(dt,dx,dz){
+    const equipped=player.heldArcade
+    if(!equipped||!hp||opening||zoomed||trip||gesture.active||dodge.rolling||
+       vault.active||drains.moving||lowerStep.active||falling||hook.moving||
+       player.action&&player.action!=='strike'){
+      player.weaponAim=null
+      shotPose.left=0
+      return
+    }
+    player.weaponAim=stance
+    stance.moving=dx*dx+dz*dz>1e-8
+    stance.moveYaw=stance.moving?Math.atan2(dx,dz):player.angle
+    stance.sighted=!!lens
+    if(shotPose.item!==balance.equipment)shotPose.left=0
+    const weight=T.MathUtils.smoothstep(shotPose.left,0,.16)
+    // Blend in camera space. Rewrapping an absolute shot bearing while
+    // dragging past its antipode would reverse the shoulders in one frame.
+    stance.yaw=displayYaw+Math.PI+weight*shotPose.pan
+    stance.pitch=clamp(pitch+weight*shotPose.tilt,-Math.PI/2,Math.PI/2)
+    stance.firing=gear.firing||shotPose.left>.08
+    shotPose.left=Math.max(0,shotPose.left-dt)
+  }
+  outside.gearFX.pointAt=(id,to,ray)=>{
+    if(!to||balance.equipped!==id)return
+    const dx=to.x-player.x,dy=to.y-(player.level||0)-1.32,dz=to.z-player.z
+    aimAxis.set(dx,dy,dz)
+    // An obstruction between the trailing camera and the shoulder must
+    // never turn a shot back through the avatar.
+    if(ray&&aimAxis.dot(ray)<=.12)aimAxis.copy(ray)
+    if(aimAxis.lengthSq()<1e-8)return
+    aimAxis.normalize()
+    stance.yaw=Math.hypot(aimAxis.x,aimAxis.z)<.001?displayYaw+Math.PI:Math.atan2(aimAxis.x,aimAxis.z)
+    stance.pitch=-Math.asin(clamp(aimAxis.y,-1,1))
+    stance.firing=true
+    if(player.weaponAim&&player.heldArcade===id){
+      // A shot can arrive between animation frames or during an automatic
+      // burst. Update the rig before the effect samples its muzzle.
+      pose(player,0)
+      const muzzle=outside.gearFX.muzzle(id)
+      if(muzzle){
+        barrel.subVectors(to,muzzle)
+        const ahead=barrel.dot(aimAxis)
+        if(ahead>.06){
+          // Correct the lateral shoulder offset without oversteering
+          // when the target is very close to the tip.
+          barrel.addScaledVector(aimAxis,.9).normalize()
+          if(Math.hypot(barrel.x,barrel.z)>.001)stance.yaw=Math.atan2(barrel.x,barrel.z)
+          stance.pitch=-Math.asin(clamp(barrel.y,-1,1))
+          alignWeapon(player)
+        }
+      }
+    }
+    shotPose.item=balance.equipment
+    const offset=stance.yaw-displayYaw-Math.PI
+    shotPose.pan=Math.atan2(Math.sin(offset),Math.cos(offset))
+    shotPose.tilt=stance.pitch-pitch
+    shotPose.left=.28
+  }
   let doorway,editing
   let room,
     inside = false,
@@ -763,8 +838,8 @@ async function start() {
     }
     if(vendors.focus)return vendors.focus.menu
     if(gear.moving||homes.inside?.live.car?.exitPath)return null
-    if(pointedRifle)return choice(pickup,takeSniper,homeAction?action('roomUse',homeAction.label):null)
-    if(!inside&&(!zoomed||balance.equipped==='grapple')&&!opening&&overview<.32&&!player.swimming){
+    if(pointedRifle)return choice(pickup,takeAction(pickup),homeAction?action('roomUse',homeAction.label):null)
+    if(!pickup&&!inside&&(!zoomed||balance.equipped==='grapple')&&!opening&&overview<.32&&!player.swimming){
       const free=!pickup&&!creatorTarget&&!tourTarget&&!stallTarget&&!board&&!doorway&&!homeAction&&
         !routeFocus&&!pipe&&!pet&&!pane&&!artFocus
       const gearMenu=gear.menu({target:gearTarget,near,street:selectedProp,board,free,drop:canDrop()&&!lens})
@@ -772,7 +847,7 @@ async function start() {
     }
     if(homeAction){
       const f=homeAction
-      if(pickup&&pickup===hatchGear.item)return choice(pickup,action('roomUse',f.label),takeSniper)
+      if(pickup&&pickup===hatchGear.item)return choice(pickup,action('roomUse',f.label),takeAction(pickup))
       if(balance.equipped==='vista'&&playful===freePulse&&f.target===homes.inside?.live.hatch)
         return choice(f.target,action('fire','Fire'),action('roomUse',f.label))
       return choice(f.target,action('roomUse',f.label==='Open door'&&balance.equipped==='crowbar'?'Pry door':f.label),f.alternate?action('roomOther',f.alternate):null)
@@ -818,9 +893,7 @@ async function start() {
       const p=pickup
       if(p.shrub&&!p.claimed)return choice(p,action('search',p.bin?'Search bin':'Search leaves'),
         p.bin&&dist(player,p.container)<=2.39?action('gear:tipBin','Push bin'):null)
-      const take=action('take',p.id==='wallet'?'Take wallet':p.supply?'Collect '+p.label:'Equip '+p.label,p.find||p.claimed?0:-1)
-      if(p.hatch)return choice(p,takeSniper,high&&high===sitePlan&&dist(player,high)<1.12?action('return','Return to lobby'):null)
-      return choice(p,take,p.find?null:action('give','Return',1))
+      return choice(p,takeAction(p),p.hatch&&high&&high===sitePlan&&dist(player,high)<1.12?action('return','Return to lobby'):null)
     }
     if(board?.tesla&&board.locked)return choice(board,action('tryDoor','Try door'),null,'Tesla · Locked')
     if(board?.tesla)return choice(board,action('board','Drive Tesla'),null,'Roadster · Impact flip')
@@ -896,17 +969,17 @@ async function start() {
     aim=p&&!lens&&!zoomed&&(!inside||created.current)&&!player.rooftop&&!vehicle.active?
       {x:2*p.x/innerWidth-1,y:1-2*p.y/innerHeight,until:p.mouse?Infinity:performance.now()+620}:null
     if(press){
-      if(aim&&!balance.equipped&&!p.secondary&&!games.active&&!player.action&&!gesture.active){
-        p.flag=markers.flag(p.x,p.y,camera)
-        if(p.flag){p.direct=true;aim=null;return}
-      }
       // A deliberate tap high above a nearby entrance must not be pulled
       // down to the automatic Open action. Keep explicit door/prop hits.
       if(aim&&ranged(balance.equipped))aim.building=shotDirection(p)
       targets(0)
+      if(aim&&!(pointed&&(pickup||gearTarget))&&!balance.equipped&&!p.secondary&&!games.active&&!player.action&&!gesture.active){
+        p.flag=markers.flag(p.x,p.y,camera)
+        if(p.flag){p.direct=true;aim=null;return}
+      }
       // Tapping the thumb zone keeps the facing target. A direct touch on
       // another eligible object explicitly selects that object.
-      if(!p.secondary&&canCycle()&&onAvatar(player,camera,p.x,p.y,innerWidth,innerHeight,
+      if(!(pointed&&pickup)&&!p.secondary&&canCycle()&&onAvatar(player,camera,p.x,p.y,innerWidth,innerHeight,
         gearTarget?.mesh||board?.mesh||near?.body||pickup?.mesh||artFocus)){
         p.avatar=p.direct=true;aim=null;return
       }
@@ -921,7 +994,7 @@ async function start() {
     order=null;lens=0;health.discover('dodge');journey.action('dodge');sound.play('roll');return true
   }
   const input = controls(canvas, {
-    immediate:()=>!!lens&&(playful===freePulse||automatic(balance.equipped)),
+    immediate:()=>!!lens&&!sightPickup&&(playful===freePulse||automatic(balance.equipped)),
     cue,
     driving:()=>vehicle.active||!!rail?.driving,
     driveTask:()=>interaction?.primary?.id==='hoist'?interaction:null,
@@ -991,9 +1064,10 @@ async function start() {
         return
       }
       if(id==='cycleGear')return cycleGear()
+      if(id==='take'&&sightPickup)return takeLoose(sightPickup)
       if(id.startsWith('gear:')){
         const target=point?.choice?.target||interaction?.target
-        if(gear.act(id,target,point)){
+        if(gear.act(id,sightPickup&&target===sightPickup?balance.equipment:target,point)){
           if(id==='gear:hook'){
             journey.action('grapple')
             if(gear.rappelling){
@@ -1198,10 +1272,8 @@ async function start() {
           release()
           order={search:pickup,left:2.2,probe:{w:.64,d:.64}}
           return
-        }else if(props.closest(dropX,pickup)!==pickup)return
-        if(balance.start(id==='give'?'return':'claim',pickup)){pickup=false;release()}
-        else notify('Make room to swap equipment',1100)
-        return
+        }
+        return takeLoose(pickup)
       }
       if(board){
         const guest=board.pilot?.guest
@@ -1866,7 +1938,10 @@ async function start() {
     }
     if (!reactions.start(near, hug, balance.equipped==='vista'?'vista':ranged(balance.equipped)?'pop':balance.equipped))
       return visit.action(hug, outside.people.some((p) => p.angry) ? 'chase' : 'no_target')
-    if(!hug&&ranged(balance.equipped))player.pulse=.32
+    if(!hug&&ranged(balance.equipped)){
+      outside.gearFX.pointAt(balance.equipped,{x:near.x,y:(near.level||0)+1.2,z:near.z})
+      player.pulse=.32
+    }
     visit.action(hug)
     if(hug||!ranged(balance.equipped))release()
   }
@@ -2081,7 +2156,9 @@ async function start() {
     pitch+=(.11-pitch)*(1-Math.exp(-dt*5))
     return true
   }
+  let walkingStep=false
   function move(dt) {
+    walkingStep=false
     dodge.tick(dt)
     if(gear.moving){vehicle.idle(dt);gear.pull(dt);return}
     if(dodge.rolling&&hp){
@@ -2239,6 +2316,7 @@ async function start() {
           advance(player,ux,uz,[],dt/count)
         }
       }
+      walkingStep=true
       cue.walkedStep(beforeX,beforeZ,player,stepX,stepZ)
       jam=!high.platform&&Math.hypot(stepX,stepZ)>.01&&Math.hypot(player.x-beforeX,player.z-beforeZ)<.003?jam+dt:0
       if(jam>.34){
@@ -2394,6 +2472,7 @@ async function start() {
       !player.action&&!player.swimming&&overview<.1&&(inside||!outside.people.some(p=>p.angry))))return
     if(!inside&&(homes.inside||stockActive||created.added)){
       advance(player,dx,dz,collisions,dt,streetClear)
+      walkingStep=true
       cue.walkedStep(x,z,player,dx,dz)
       if(visit.enabled)visit.step(x,z,player.x,player.z)
       player.reverse=false
@@ -2414,6 +2493,7 @@ async function start() {
       if(v&&blocked(x+u,z+v))v=0
     }
     step(player,u,v,collisions,dt,streetClear)
+    walkingStep=true
     cue.walkedStep(x,z,player,u,v)
     if (!inside && visit.enabled) visit.step(x, z, player.x, player.z)
     player.reverse = false
@@ -2489,6 +2569,12 @@ async function start() {
     }
     return a
   }
+  function canCollect(item){
+    if(homes.inside)return homes.visible(item)
+    if(!clearTag(player,item,outside.boxes))return false
+    const y=(item.level||0)+.16
+    return player.rooftop||(stockActive?north.sight(player,item,y):!malmo||malmo.nav.sight(player,item,y))
+  }
   const dropX=item=>homes.inside||player.rooftop?
     homes.visible(item)?centre(item,item.level+(item.find?.52:.12),.24):null:
     offset(item,item.level+(item.find?.52:.12),.14)
@@ -2505,6 +2591,17 @@ async function start() {
     }
     return offset(m,m.bike&&m.dock ? .94 : .81,.36,m)
   }
+  // Test only nearby eligible meshes. Cone ranking alone can miss a wallet
+  // under the reticle when an upright person fills the same screen column.
+  const itemRay=new T.Raycaster(),screenCentre=new T.Vector2(),itemHits=[]
+  function rayHit(mesh){
+    if(!mesh?.visible)return Infinity
+    mesh.updateWorldMatrix(true,false)
+    itemHits.length=0
+    itemRay.intersectObject(mesh,false,itemHits)
+    return itemHits[0]?.distance??Infinity
+  }
+  const lastView=new T.Quaternion(),angles=new WeakMap()
   let threatOutline
   function targets(dt) {
     pointed=false
@@ -2519,6 +2616,33 @@ async function start() {
     tourTarget=null;stallTarget=false;creatorTarget=null;gearTarget=null
     const choicePlace=created.current&&ground&&!vehicle.active&&!gesture.active&&!balance.equipped&&!trip&&!high&&!seat.active&&!zoomed&&!lens&&!chasing&&created.current.focus(player,camera,displayYaw,aim)
     const previous=near,lastPickup=pickup
+    const turning=!aim&&1-Math.abs(lastView.dot(camera.quaternion))>1e-8
+    lastView.copy(camera.quaternion)
+    // Equal scoring for people and equipment. Lead a deliberate camera
+    // turn slightly, then keep a tiny dead band when the view is still.
+    function intent(target,angle){
+      if(!Number.isFinite(angle))return Infinity
+      const prior=angles.get(target)
+      if(!aim)angles.set(target,angle)
+      const lead=turning&&prior!=null?clamp((angle-prior)*1.5,-.016,.016):0
+      return angle+.0015*dist(player,target)+lead-
+        (!turning&&!aim&&(target===previous||target===lastPickup)?.004:0)
+    }
+    let direct=null,hitDistance=Infinity,looseScore=Infinity
+    const eligibleItem=available&&!order&&!zoomed&&!gear.occupied&&!gear.firing&&(ground||hall||aloft)
+    if(eligibleItem)itemRay.setFromCamera(aim||screenCentre,camera)
+    const candidate=eligibleItem&&props?.closest(item=>{
+      const a=dropX(item)
+      if(!Number.isFinite(a))return null
+      const hit=rayHit(item.mesh)
+      if(hit<hitDistance){direct=item;hitDistance=hit}
+      const score=intent(item,a)
+      looseScore=Math.min(looseScore,score)
+      return score
+    })
+    const loose=!lens&&candidate
+    const portable=eligibleItem&&!lens&&(ground||hall)&&gear.select(centre,aim)
+    const directGear=portable?.b?.cargo&&rayHit(portable.b.mesh)<hitDistance
     const escaping=encounter?.active&&chasing&&ground&&available&&!zoomed&&!lens&&!order
     const fine=ground&&available&&(!chasing||escaping&&!!aim)&&!zoomed&&!lens&&!order
     const focusedDoor=d=>centre(d,d.sill+d.height*.5,d.height*.48)
@@ -2553,7 +2677,6 @@ async function start() {
       const hit=streetFX.focus(camera,true,aim)
       const prop=tour?tour.poleTarget(hit,centre,aim):hit,b=prop?.object
       const art=artActions.select(outside.scene,camera,player,pavements,true,aim)
-      const loose=props?.closest(dropX,lastPickup,true)
       const plant=props?.leaves?.focus(leafView,lastPickup)
       const windowPick=!ranged(balance.equipped)&&glass.focus(camera,balance.equipped,aim)
       // A distant Roadster cannot win while aiming at a guest or post.
@@ -2566,13 +2689,12 @@ async function start() {
       function offer(key,angle){
         if(Number.isFinite(angle))candidates.push({key,angle})
       }
-      const portable=gear.select(centre,aim)
       if(portable)offer('gear',portable.angle)
       if(choicePlace)offer('creator',centre(choicePlace,choicePlace.y,.54))
       const local=tour&&!balance.equipped&&!inspect?tour.select(offset,camera,aim):null
       if(local)offer('opening',local.score)
       if(!stockActive&&!inspect&&stall)offer('stall',stall.select(centre,aim,displayYaw))
-      if(loose)offer('loose',dropX(loose))
+      if(loose)offer('loose',looseScore)
       if(plant)offer('plant',plant.score)
       if(windowPick)offer('pane',centre(windowPick.mid,windowPick.mid.y,.52))
       if(!dogDown&&dog?.visible&&dist(player,dog.position)<(ranged(balance.equipped)?arcadeReach:2.33))
@@ -2581,7 +2703,7 @@ async function start() {
       if(hitDoor&&(hitDoor===doorway||previewDoor))offer('door',-1)
       else if(doorway)offer('door',focusedDoor(doorway))
       if(drain)offer('pipe',centre(drain))
-      if(near)offer('person',contactAngle(near))
+      if(near)offer('person',intent(near,contactAngle(near)))
       if(vehiclePick){
         const score=bikeOffset(vehiclePick)
         if(vehiclePick.tesla&&score!==null){
@@ -2632,14 +2754,11 @@ async function start() {
     else{
       if(ground&&available&&!canBuild&&!board&&!zoomed&&!near&&!ranged(balance.equipped))
         near=chooseContact(outside.people,player,previous,chasing,contactAngle,true,arcadeReach)
-      const loose=(ground||hall||aloft)&&!lens&&available&&!canBuild&&!board&&!zoomed&&props?.closest(dropX,pickup)
-      if(hall&&available&&!zoomed&&!lens&&!order&&!chasing){
-        const portable=gear.select(centre,aim)
-        if(portable&&portable.angle<(loose?dropX(loose):near?contactAngle(near):Infinity)){
-          gearTarget=portable.b;pointed=portable.angle<.066;near=null
-        }
+      const personScore=near?intent(near,contactAngle(near)):Infinity
+      if(hall&&!chasing&&portable&&portable.angle<Math.min(looseScore,personScore)){
+        gearTarget=portable.b;pointed=portable.angle<.066;near=null
       }
-      if(!gearTarget&&loose&&(!near||loose.id==='wallet'||loose.age<1.55||(dist(player,near)>=reach&&!ranged(balance.equipped))||Math.abs(dropX(loose))-.08-(pickup===loose?.16:0)<Math.abs(contactAngle(near)))){
+      if(!gearTarget&&!canBuild&&!board&&loose&&looseScore<personScore){
         near=null;pickup=loose
       }else pickup=false
       if(free&&!lens&&!order?.person&&!pickup){
@@ -2724,6 +2843,15 @@ async function start() {
         }else vehicle.choose(false)
       }
     }
+    // A real hit outranks pursuit, approach and vehicle suggestions. Keep
+    // weapon sight mode separate so pressing Fire never swaps equipment.
+    if(!lens&&(direct||directGear)){
+      pointed=true
+      pickup=directGear?false:direct
+      gearTarget=directGear?portable.b:null
+      near=board=pipe=pane=pet=playful=doorway=previewDoor=aimedArt=creatorTarget=tourTarget=stallTarget=null
+      vehicle.choose(false)
+    }
     const lift=liftAction()
     if(pendingLift&&pendingLift.here!==lift)cancelLiftTap()
     stockLift.hidden=!lift
@@ -2765,7 +2893,7 @@ async function start() {
     if(trip)hint=trip.mode==='stairs'?'Climbing the stairs…':trip.t<.53?'Boarding lift…':'Lift to the roof…'
     if(falling)hint='Falling…'
     camera.updateMatrixWorld()
-    artFocus=hall?null:fine?(pickup||pane||pet?null:aimedArt):!canBuild&&!near?.angry&&!lowerStep.active&&!gesture.active&&!pipe&&!vault.active&&!drains.moving&&!trip&&!lens&&!falling&&!hook.moving&&!vehicle.active&&!seat.active&&!balance.picking&&hp?artActions.select(inside?room.scene:outside.scene,camera,player,inside?boxes:pavements):null
+    artFocus=hall||pickup||directGear?null:fine?(pickup||pane||pet?null:aimedArt):!canBuild&&!near?.angry&&!lowerStep.active&&!gesture.active&&!pipe&&!vault.active&&!drains.moving&&!trip&&!lens&&!falling&&!hook.moving&&!vehicle.active&&!seat.active&&!balance.picking&&hp?artActions.select(inside?room.scene:outside.scene,camera,player,inside?boxes:pavements):null
     if(escaping&&board)artFocus=null
     if(artFocus&&near&&!inside){
       const pos=artFocus.getWorldPosition(new T.Vector3())
@@ -2784,7 +2912,7 @@ async function start() {
         if(r<1.38&&(r<.6||-dx*Math.sin(yaw)-dz*Math.cos(yaw)>.42*r))routeFocus=lift?'lift':'stairs'
       }
       room.route(!!sitePlan,routeFocus)
-    }else if(!pipe&&high&&available&&!lens&&(!pickup||hook.top||Math.hypot(high.x-x,high.z-z)>1.12)&&hook.focus()){
+    }else if(!direct&&!pipe&&high&&available&&!lens&&(!pickup||hook.top||Math.hypot(high.x-x,high.z-z)>1.12)&&hook.focus()){
       routeFocus='hook'
     }else if(high&&!high.mantle&&!high.museum&&!high.drain&&!high.balcony&&!high.returnLine&&Math.abs(player.level-high.level)<.65&&!hook.top&&!hook.moving&&!falling&&!lens&&!pickup&&!balance.picking&&Math.hypot(high.x-x,high.z-z)<1.12&&(!balance.equipped||pitch>.56)){
       routeFocus='return'
@@ -2803,7 +2931,7 @@ async function start() {
     }
     if(hook.moving)hint=hook.down?'Returning to the roof…':'Grappling to the upper deck…'
     if(drains.moving)hint='Climbing the downpipe…'
-    selectedProp=streetTarget&&!artFocus&&!near&&!pipe&&!pane&&!pet&&!doorway&&!pickup&&!board?streetTarget:null
+    selectedProp=!directGear&&streetTarget&&!artFocus&&!near&&!pipe&&!pane&&!pet&&!doorway&&!pickup&&!board?streetTarget:null
     homeAction=null
     if(!gearTarget&&(ground||hall)&&available&&!order&&!lens&&!zoomed&&!creatorTarget&&!tourTarget&&!stallTarget&&!board&&!pickup&&!pipe&&!pet&&!pane&&!artFocus&&
         (!near||hall&&!near.angry)&&!selectedProp&&(!chasing||hall)){
@@ -2828,7 +2956,7 @@ async function start() {
       if(pointedRifle)pointed=true
       pickup=hatchGear.item;near=playful=null
     }
-    mooring=street&&(player.swimming||free&&ground&&!zoomed&&!lens&&!order&&!creatorTarget&&!homeAction)&&
+    mooring=!direct&&!directGear&&street&&(player.swimming||free&&ground&&!zoomed&&!lens&&!order&&!creatorTarget&&!homeAction)&&
       !gear.occupied&&!vehicle.active?vehicle.marina.atDock():null
     if(mooring&&!player.swimming&&(selectedProp||artFocus||near||pickup||doorway||previewDoor||aim)&&
         mooring.nx*Math.sin(displayYaw)+mooring.nz*Math.cos(displayYaw)<.48)mooring=null
@@ -2861,7 +2989,7 @@ async function start() {
       if(toolCue)hint=toolCue
       else if(balance.small&&balance.big&&canCycle()&&!chasing&&cue.cycleHint())hint=cue.cycleHint()
     }
-    const stationMenu=rail&&hp&&(rail.active||available&&ground&&!chasing&&!lens&&!zoomed&&!order&&
+    const stationMenu=!directGear&&rail&&hp&&(rail.active||available&&ground&&!chasing&&!lens&&!zoomed&&!order&&
       !stockActive&&!gear.occupied&&!games.active&&!board&&!doorway&&!pickup&&!creatorTarget)&&rail.focus(displayYaw)
     if(stationMenu||rail?.active){
       doorway=previewDoor=near=playful=null
@@ -2869,6 +2997,10 @@ async function start() {
       hint=rail.hint(controlsUsed.touch,displayYaw)
       pointed=!!stationMenu
     }else interaction=previewDoor?null:menuForTarget()
+    // Keep fire on the trigger. Aimed gear gets the explicit secondary
+    // action and its own outline, never an implicit weapon replacement.
+    sightPickup=lens&&direct&&['fire','gear:start'].includes(interaction?.primary.id)?direct:null
+    if(sightPickup)interaction=choice(sightPickup,interaction.primary,takeAction(sightPickup))
     hints(interaction,controlsUsed.touch,paused()?0:dt)
     // Editing is explicit. No missed double tap can open the atlas.
     const buildDoor=!classic&&doorway&&interaction?.target===doorway&&
@@ -2888,12 +3020,12 @@ async function start() {
     if(!hint&&near?.guest==='huang'&&interaction?.primary.id==='hug'&&tour&&!tour.stock&&
       tour.car.locked&&!tour.keys.base.visible&&dist(player,near)<3.6)hint='Jensen has the Tesla keys'
     reticle.classList.toggle('entrySight',!!(inspect&&(doorway||previewDoor)))
-    const target=stockItem?stockItem.mesh:gearTarget?.mesh||(creatorTarget?creatorTarget.root:stallTarget?stall.mesh:tourTarget?tourTarget.base:routeFocus==='hook'?hook.highlight:routeFocus==='return'?deck.mesh:
+    const target=sightPickup?sightPickup.mesh:stockItem?stockItem.mesh:gearTarget?.mesh||(creatorTarget?creatorTarget.root:stallTarget?stall.mesh:tourTarget?tourTarget.base:routeFocus==='hook'?hook.highlight:routeFocus==='return'?deck.mesh:
       artFocus||pipe?.mesh||pet||pane||near?.body||board?.mesh||mooring?.steps||pickup?.mesh||pickup?.container?.model||
       (pickup?.searchMask&&pickup)||playful?.mesh||
       selectedProp)
-    const active=!lens&&!trip&&!drains.moving&&!vault.active&&interaction
-    const hostile=active&&near?.angry&&interaction.target===near
+    const active=(!lens||sightPickup)&&!trip&&!drains.moving&&!vault.active&&interaction
+    const hostile=active&&!sightPickup&&near?.angry&&interaction.target===near
     if(hostile&&!threatOutline&&play.outline)threatOutline=outline(outside.scene,renderer,true)
     // Detach the old contour before attaching another to the same rig.
     if(!hostile)threatOutline?.(null)
@@ -3241,7 +3373,8 @@ async function start() {
     if(!vehicle.active)player.g.visible=!(balance.equipped==='vista'&&lens)
     player.aimZoom=lens;player.aimPitch=pitch
     if((lens||inspect)&&!player.action)player.angle=displayYaw+Math.PI
-    pose(player)
+    trackWeapon(dt,player.x-xBefore,player.z-zBefore)
+    pose(player,dt)
     const streetPose=!seat.active&&!vehicle.active&&!vault.active&&!gesture.active&&!lowerStep.active&&!drains.moving&&!falling&&!dodge.alert&&!dodge.rolling&&!player.swimming&&!inspect&&!lens && !hook.moving && !trip && !balance.picking && !player.dive && !shade && !roof.view && hp>0
     if(!fieldPose(player,dt,streetPose))travellerPose(player,!inside&&!high&&!seat.active&&!vehicle.active&&!vault.active&&!gesture.active&&!lowerStep.active&&!drains.moving&&!falling&&!dodge.alert&&!dodge.rolling&&!player.swimming&&!inspect&&!lens&&(stockActive||player.level===0))
     if(!inside&&!high&&hp&&!player.swimming&&!seat.active&&!vehicle.active&&!vault.active&&!gesture.active&&!lowerStep.active)dodge.pose()
@@ -3271,15 +3404,25 @@ async function start() {
       bin.model.visible=!inside&&overview<.32&&(!bin.broken||bin.impacted)
       bin.lid.rotation.x=balance.item?.container===bin?-1.26*rummage:0
     }
-    if(balance.picking){
-      const kind=balance.pending,item=balance.item
+    let crossed=null
+    if(walkingStep&&props&&hp&&!inside&&!opening&&overview<.32&&!player.swimming&&!player.action&&
+       !gear.occupied&&!gear.firing&&!balance.picking&&!balance.loan&&!order&&!falling&&!vehicle.active){
+      const step=Math.hypot(player.x-xBefore,player.z-zBefore)
+      if(step>.0001&&step<=1){
+        if(tour?.keys.base.visible&&dist(player,tour.keys)<.68&&canCollect(tour.keys))
+          tour.act(tour.keys,tour.city+'-keys')
+        crossed=props.crossed(xBefore,zBefore,canCollect,hatchGear.ready()?hatchGear.item:null)
+      }
+    }
+    if(balance.picking||crossed){
+      const kind=crossed?'claim':balance.pending,item=crossed||balance.item
       if(rummage){
         player.trunk.rotation.x+=.6*rummage
         player.limbs[0].arm.rotation.x-=1.55*rummage
         player.limbs[0].elbow.rotation.x-=.55*rummage
       }
       const reclaimed=item?.claimed
-      if(balance.tick(dt)){
+      if(crossed?balance.walkOver(item):balance.tick(dt)){
         journey.action(item?.shrub?'search':kind==='claim'?'take':'return')
         if(item?.shrub){health.discover('search');props.leaves.equip(item)}
         if(kind==='claim'&&!item.find&&!reclaimed)reactions.claim(item.owner)
@@ -3292,7 +3435,8 @@ async function start() {
           const gain=(item.id==='armor'?armor:hp)-before
           if(item.id==='armor'||item.id==='kit'&&!gain)
             notify(item.label+(gain?' · +'+gain:' · Already full'),1600)
-        }else if(item.find||kind==='claim'&&reclaimed)notify(item.label+' equipped',1200)
+        }else if(crossed&&balance.equipment!==item&&item.id!=='wallet')notify(item.label+' collected',1200)
+        else if(item.find||kind==='claim'&&reclaimed)notify(item.label+' equipped',1200)
         else if(item.id!=='wallet')notify(item.label+(kind==='return'?' returned':' equipped'),1200)
       }
     }

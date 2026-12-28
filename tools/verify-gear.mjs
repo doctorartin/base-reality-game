@@ -12,6 +12,7 @@ import {gearModel} from '../src/play/gear-art.js'
 import {equipment} from '../src/play/gear.js'
 import {onAvatar,launchPath,tagActor,impactMotion,shots} from '../src/play/gear-rules.js'
 import {actor,pose} from '../src/people.js'
+import {PlayerLook} from '../src/head.js'
 import {gestures} from '../src/gestures.js'
 import {arcade} from '../src/arcade.js'
 import {social} from '../src/motion.js'
@@ -94,6 +95,31 @@ const drop={x:.77,z:0,level:0}
   assert.equal(lessons(store).progress.cycle,3)
   coach.restore();assert.equal(lessons(store).progress.cycle,0)
   console.log('PASS model budgets, slot ownership, swap rollback and recovery, gold stall, receipt guard, lesson')
+}
+
+{
+  const scene=new T.Scene(),player=actor(scene,0,0,0,0),balance=wallet(true)
+  const props=keepsakes(scene,player,balance,[],[],()=>true)
+  props.place({id:'shotgun',x:-.2,z:.66,key:'walk'})
+  props.place({id:'minigun',x:0,z:0,level:3,key:'above'})
+  const item=props.items.find(i=>i.source==='find:walk')
+  const step=(x,clear=true)=>props.crossed(x,0,()=>clear)
+  assert(!step(0)&&!step(-2)&&!step(-.4,false))
+  assert(step(-.4)===item,'swept edge of a running step')
+  assert(balance.walkOver(item)&&!balance.picking&&!balance.walkOver(item))
+  assert(balance.drop({x:0,z:0}))
+  props.update(.5,true,false)
+  assert(!step(-.2)&&!balance.walkOver(item))
+  player.x=1.5;props.update(.1,true,false);player.x=0
+  assert(step(.2)===item&&balance.walkOver(item))
+  props.place({id:'pop',x:0,z:0,key:'other'})
+  assert(balance.walkOver(step(.2)))
+  assert(balance.small.id==='pop'&&balance.equipment===item)
+  props.place({id:'minigun',x:0,z:0,key:'occupied'})
+  assert(!step(-.2))
+  assert(!balance.walkOver(props.items.find(i=>i.source==='find:occupied')))
+  assert(balance.big===item)
+  console.log('PASS swept pickup, no idle, blocked, other floor, immediate re-grab or silent replacement')
 }
 
 {
@@ -191,6 +217,62 @@ function fixture(){
     return {b,remove}
   }
   return {scene,player,camera,outside,vehicle,toys,gear,balance,props,flags,tick,equip,place,pavements,gesture,vistaFX}
+}
+{
+  const {player:p,balance,props,equip,outside,toys,scene}=fixture()
+  const gaze=new PlayerLook(p.trunk),forward=new T.Vector3(),expected=new T.Vector3()
+  for(const id of [...Object.keys(shots),'hose','extinguisher']){
+    if(slotOf(id)==='small')equip(id)
+    else equip(null,id)
+    p.heldArcade=id
+    p.festival.tracking=false
+    p.pace=.9
+    let turn=0
+    const leg=new T.Quaternion(),baseline=new T.Quaternion()
+    for(let i=0;i<=360;i++){
+      const yaw=(i<=180?i:360-i)*Math.PI/90,pitch=.98*Math.sin(yaw*2)
+      p.stride+=.22
+      p.weaponAim={yaw,pitch,moveYaw:0,sighted:true,firing:true}
+      pose(p,1/60);gaze.update(p,yaw-Math.PI,-pitch,0,1/60)
+      props.update(1/60,true,true)
+      const mesh=balance.equipment.mesh
+      mesh.updateWorldMatrix(true,false)
+      forward.set(0,0,1).transformDirection(mesh.matrixWorld)
+      expected.set(Math.sin(yaw)*Math.cos(pitch),-Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch))
+      assert(forward.dot(expected)>.99999,id+' bore '+i)
+      assert(Math.abs(gaze.rotation.y)<=1.083&&Math.abs(p.festival.turn)<=1.84)
+      assert(Math.abs(p.body.rotation.y)<=.35&&Math.abs(p.festival.turn-turn)<=16/60+.0001)
+      turn=p.festival.turn
+      assert.equal(p.g.rotation.y,0,id+' feet follow travel '+i)
+      for(const {hip,s} of p.limbs){
+        leg.multiplyQuaternions(p.body.quaternion,hip.quaternion)
+        baseline.setFromEuler(new T.Euler(s*p.pace*Math.sin(p.stride)*.58,s*(.095-.058*p.pace),0))
+        assert(leg.angleTo(baseline)<1e-5,id+' original running stride '+i)
+      }
+      if(i===90||i===270){
+        assert((i===90?1:-1)*(turn+gaze.rotation.y)>2.85,'look behind over either shoulder')
+      }
+      if(id==='puff'&&i===90){
+        const tip=outside.gearFX.muzzle(id).clone()
+        assert(toys.spark(id,new T.Vector3(0,1.3,0),expected,18))
+        const rocket=scene.getObjectByName('Arcade comet')
+        assert(rocket.visible&&tip.distanceTo(rocket.children[0].position)<1e-6)
+        toys.reset()
+        assert(toys.spark(id,new T.Vector3(0,1.3,0),expected,.05))
+        assert(!rocket.visible,'nearer than the tip must not launch backwards')
+      }
+    }
+  }
+  for(let i=0;i<24;i++){
+    p.weaponAim.yaw=Math.PI+(i%2?.02:-.02)
+    pose(p,1/60)
+    if(i>10)assert(p.festival.turn>1.8,'no shoulder chatter at rear')
+  }
+  p.heldArcade=p.weaponAim=null
+  pose(p)
+  assert.equal(p.body.rotation.y,0)
+  assert(!p.festival.tracking&&!p.festival.active)
+  console.log('PASS ten weapons, both 360 orbits, original running stride, grip axis, neck and torso limits, rocket origin and holster')
 }
 {
   const {player,camera,gear,props,balance,flags,outside,equip,tick,scene}=fixture()

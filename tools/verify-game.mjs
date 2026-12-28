@@ -99,7 +99,7 @@ let source="import {offerSubmission} from './community.js';import {world as qaWo
 const openingRun=process.env.VERIFY_OPENING==='1'
 if(openingRun){
   location.search=''
-  source=source.replace('globalThis.qa={','globalThis.qa={T,tour,actor,')
+  source=source.replace('globalThis.qa={','globalThis.qa={T,tour,actor,targets,')
 }
 const stationRun=process.env.VERIFY_STATION==='1'
 if(stationRun){
@@ -214,6 +214,61 @@ if(openingRun){
  if(loose[0].id==='wallet')assert.equal(qa.balance.cash,prior+5)
  else assert.equal(qa.balance.equipped,loose[0].id)
  console.log('PASS late arrival, real punch contact and tap to take',loose[0].id)
+ qa.outside.people.splice(qa.outside.people.indexOf(pedestrian),1)
+ pedestrian.g.visible=false
+ el('reset').click();tick(4)
+ const {props,balance}=qa
+ const aimAt=(x,y,z)=>{
+   camera.lookAt(x,y,z);camera.updateMatrixWorld();qa.targets(0)
+ }
+ const remove=props.place({id:'shotgun',x:player.x+1.1,z:player.z,key:'step'})
+ const leave=props.place({id:'minigun',x:player.x+1.8,z:player.z,key:'swap'})
+ tick(3)
+ assert(!balance.equipped)
+ walk(10)
+ assert.equal(balance.equipped,'shotgun')
+ assert(!balance.picking)
+ const swap=props.items.find(i=>i.source==='find:swap')
+ assert.equal(swap.state,'ground')
+ aimAt(swap.x,swap.mesh.position.y,swap.z)
+ assert(qa.pickup===swap&&qa.interaction.primary.label.startsWith('Swap'))
+ window.onkeydown({code:'KeyZ'});window.onkeyup({code:'KeyZ'})
+ qa.targets(0)
+ assert(qa.lens&&qa.interaction.target===swap&&qa.interaction.primary.id==='fire'&&qa.interaction.alternate.id==='take')
+ assert(qa.input.button(qa.interaction,true));tick(16)
+ assert.equal(balance.equipped,'minigun')
+ remove();leave()
+ console.log('PASS walk-through empty slot, explicit swap only when full')
+ el('reset').click();tick(4);walk(23)
+ const bystander=tour.guests[1]
+ const wallet=props.drop(pedestrian,false,true)
+ assert.equal(wallet.id,'wallet')
+ Object.assign(wallet,{x:player.x+2.15,z:player.z,level:player.level})
+ tick(7)
+ aimAt(bystander.x,1.26,bystander.z)
+ assert(qa.near===bystander)
+ aimAt(wallet.x,wallet.mesh.position.y,wallet.z)
+ assert(qa.pickup===wallet&&!qa.near&&!qa.interaction.alternate)
+ bystander.angry=true;bystander.action='run'
+ aimAt(bystander.x,1.26,bystander.z)
+ assert(qa.near===bystander)
+ aimAt(wallet.x,wallet.mesh.position.y,wallet.z)
+ assert(qa.pickup===wallet&&!qa.near)
+ bystander.angry=false;bystander.action=null
+ const cash=balance.cash
+ walk(11)
+ assert.equal(balance.cash,cash+5,JSON.stringify([player.x,player.z,wallet.x,wallet.z,wallet.state]))
+ assert(!balance.picking)
+ tick(4)
+ assert.equal(balance.cash,cash+5)
+ console.log('PASS camera from pedestrian to wallet at 2.15 m, pursuit override and one walk-over credit')
+ el('reset').click();tick(4);walk(58)
+ window.onkeydown({code:'KeyH'});window.onkeyup({code:'KeyH'});tick(40)
+ assert(tour.car.locked&&tour.keys.base.visible)
+ qa.warp(tour.keys.x-.72,tour.keys.z,-Math.PI/2)
+ walk(2)
+ assert(!tour.car.locked&&!tour.keys.base.visible)
+ console.log('PASS walk over keys without tapping')
  console.log('PASS Malmö sidewalk, empty start, guest and pole, second guest, keys, drive and reset')
  process.exit(0)
 }

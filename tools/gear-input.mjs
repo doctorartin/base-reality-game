@@ -22,6 +22,22 @@ export async function verifyGear({qa,el,tick,tap}){
   const reset=()=>{el('reset').click();tick(4)}
   const street=()=>{qa.warp(-6,10,0);tick(7);load();tick(6)}
   street()
+  // Keep the left stick held forward and orbit with the right thumb.
+  // Position, the facing of the legs and the camera are independent.
+  const pad=el('view'),sense=el('sense'),original=sense.value
+  sense.value='100'
+  const finger=(pointerId,clientX,clientY)=>({pointerId,clientX,clientY,pointerType:'touch',timeStamp:performance.now()})
+  pad.onpointerdown(finger(3,65,640));pad.onpointermove(finger(3,65,592));tick(2)
+  const start=player.z
+  pad.onpointerdown(finger(4,214,638));pad.onpointermove(finger(4,366,638));tick(5)
+  assert(camera.position.z<player.z&&player.z<start-.5,'running toward camera')
+  assert(Math.cos(player.g.rotation.y)<-.98&&Math.abs(player.festival.turn)>1.7,'look behind without reversing feet')
+  pad.onpointerup(finger(4,366,638));tick(3)
+  assert(camera.position.z<player.z&&Math.cos(player.g.rotation.y)<-.98,'release right stick without recentering')
+  pad.onpointerup(finger(3,65,592))
+  sense.value=original
+  console.log('PASS held forward, right thumb orbit, running toward camera, independent release')
+  reset();street()
   assert.match(el('hint').textContent,/switch gear/i)
   const body=new T.Vector3(player.x,player.level+1.23,player.z)
   await press(...screen(body))
@@ -43,7 +59,24 @@ export async function verifyGear({qa,el,tick,tap}){
   pinch();assert(qa.lens>.8)
   await trigger()
   assert(gear.firing)
-  tick(20);assert(gear.firing)
+  const checkFacing=()=>{
+    const mesh=balance.equipment.mesh
+    mesh.updateWorldMatrix(true,false)
+    const bore=new T.Vector3(0,0,1).transformDirection(mesh.matrixWorld)
+    assert(bore.dot(camera.getWorldDirection(new T.Vector3()))>.91,balance.equipped+' aimed away from view')
+    assert(player.weaponAim?.firing)
+  }
+  const posZ=player.z
+  qa.keys.add('KeyS');qa.keys.add('ShiftLeft')
+  tick(5);checkFacing()
+  assert(player.z>posZ+.1&&Math.cos(player.weaponAim.moveYaw-player.weaponAim.yaw)<-.8,'retreat while firing forward')
+  assert(Math.cos(player.g.rotation.y-player.weaponAim.yaw)<-.8,'legs run forward under fire')
+  qa.keys.delete('KeyS');qa.keys.add('KeyD')
+  tick(4);checkFacing()
+  assert(Math.abs(Math.cos(player.weaponAim.moveYaw-player.weaponAim.yaw))<.45,'strafe without turning away')
+  qa.keys.clear()
+  tick(11);assert(gear.firing)
+  console.log('PASS actual camera, pinch, forward stride and sideways movement under continuous fire')
   await trigger();assert(!gear.firing)
   await trigger();assert(gear.firing)
   window.onblur();assert(!gear.firing)
@@ -56,7 +89,7 @@ export async function verifyGear({qa,el,tick,tap}){
     tick(4);pinch()
     assert(qa.lens>.8&&!qa.reticle.hidden,id+' right pinch')
     if(['burst','hose','extinguisher'].includes(id)){
-      await trigger();tick(22);assert(gear.firing,id+' latched')
+      await trigger();tick(22);assert(gear.firing,id+' latched');checkFacing()
       if(id!=='burst')assert(outside.scene.getObjectByName('Water, foam and sparks').count>18)
       await trigger();assert(!gear.firing,id+' stopped')
     }

@@ -44,6 +44,14 @@ export class PlayerLook {
   }
 
   update(player, cameraYaw, cameraPitch, overview, dt) {
+    if(player.festival?.tracking&&player.weaponAim){
+      // Pitch follows the weapon. Yaw follows the shoulder handoff even at low carry.
+      const r=this.rotation.setFromQuaternion(player.festival.quaternion,'YXZ')
+      const lowered=player.festival.lowered
+      r.set(clamp(r.x-lowered,-55*rad,53*rad),player.festival.look,0)
+      this.transform.makeRotationFromEuler(r)
+      return
+    }
     // Camera forward is -Z. The character faces +Z. Resolve the difference
     // before clamping, and relax behind the shoulders instead of flipping sides.
     const trunk = player.trunk.rotation

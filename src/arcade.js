@@ -78,9 +78,10 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
       decor.push({o,b,pos:o.position.clone(),q:o.quaternion.clone(),t:0,angle:Math.atan2(pos.x-point.x,pos.z-point.z)})
     })
   }
-  function launch(to,subject){
+  function launch(to,subject,ray){
     cooldown=shots.puff.delay
-    comet.launch(player,to,subject)
+    outside.gearFX?.pointAt?.('puff',to,ray)
+    comet.launch(player,to,subject,outside.gearFX?.muzzle?.('puff'))
     return true
   }
   function pointAt(eye,direction,far){
@@ -104,8 +105,8 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
     const fixture=outside.malmo?.items?.trace?.(sceneRay)
     if(fixture){end=fixture.point;subject=null}
     const hitWall=outside.buildings?.trace(eye,direction,eye.distanceTo(end)+(subject||fixture?0:.001))
-    if(hitWall)return launch(hitWall.point,{contact:hitWall})
-    return launch(end,subject)
+    if(hitWall)return launch(hitWall.point,{contact:hitWall},direction)
+    return launch(end,subject,direction)
   }
   const floor={floor:true}
   function reset(){
@@ -179,6 +180,7 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
       if(wall.face||first?.distance>wall.distance+.001)first=null
     }
     const hit=sceneRay.ray.at(sceneRay.far,new T.Vector3())
+    outside.gearFX?.pointAt?.(id,hit,direction)
     if(first)first.rayDirection=direction
     const normal=ground?new T.Vector3(0,1,0):null
     const mark=id==='paintball'||id==='bow'
@@ -240,6 +242,7 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
     cooldown=shots[id].delay
     age=0
     effect={id,x:center.x,z:center.z,y:(center.level||0)+1.04}
+    outside.gearFX?.pointAt?.(id,effect)
     if(id==='minigun'||id==='burst'){
       const end=new T.Vector3(effect.x,effect.y,effect.z)
       const eye=new T.Vector3(player.x,(player.level||0)+1.2,player.z)

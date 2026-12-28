@@ -152,6 +152,7 @@ export function equipment({outside,player:p,pavements,balance,props,seat,vehicle
       const screen=point&&Number.isFinite(point.x+point.y)?
         {x:point.x*2/innerWidth-1,y:1-point.y*2/innerHeight}:null
       hit=vistaFX.focused(actor,start,end,camera,screen)
+      if(hit?.at)fx.pointAt?.(id,hit.at)
     }
     return contact(actor,id,p,hit)
   }
@@ -278,6 +279,7 @@ export function equipment({outside,player:p,pavements,balance,props,seat,vehicle
         contact(best,'hose')
       }
     }
+    fx.pointAt?.(id,end,vector)
     fx.stream(fx.muzzle(id)||start.addScaledVector(vector,.59),end,water,continuous)
     if(!continuous)recoil=.48
     return true
