@@ -1140,3 +1140,23 @@ body:has(#buildBadge:not([hidden])) #playLimit:not([hidden]){width:max-content;m
   #floorPicker p{margin-bottom:8px}
   #floorPicker .liftGrid:not([hidden]){margin-top:5px;grid-template-columns:repeat(auto-fill,minmax(46px,1fr))}
 }
+
+/* The wanted indicator shares the transient street-title slot. Keep it
+   separate from karma, and leave the right hand free to drive or aim. */
+header #wanted{
+ position:absolute;top:88px;left:0;pointer-events:none;white-space:pre;
+ padding:5px 9px;color:#ffda67;font:700 14px/1.1 system-ui;letter-spacing:1px;
+ background:#10212deb;border:1px solid #fff3;transition:transform .15s ease;
+}
+header #wanted[data-search=yes]{color:#e1f4ff;font-size:13px;letter-spacing:.5px}
+header #wanted:not([hidden])~#place.arrive{visibility:hidden}
+header:has(#wanted:not([hidden])) .stat-delta{top:calc(100% + 40px)}
+@media(max-width:574px){
+ header:has(#wanted:not([hidden])) #walkHint{visibility:hidden}
+ body:has(#wanted:not([hidden])) #momentCue{top:calc(max(18px,env(safe-area-inset-top)) + 121px)}
+ body:has(#wanted:not([hidden])):has(.stat-delta) #momentCue{top:calc(max(18px,env(safe-area-inset-top)) + 149px)}
+}
+@media(prefers-reduced-motion:no-preference){
+ #momentCue:not([hidden]){animation:moment-dismiss 4.25s linear both}
+ @keyframes moment-dismiss{0%,90%{opacity:1}100%{opacity:0}}
+}

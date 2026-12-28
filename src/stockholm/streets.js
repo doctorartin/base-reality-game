@@ -3,6 +3,12 @@ import {onWalk,liftTop} from './skywalk.js'
 import {S,tilt} from './places.js'
 const {abs,min,max,hypot,sin,cos}=Math
 export const limit=[-2191,-1695,2484,3005], low=-4.48, high=5.76
+// Centre, bar length, street width and angle for the painted crossings.
+export const zebras=[
+  [-125.4,-29,9,9,0],[-45.4,-30,4,7,0],[-31,-1,4,10,-1.11],[10.78,24.57,5,7,0],
+  [35.8,-73,5,25,1.7],[112.2,54.1,5,18,-.34],[271,110,5,24,-.34],[-387.1,62,7,15,1.5],
+  [-31,-102,6,8,0],[-126.7,-103,5,9,0],[-126,139,7,7,0],[-213,-29,7,11,0],[-243,-26,5,10,0]
+]
 const c=cos(tilt),s=sin(tilt)
 const west=-1323,east=2156,north=-1240,south=2294
 export const perimeter=quad((east+west)*.5*c-(south+north)*.5*s,(east+west)*.5*s+(south+north)*.5*c,east-west,south-north,-tilt)

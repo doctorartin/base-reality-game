@@ -3,13 +3,14 @@
 import assert from 'node:assert/strict'
 import * as T from 'three'
 import {models,startMotion,chassis} from '../src/chassis.js'
-import {boxContact,resolveImpact,settle,destabilise,crashHealth} from '../src/impact.js'
+import {controls} from '../src/controls.js'
+import {approach,boxContact,resolveImpact,settle,destabilise,crashHealth} from '../src/impact.js'
 import {tracks,rearLights,tailSignal} from '../src/drive-effects.js'
 import {boomRange,streetRig} from '../src/chase-camera.js'
 import {engineNote,sound} from '../src/soundscape.js'
 const h=1/90
 const car=(kind='ev',angle=0,x=0,z=0)=>{
-  const m={x,z,angle,length:4.5,width:1.93,spec:models[kind]}
+  const m={x,z,angle,length:4.5,width:1.93,spec:models[kind],tesla:kind==='roadster'}
   startMotion(m)
   return m
 }
@@ -20,31 +21,93 @@ const run=(m,t,turn,gas,rec=()=>{})=>{
     rec(m)
   }
 }
-const straight=[]
-for(const kind of ['sport','ev','petrol']){
+const times={}
+for(const [kind,[low,high,top]] of Object.entries({
+  ev:[9,12,55],petrol:[9,12,47],compact:[9,12,43],estate:[10,13,51],
+  sport:[5,7,77],roadster:[3.5,4.5,77],van:[13,17,39],truck:[19,29,28],police:[7,9,57]
+})){
   const m=car(kind)
-  run(m,2,0,1)
-  straight.push(m.speed)
-  run(m,14,0,1)
-  assert.equal(m.speed,m.spec.top)
-  run(m,5,0,.51)
+  let t=0
+  run(m,.2,0,1)
+  const first=m.speed
+  run(m,.2,0,1)
+  assert(m.speed-first>first*1.35,kind+' progressive launch')
+  for(t=.4;t<35&&m.speed<100/3.6;t+=h)chassis(m,0,1,h)
+  times[kind]=Number(t.toFixed(2))
+  assert(t>=low&&t<=high,kind+' 0–100 km/h in '+t)
+  run(m,32,0,1)
+  assert.equal(m.speed,top)
+  run(m,24,0,.51)
   assert.equal(m.speed,m.spec.top*.51)
   run(m,1,0,.51)
   assert(!m.braking)
   m.lights=rearLights(new T.Group())
+  const held=m.speed
+  run(m,.5,0,0);tailSignal(m,true)
+  assert(m.speed<held&&m.speed>held*.9&&!m.braking&&!m.lights.userData.stop)
   run(m,.16,0,-1);tailSignal(m,true)
   assert(m.speed>0&&m.braking&&m.lights.count===2&&m.lights.userData.stop)
-  run(m,4,0,-1);tailSignal(m,true)
+  for(let i=0;i<400&&m.speed>0;i++)chassis(m,0,-1,h)
+  assert.equal(m.speed,0)
+  run(m,.18,0,-1);tailSignal(m,true)
+  assert(!m.speed&&m.lights.count===2,'pause before reverse')
+  run(m,8,0,-1);tailSignal(m,true)
   assert.equal(m.speed,-m.spec.reverse)
   assert(!m.braking&&m.lights.count===4)
-  run(m,1,0,0)
-  assert(Math.abs(m.speed)<.01)
+  run(m,.45,0,0)
+  assert(m.speed<-.8*m.spec.reverse&&!m.braking)
+  run(m,10,0,0)
+  assert.equal(m.speed,0)
+  run(m,4,0,.04)
+  assert.equal(m.speed,.04*top,'low setpoint holds')
 }
-assert(straight[0]>straight[1]+4&&straight[1]>straight[2]+3)
-console.log('PASS model-specific launch, setpoint hold, braking, reverse, lights. 2 s km/h',straight.map(n=>Math.round(n*3.6)))
+assert(times.roadster<times.sport&&times.sport<times.ev&&times.ev<times.petrol)
+console.log('PASS launch, top speed, speed hold, lift-off, braking, reverse, lights. 0–100 km/h seconds',times)
+{
+  const view={setPointerCapture(){}}
+  const api=controls(view,{paused:()=>false,driving:()=>true,aim(){},look(){},exit(){}})
+  const width=globalThis.innerWidth
+  globalThis.innerWidth=390
+  let clock=0
+  const finger=(type,id,x,y=560)=>view[type==='lostpointercapture'?'onlostpointercapture':'onpointer'+type]({timeStamp:clock+=15,
+    pointerId:id,clientX:x,clientY:y,pointerType:'touch'})
+  const read=()=>api.motion(h,true)
+  for(const end of ['up','cancel','lostpointercapture']){
+    finger('down',1,72)
+    finger('move',1,80,503)
+    assert.deepEqual(read(),[0,1])
+    finger('move',1,92,503)
+    const trim=read()[0]
+    assert(trim>0&&trim<.2,'small corrections stay small')
+    finger('move',1,119,503)
+    assert.deepEqual(read(),[1,1],'one-thumb full lock')
+    finger('down',2,300)
+    finger('move',2,301,530)
+    assert.deepEqual(read(),[1,1],'vertical look keeps solo steering')
+    finger('move',2,249,530)
+    assert.deepEqual(read(),[-1,1])
+    finger(end,2,249,530)
+    assert.deepEqual(read(),[0,1],'no steering snap after handoff')
+    finger('move',1,10,541)
+    const slow=read()
+    assert(slow[0]===0&&slow[1]>.1&&slow[1]<.3,'held thumb keeps throttle only')
+    finger('down',2,310);finger('move',2,366)
+    assert.deepEqual(read(),[1,slow[1]])
+    finger('up',1,10,541)
+    finger('down',1,81);finger('move',1,24,619)
+    finger('up',2,366)
+    assert.deepEqual(read(),[0,-1],'right-first handoff preserves reverse')
+    finger('up',1,24,619)
+    assert.deepEqual(read(),[0,0])
+  }
+  api.reset()
+  if(width==null)delete globalThis.innerWidth
+  else globalThis.innerWidth=width
+  console.log('PASS touch dead zone, progressive steering, one thumb, split wheel release, cancellation and re-grip')
+}
 for(const kind of ['sport','ev','petrol']){
   const m=car(kind)
-  run(m,2.4,0,1)
+  m.vx=m.speed=18
   let peak=0
   run(m,.47,.94,1,m=>{peak=Math.max(peak,m.skid)})
   assert(peak>.15)
@@ -56,13 +119,22 @@ for(const kind of ['sport','ev','petrol']){
   assert(Math.abs(m.angle-after)<.001,'no unwanted auto-straightening')
   run(m,.54,-.95,1)
   assert(m.turn>.3&&m.angle>after+.14)
-  run(m,.52,1,.05)
+  run(m,.52,1,-1)
   assert(m.turn<-.4&&m.slide&&m.braking&&m.brakeSlide>0)
   run(m,.66,0,.32)
   assert(!m.slide&&Math.abs(m.turn)<.001)
+  const light=car(kind),heavy=car(kind)
+  light.vx=heavy.vx=light.speed=heavy.speed=34
+  run(light,1,.2,1);run(heavy,1,.7,1)
+  assert(Math.abs(light.turn)<.35*Math.abs(heavy.turn)&&!light.slide&&!heavy.slide)
 }
 console.log('PASS opposing fast turns, intentional brake drift, neutral recovery')
 const wall={x:2.27,z:0,w:.05,d:32}
+for(const [vx,vz,kind] of [[.84,0,'brush'],[4,20,'scrape'],[11,14,'angled'],[14,4,'direct']]){
+  const q={nx:1,nz:0}
+  assert.equal(approach({vx,vz},null,q).kind,kind)
+  assert.equal(approach({vx:vx+12,vz},{vx:12},q).kind,kind,'relative velocity')
+}
 for(const angle of [0,.38,-.74,1.33]){
   const m=car('ev',angle)
   const into=18*Math.cos(angle)
@@ -71,7 +143,7 @@ for(const angle of [0,.38,-.74,1.33]){
   assert(q&&q.nx>.99)
   const f=resolveImpact(m,null,q)
   assert(Math.abs(f.closing-into)<.001&&!f.total)
-  if(angle===1.33)assert(Math.abs(m.vz)>16&&Math.abs(m.vx)<1)
+  if(angle===1.33)assert(f.kind==='scrape'&&Math.abs(m.vz)>17&&Math.abs(m.vx)<.01&&!f.first.torque)
   assert(!resolveImpact(m,null,q),'a separating pair cannot add energy')
 }
 const a=car('ev'),b=car('petrol',Math.PI,4.51)
@@ -103,18 +175,27 @@ assert(roofs&&upright>=5*roofs)
 console.log('PASS landing basins on fixed trip cases', {roofs,upright})
 const street=new T.Scene(),ink=tracks(street,()=>0)
 const m=car()
-run(m,2,0,1)
+m.speed=m.vx=22
 for(let i=0;i<6;i++)run(m,.59,i%2?-1:1,.71,m=>{ink.add(m);ink.advance(h,m)})
 assert(ink.count>70&&ink.count<=288&&ink.cloud.count>0&&ink.cloud.count<=40)
 assert(ink.mesh.instanceMatrix.array.every(Number.isFinite))
 ink.advance(1.3,{x:999,z:999})
 assert(!ink.cloud.count&&!ink.count)
+for(let i=0;i<30;i++){
+  ink.scrape(m,{x:i,z:1,nx:0,nz:1},-32)
+  ink.advance(.04,m)
+  assert(ink.sparks.count>0&&ink.sparks.count<=48)
+}
+assert(ink.sparks.instanceMatrix.array.every(Number.isFinite))
+ink.advance(.4,m)
+assert(!ink.sparks.count&&!ink.sparks.visible)
 assert.equal(boomRange(0,1,0,0,1,.4,7,[{x:0,z:3,h:8,d:.03,w:4}],m)<2.9,true)
 assert.equal(boomRange(0,1,0,0,1,.4,7,[{x:0,z:3,h:.3,d:.03,w:4}],m),7)
 assert.equal(engineNote({bike:true},6,1),null)
 for(const [v,bed] of [[{bus:true},'diesel'],[car('petrol'),'motor'],[car('ev'),'electric'],[car('sport'),'electric']]){
   assert.equal(engineNote(v,12,.3).bed,bed)
   assert(engineNote(v,12,1).rate>engineNote(v,12,0).rate)
+  assert(engineNote(v,40,1).volume<.19)
   assert(!engineNote({...v,wrecked:true},12,0))
 }
 console.log('PASS wheel-aligned skid and smoke budgets, cleanup, camera obstruction and class/load sound selection')
@@ -177,9 +258,11 @@ console.log('PASS wheel-aligned skid and smoke budgets, cleanup, camera obstruct
   assert(gains[0].value>.1&&gains[0].value<.36)
   sound.play('punch')
   assert.equal(gains[1].value,.43)
+  sound.play('explosion');sound.play('crash');sound.play('scrape')
+  assert(gains[2].value<.31&&gains[3].value>gains[2].value&&gains[4].value<.6)
   sound.enable(false)
   sound.play('thud')
-  assert.equal(gains.length,2)
+  assert.equal(gains.length,5)
   delete globalThis.AudioContext
   console.log('PASS quiet idle street, footstep and impact gains, mute')
 }

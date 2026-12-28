@@ -1,15 +1,15 @@
-# Base Reality V53
+# Base Reality V54
 
 [Play Base Reality](https://playbasereality.com/) · [Production source ZIP](https://playbasereality.com/source.zip) · [Release record](PUBLIC-RELEASE.json) · [Contribute](CONTRIBUTING.md)
 
-Released 28 December 2026. This is the reviewed source snapshot of the public game. The V53 release number comes from the hosting service. The package version in `package.json` has a different purpose.
+Released 28 December 2026. This is the reviewed source snapshot of the public game. The V54 release number comes from the hosting service. The package version in `package.json` has a different purpose.
 
 | Record | Value |
 | --- | --- |
-| Deployed source commit | `b5e62df0c880fbeb08565c15c8c4caae247d4d58` |
-| V53 source ZIP SHA-256 | `b345a4e6abd6f7b4a197dd736242281d9d118c3234eb13acc34d4355dbabd4aa` |
-| Unpacked source | 650 files under `malmo-junction/` |
-| Production game.js SHA-256 | `afc829d11d896644491912166ee35d0b242296c01c9990071dcb21b31454f756` |
+| Deployed source commit | `a9a137a9a12cb3e02be7f91bb22217b9a69233ee` |
+| V54 source ZIP SHA-256 | `fefa9638d4d083971a8ccf38e78b9cbf89e9b9349aba34b480dfe44c9df3c9af` |
+| Unpacked source | 657 files under `malmo-junction/` |
+| Production game.js SHA-256 | `f8f52f7f78157a98910462b87f80cf6137ef8885aae321430ab84eeac9056872` |
 
 ## Changes since the V42 snapshot
 
@@ -21,10 +21,11 @@ Released 28 December 2026. This is the reviewed source snapshot of the public ga
 - **V51** adds first-punch pickups to streamed streets and community areas. The south sidewalk at Skeppsbron now follows the slip road with continuous granite, setts and edge paint.
 - **V52** collects wallets, keys and free-slot equipment on foot. Direct aim selects reachable pickups during a pursuit. Swaps stay deliberate and wallets no longer offer Return.
 - **V53** keeps the original running stride through camera turns. The torso, gaze and weapon follow aim independently of travel.
+- **V54** smooths acceleration and steering, lets cars scrape along walls, improves parking and traffic, and lets armed players enter vehicles. Witnessed offences and serious damage can trigger a pursuit. The five-star response adds soldiers in Swedish-style camouflage, a tracked tank and an armed truck. Pursuers search around the last sighting when they lose the player.
 
 ## What matches the release
 
-The game, assets, build inputs, server code, package contracts, migrations and tests match the V53 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
+The game, assets, build inputs, server code, package contracts, migrations and tests match the V54 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
 
 For a clean comparison, open the repository at the desired commit, run the [local checks](CONTRIBUTING.md#local-checks) and compare the compiled client with the hash above. The worker can differ because it embeds the source download and local builds have no production account bindings or hosted assets. GitHub changes do not deploy the game.
 

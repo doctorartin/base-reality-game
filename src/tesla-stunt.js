@@ -5,9 +5,14 @@ const {abs,cos,sin,PI,min,max,sign,hypot}=Math
 const ease=t=>t*t*(3-2*t)
 const duration=1.86
 const stride=.25
+const minImpact=9
+// Use the closing component, never the speedometer reading. Crossing a
+// wall obliquely needs more energy than striking it square-on.
+export const seriousImpact=({kind,closing})=>
+  kind==='direct'&&closing>=minImpact||kind==='angled'&&closing>=12
 
 export function launchRoadster(m,land,air,side=1,impact=abs(m.speed)){
-  if(!m.tesla||m.stunt||m.wrecked||m.totaled||m.inverted||m.tumble||impact<1.2)return false
+  if(!m.tesla||m.stunt||m.wrecked||m.totaled||m.inverted||m.tumble||impact<minImpact)return false
   // Check overhead at the launch point. The street solver has already
   // placed the wheels at the last clear pose, just short of the contact.
   const height=min(4.85,4.08+impact*.035),top=height+2.18

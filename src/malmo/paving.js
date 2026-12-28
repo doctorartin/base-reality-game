@@ -6,7 +6,7 @@ import {strand} from './strand.js'
 import {Batch,from,length,lineMap,loops} from '../stockholm/geometry.js'
 import {inside,along} from '../stockholm/streets.js'
 import {elevation} from './detail.js'
-import {xz,walks} from './places.js'
+import {bearing,es,xz,walks} from './places.js'
 const {cos,sin,PI,floor,round,min,max,hypot,atan2,abs}=Math
 const white=0xeee9d9,iron=0x36464a,granite=0x99978c
 const streets=new Set(['road','main','lane','sett'])
@@ -15,11 +15,11 @@ const key=(x,z)=>floor(x/32)+floor(z/32)*1024
 
 export function segmentIndex(data){
   const segs=[],grid=new Map()
-  for(const {line,w,kind,name} of data.roads){
+  for(const {line,w,kind,name,span} of data.roads){
     lineMap(line,(a,b)=>{
       const L=length(a,b)
       if(L<.2)return
-      const seg={a,b,L,w,kind,name,angle:curve(a,b),drive:streets.has(kind)}
+      const seg={a,b,L,w,kind,name,span,angle:curve(a,b),drive:streets.has(kind)}
       segs.push(seg)
       for(let x=floor((min(a[0],b[0])-24)/32);x<=floor((max(a[0],b[0])+24)/32);x++){
         for(let z=floor((min(a[1],b[1])-24)/32);z<=floor((max(a[1],b[1])+24)/32);z++){
@@ -145,8 +145,36 @@ function groundPass(district,data,mats){
   }
 }
 
+// Draw a single row where several survey nodes describe one crossing.
+// Adjacent carriageways still get their own stripes. Keep the original
+// nodes for furniture, navigation and persistent fixture identities.
+export function crossingPaint(crossings){
+  const rows=[]
+  for(const node of crossings){
+    let {x,z,a,w}=node
+    const [u,v]=xz(x,z)
+    if(abs(u-102.37)<.15&&abs(v-22.51)<.15){
+      // The Skeppsbron deck tapers from four lanes to two. At the survey
+      // point both ends of a 6.5 m zebra would land in the traffic lanes.
+      // Centre it between the parallel curbs just past the taper instead.
+      ;[x,z]=es(106.05,22.49)
+      a=-bearing-.012
+    }
+    const c=cos(a),s=sin(a)
+    const overlap=rows.findIndex(q=>{
+      const dx=x-q.x,dz=z-q.z
+      return abs(dx)<6&&abs(dz)<6&&abs(dx*c-dz*s)<3.54&&
+        abs(dx*s+dz*c)<min(w,q.w)*.4&&abs(cos(a-q.a))>.97
+    })
+    if(overlap<0)rows.push({...node,x,z,a})
+    else if(node.lights&&!rows[overlap].lights)rows[overlap]={...node,x,z,a}
+  }
+  return rows
+}
+
 export function hardscape(district,data,mats,nav,roads){
   const update=groundPass(district,data,mats)
+  const crossings=crossingPaint(data.crossings)
   const cap=0xaba395
   // Detailed canal linings are separate from the water plane. Break the
   // balustrade at surveyed bridge mouths and at the preserved dive quay.
@@ -205,7 +233,7 @@ export function hardscape(district,data,mats,nav,roads){
     const q=batch(a)
     for(let k=3;k<L-1.6;k+=6.2){
       const p=from(...a,angle,k)
-      if(nearLegacy(...p)||data.crossings.some(v=>(v.x-p[0])**2+(v.z-p[1])**2<16))continue
+      if(nearLegacy(...p)||crossings.some(v=>(v.x-p[0])**2+(v.z-p[1])**2<16))continue
       if(w>6.35)q.flat(p[0],.017,p[1],1.84,.107,angle,0xd6d2c2)
     }
   }
@@ -224,7 +252,7 @@ export function hardscape(district,data,mats,nav,roads){
       batch([e,s]).flat(e,.012,s,1.687,1.056,angle-PI*.5,0xfefdfa,A.street,[.008,.529,.992,.991])
     }
   }
-  for(const {x,z,a,w} of data.crossings){
+  for(const {x,z,a,w} of crossings){
     const b=batch([x,z]),n=max(2,round((w-.24)/.844))
     for(let j=0;j<n;j++){
       const p=from(x,z,a,0,(j-(n-1)*.5)*w/n)

@@ -159,6 +159,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
         if (right) right.drag = true
       } else {
         left = p
+        if(p.drive&&right?.wheel)left.throttleOnly=true
       }
     } else if (!right) {
       right = p
@@ -249,7 +250,13 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
     } else if (p===right && !p.mouse && driving?.()) {
       // Only a deliberate lateral movement takes steering. Vertical look
       // stays available and the left stick never loses its speed anchor.
-      if(Math.abs(p.x-p.sx)>9)p.wheel=true
+      if(Math.abs(p.x-p.sx)>9){
+        p.wheel=true
+        // A wheel handoff belongs to this throttle press. Lifting or
+        // cancelling the right thumb centres the wheel even if the left
+        // has wandered sideways. A fresh solo press can steer again.
+        if(left)left.throttleOnly=true
+      }
       if(p.wheel||Math.abs(p.y-p.sy)>7){
         if(!p.drag)cancelTap()
         p.drag=true
@@ -324,9 +331,13 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
     if (driving) {
       const p = driver.left
       const axis = v => Math.sign(v) * Math.min(1, Math.max(0, Math.abs(v)-5)/42)
-      // The chassis blends steer at the physics tick, including handoff.
-      const turn=right?.wheel?axis(right.x-right.sx):p?axis(p.x-p.originX):0
-      const power=p?axis(p.originY-p.y):0
+      // The map also reads raw axes on foot. Only reshape vehicle input.
+      const wheel=right?.wheel
+      const dx=wheel?right.x-right.sx:p&&!left?.throttleOnly?p.x-p.originX:0
+      const reach=Math.min(1,Math.max(0,Math.abs(dx)-9)/37)
+      const turn=wheel||left?.drive?reach&&Math.sign(dx)*reach*(.36+.64*reach):axis(dx)
+      const raw=p?axis(p.originY-p.y):0
+      const power=left?.drive?raw*(.48+.52*Math.abs(raw)):raw
       sampleLeft=!!power||!!(turn&&!right?.wheel)
       sampleRight=!!(right?.wheel&&turn)
       return [turn,power]

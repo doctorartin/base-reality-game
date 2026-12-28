@@ -2,7 +2,7 @@ import * as T from 'three'
 const {abs,cos,sin,min,max,PI}=Math
 // Pair stamps on the paths of the actual rear contact patches, including
 // the difference in radius through a turn. Low, depth-tested tyre haze is
-// emitted here only, never from an exhaust. Both pools are fixed-size.
+// emitted here only, never from an exhaust. All pools are fixed-size.
 export function tracks(scene,ground){
   const capacity=288
   const mesh=new T.InstancedMesh(new T.PlaneGeometry(.172,1),
@@ -28,17 +28,44 @@ export function tracks(scene,ground){
   }),40)
   cloud.name='Sliding tyre haze';cloud.frustumCulled=cloud.visible=false
   cloud.count=0
-  scene.add(mesh,cloud)
+  const sparks=new T.InstancedMesh(new T.BoxGeometry(),
+    new T.MeshBasicMaterial({toneMapped:false,depthWrite:false}),48)
+  sparks.name='Body contact sparks'
+  sparks.count=0;sparks.frustumCulled=sparks.visible=false
+  scene.add(mesh,cloud,sparks)
+  const flecks=Array.from({length:48},()=>({ttl:0}))
+  const up=new T.Vector3(0,1,0),velocity=new T.Vector3(),glow=new T.Color()
+  let sparkIndex=0,lastSpark=-1
   const patches=Array.from({length:capacity},()=>({})),puffs=Array.from({length:40},()=>({ttl:0}))
   let written=0,lastX,lastZ,lastYaw,lastY,t=0,lastSmoke=0,cursor=0,clean=0
   const stamp=new T.Object3D(),empty=new T.Matrix4().makeScale(0,0,0)
   const stop=()=>{lastX=undefined}
   return {
-    mesh,cloud,stop,
-    reset(){stop();mesh.visible=cloud.visible=false;written=mesh.count=cloud.count=0
+    mesh,cloud,sparks,stop,
+    reset(){stop();mesh.visible=cloud.visible=sparks.visible=false;written=mesh.count=cloud.count=sparks.count=0
+      lastSpark=-1;sparkIndex=0
+      for(const p of flecks)p.ttl=0
       for(const p of puffs)p.ttl=0
       for(const p of patches)p.live=false},
     get count(){return mesh.count},
+    scrape(m,q,tangent){
+      // Emit on the actual wall plane. Send hot flecks outward and let
+      // the vehicle outrun them. Cap emissions across physics substeps.
+      if(t-lastSpark<.038||abs(tangent)<3)return
+      lastSpark=t
+      const {nx,nz}=q
+      const x=q.radius?q.probeX+q.radius*nx:q.x,z=q.radius?q.probeZ+q.radius*nz:q.z
+      const y=ground(m,x,z)+.34
+      const power=min(1,abs(tangent)/21)
+      for(let i=0;i<3+power*4;i++){
+        const k=sparkIndex++,f=flecks[k%flecks.length]
+        const pace=tangent*(.09+.26*(k*13%17)/17)
+        const bounce=.5+1.6*(k*7%11)/11
+        const life=.14+.16*(k*11%13)/13
+        Object.assign(f,{life,ttl:life,x:x-nx*.045,z:z-nz*.045,y:y+.38*(k*5%7)/7,
+          dx:-nz*pace-nx*bounce,dz:nx*pace-nz*bounce,dy:-1.6+4*(k*3%8)/8})
+      }
+    },
     add(m){
       if(!m.slide||m.bike||m.tumble||m.airTime||m.inverted||m.wrecked)return stop()
       const c=cos(m.angle),s=sin(m.angle),x=m.x-c*1.39,z=m.z+s*1.39,y=ground(m,x,z)
@@ -83,6 +110,21 @@ export function tracks(scene,ground){
       }
       cloud.count=n;cloud.visible=!!n
       if(n)cloud.instanceMatrix.needsUpdate=true
+      n=0
+      for(const p of flecks){
+        if(p.ttl<=dt){p.ttl=0;continue}
+        const k=(p.ttl-=dt)/p.life
+        p.x+=dt*p.dx;p.z+=dt*p.dz;p.y+=dt*p.dy;p.dy-=dt*12
+        velocity.set(p.dx,p.dy,p.dz)
+        stamp.scale.set(.026*k,(.065+min(.19,velocity.length()*.023))*k,.026*k)
+        stamp.position.set(p.x,p.y,p.z)
+        stamp.quaternion.setFromUnitVectors(up,velocity.normalize())
+        stamp.updateMatrix()
+        sparks.setColorAt(n,glow.setRGB(1,.18+.78*k*k,.03+.42*k**4))
+        sparks.setMatrixAt(n++,stamp.matrix)
+      }
+      sparks.count=n;sparks.visible=!!n
+      if(n)sparks.instanceColor.needsUpdate=sparks.instanceMatrix.needsUpdate=true
       if(t<clean||!mesh.count)return
       clean=t+.7
       let live=0

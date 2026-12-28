@@ -1,4 +1,5 @@
 import {Vector3} from 'three'
+import {S} from './stockholm/places.js'
 const {abs,min,max,sin,cos,hypot,exp,atan2}=Math
 
 // Segment vs padded wall in a single pass, also for very thin glass or
@@ -18,14 +19,14 @@ export function boomRange(x,y,z,s,c,slope,range,boxes,vehicle){
 }
 export function chase(){
   const probe=new Vector3()
-  let arm=0,stretch=0,widen=0,over=0,last=null
+  let arm=0,stretch=0,widen=0,over=0,side=0,last=null
   return function follow(cam,player,angle,ride,overview,boxes,mesh,nav,stock,dt){
     const car=ride.occupied, {x,z}=player
     if(!car){last=null;return 1}
     const k=ride.blend*(1-overview)
     const s=sin(angle),c=cos(angle),floor=car.boat?car.basin.y:stock?player.level:0
     const flight=max(0,ride.level)
-    if(last!==car){arm=Infinity;over=stretch=widen=0;last=car}
+    if(last!==car){arm=Infinity;over=stretch=widen=side=0;last=car}
     const speed=min(1,ride.speed/42)
     stretch+=(speed-stretch)*(1-exp(-dt*3.4))
     widen+=(ride.impact-widen)*(1-exp(-dt*10))
@@ -37,11 +38,30 @@ export function chase(){
     const height=floor+(ride.bus?9.2:(tall?5.12:3.47)+stretch*.56+flight*.81)+.62*widen-
       (water?0:ride.pitch*min(8,range))
     const origin=floor+(ride.bus?2.36:1.41)+flight*.91
+    // A clear centre ray can still leave the lens buried in an awning
+    // running parallel to the street. Measure clearance on BOTH shoulders
+    // and slide the boom a little towards the road, still looking at the car.
+    const building=stock?mesh:nav
+    let shift=0
+    if(!water&&building?.solid&&flight<1.5){
+      const offset=stock?S:0
+      const close=sign=>{
+        for(const portion of [1,.72,.44]){
+          const u=x-offset+s*range*portion+c*1.3*sign
+          const v=z-offset+c*range*portion-s*1.3*sign
+          if(building.solid(u,v,height+.22,origin+.4,.67))return true
+        }
+        return false
+      }
+      shift=(Number(close(-1))-Number(close(1)))*1.29
+    }
+    side+=(shift-side)*(1-exp(-dt*(shift?14:4.7)))
+    const swivel=atan2(side,range),sn=sin(angle+swivel),cs=cos(angle+swivel)
     const clearance=(endY)=>{
       const slope=(endY-origin)/range
-      let length=car.boat?range:boomRange(x,origin,z,s,c,slope,range,boxes,car)
+      let length=car.boat?range:boomRange(x,origin,z,sn,cs,slope,range,boxes,car)
       if(!water){
-        probe.set(x+s*length,origin+slope*length,z+c*length)
+        probe.set(x+sn*length,origin+slope*length,z+cs*length)
         mesh.protect(x,origin,z,probe)
         nav?.protect(x,origin,z,probe)
         length=min(length,hypot(probe.x-x,probe.z-z))
@@ -57,9 +77,20 @@ export function chase(){
     }else over*=exp(-dt*5.2)
     if(clear>arm)arm+=(clear-arm)*(1-exp(-dt*5.8))
     else arm=clear
-    const rise=height+over+max(0,(ride.bus?11:3.7)-arm)*.39
-    cam.x+=(x+s*arm-cam.x)*k
-    cam.z+=(z+c*arm-cam.z)*k
+    let rise=height+over+max(0,(ride.bus?11:3.7)-arm)*.39
+    if(!water&&(arm<range-.2||over>.05)){
+      // The final lifted angle differs from the original sweep. Check
+      // this actual endpoint too, including when leaving a tight corner.
+      probe.set(x+sn*arm,rise,z+cs*arm)
+      mesh.protect(x,origin,z,probe)
+      nav?.protect(x,origin,z,probe)
+      if(hypot(probe.x-x,probe.z-z)<arm-.001){
+        arm=hypot(probe.x-x,probe.z-z);rise=probe.y
+      }
+    }
+    cam.driveYaw=swivel*k
+    cam.x+=(x+sn*arm-cam.x)*k
+    cam.z+=(z+cs*arm-cam.z)*k
     cam.y+=(rise-cam.y)*k
     cam.pitch+=(-atan2(rise-target,arm)-cam.pitch)*k
     return 1-k*(widen*.119+stretch*.037)

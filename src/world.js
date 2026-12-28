@@ -788,7 +788,7 @@ function district(g, boxes, connected) {
   for(const dz of [-2.83,2.83])wall(-26.77,54.95+dz,.66,.72,3.98)
   exchangeExterior(b, { box, group, mesh, panel, texture, cutout, reflection, granite })
   const kit = { mesh, group, box, post, texture, age, granite, asphalt, paint, arrow, pavement }
-  const road = frontage(g, wall, kit)
+  const road = frontage(g, wall, kit, connected)
   const { edge } = road
   furnishings(g, wall, kit, play.car ? road : null)
   if (play.bus) stationBus(g, wall, kit)
@@ -827,6 +827,9 @@ function district(g, boxes, connected) {
     box(g, 0x424e47, x, -3.96, 8, 1.01, 0.92, 102)
     for (let j = 0; j < 60; j++) {
       const z = -42.15 + j * 1.7
+      // The quay coping runs to the bridge piers. Its raised cap must
+      // not cut across the connected carriageway or either sidewalk.
+      if (connected && z > 12 && z < 33) continue
       box(g, quay, x, 0.037, z, 1.082, 0.208, 1.688)
       box(g, 0xafaba2, x + (x < 85 ? 0.51 : -0.51), 0.123, z, 0.082, 0.05, 1.68)
     }

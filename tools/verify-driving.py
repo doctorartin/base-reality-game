@@ -12,7 +12,7 @@ window.D={stageDrive,
  repaint(){drawPeople(renderer,outside.scene,camera)},
  get resident(){return outside.people.find(p=>p.outfit===6&&!p.armed&&!p.guest)},
  get car(){return vehicle.occupied||first},
- get pair(){return [first,second].map(m=>[m.x,m.z,m.crushed,!!m.tumble,m.inverted,m.mesh.visible,m.angle,m.wear?.panes])},
+ get pair(){return [first,second].map(m=>[m.x,m.z,m.crushed,!!m.tumble,m.inverted,m.mesh.visible,m.angle,m.wear?.panes,m.wear?.zones.front])},
  get hud(){return [hp,el('hp').textContent,el('speed').textContent,vehicle.phase,interaction?.primary?.label,vehicle.occupied?.id]},
  get info(){const v=this.car;return [v.x,v.z,v.speed,v.angle,v.turn,v.skid,!!v.tumble,v.wear?.zones,!!v.braking,v.spec.kind,v.requested,!!input.gesture.wheel]},
  get frame(){return [camera.position.toArray(),camera.zoom,vehicle.stats]},
@@ -64,7 +64,7 @@ def verify(s):
   start()
   launch=q("""()=>{
      let n=0
-     while(!D.resident.ragdoll && ++n<96)G.dt(1000/48)
+     while(!D.resident.ragdoll && ++n<165)G.dt(1000/48)
      return [n,D.resident.ragdoll?.driven,D.hud,D.info,D.frame[2].bumps]
   }""")
   h.log('approach and contact',launch)
@@ -119,8 +119,8 @@ def verify(s):
  if s.mobile:
   for both in [False,True]:
    start()
-   v=step(30)
-   assert v[2]>17,v
+   v=step(69)
+   assert 15<v[2]<17,v
    if both:finger_event('Start',(83,561),(297,574))
    wheel(45,both);a=step(6)
    h.log('turn',both,v,a)
@@ -144,15 +144,29 @@ def verify(s):
    assert b[4]>.18 and abs(b[3])<.6,b
    wheel(0,both);straight=step(9)
    assert abs(straight[4])<.02 and straight[5]<.1,straight
-   wheel(0,both,0);brake=step(2)
-   assert brake[8] and brake[2]<straight[2],brake
+   wheel(0,both,0);coast=step(2)
+   assert not coast[8] and straight[2]-.5<coast[2]<straight[2],coast
+   wheel(0,both,52);brake=step(2)
+   assert brake[8] and brake[2]<coast[2]-1,brake
    end();s.click('#reset');step(4);enter()
   h.log('PASS single and split high-speed S, unchanged speed request, braking and recovery')
  start()
- # Sample the crash directly through ordinary gameplay. No velocity injection.
+ # The normal 60 m run-up gives a repairable collision with the slower
+ # launch. Check both cars and the graded HP loss through ordinary input.
+ normal=q("""()=>{let frames=0;while(!D.frame[2].impacts&&++frames<150)G.dt(45)
+   return [frames,D.hud,D.pair,D.info,D.frame]}""")
+ h.log('normal launch and collision',normal)
+ assert 95<normal[0]<150 and 10<normal[1][0]<100 and normal[1][3]=='driving',normal
+ assert not normal[4][2]['totaled'] and all(a[8] for a in normal[2]),normal
+ end()
+ s.click('#reset');step(4);enter()
+ # Separately stage a rolling start for the full-energy collision check.
+ # No test-only velocity or route adjustment is included in the game.
+ q("""()=>{const v=D.car;v.speed=28;v.vx=28*Math.cos(v.angle);v.vz=-28*Math.sin(v.angle)}""")
+ start()
  report=q("""()=>{let frames=0;while(!D.car.tumble&&++frames<98)G.dt(45)
    return [frames,D.hud,D.pair,D.info,D.frame]}""")
- h.log('collision',report)
+ h.log('rolling start collision',report)
  assert report[1][0]==10 and all(a[2] and a[3] for a in report[2]),report
  end()
  step(9)
@@ -179,12 +193,12 @@ def verify(s):
   for route,model_id in [('bus','bus-14'),('petrol','MMA-car-7'),('ev','car-11')]:
    q("route=>{history.replaceState(null,'','/?drive='+route);D.stageDrive()}",route)
    s.click('#reset');step(4)
-   assert q("D.hud[4]")==('Board bus' if route=='bus' else 'Drive car'),q('D.hud')
+   assert q("D.hud[4]")==('Board bus' if route=='bus' else 'Enter car'),q('D.hud')
    p.touchscreen.tap(343,434);p.wait_for_timeout(340);step(57)
    assert q('D.hud[5]')==model_id and q('G.hot.vehicle.driving'),q('D.hud')
    start()
    v=step(36)
-   assert v[9]==route and v[2]>5,v
+   assert v[9]==route and v[2]>3,v
    speeds.append(round(v[2]*3.6))
    end()
   assert speeds[0]<speeds[1]<speeds[2]

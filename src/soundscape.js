@@ -8,7 +8,7 @@ const aliases={
   brush:'wipe',pet:'cloth',sit:'cloth',apple:'leaves',spin:'swish',switch:'click',
   chime:'bell',ring:'bell',tune:'bell',gun:'pop',punch:'thud',fall:'land'
 }
-const loops=new Set(['motor','electric','diesel','rolling','skid','fire','air','winch'])
+const loops=new Set(['motor','electric','diesel','convoy','siren','rolling','skid','fire','air','winch'])
 // Surface response: weight, edge, grit, low resonance (Hz), room return.
 const soles={
   stone:   [1,   1,   .34,  156, .035],
@@ -66,20 +66,20 @@ export function engineNote(v,speed,accel){
   const load=clamp(max(v.load||0,accel))
   if(v.boat||v.kind==='motorcycle'){
     const high=v.kind!=='speedboat'
-    return {bed:'motor',volume:.114+.143*load+.044*clamp(speed/17),
+    return {bed:'motor',volume:.067+.088*load+.026*clamp(speed/17),
       rate:(high?1.52:1.04)+load*.43+clamp(speed/(v.boat?19:37))*(high?1.63:1.14)}
   }
   if(v.bus||v.kind==='truck'||v.kind==='van'){
     const gear=speed>15?3:speed>9?2:speed>4?1:0
-    return {bed:'diesel',volume:.22+.093*load,rate:.82+load*.34+speed*[.25,.148,.098,.064][gear]}
+    return {bed:'diesel',volume:.115+.066*load,rate:.82+load*.34+speed*[.25,.148,.098,.064][gear]}
   }
   if(v.spec?.kind==='petrol'||v.kind==='estate'||v.kind==='compact'||v.kind==='police'){
     const gear=speed>33?4:speed>22?3:speed>13?2:speed>6?1:0
-    return {bed:'motor',volume:.14+.12*load+.043*clamp(speed/17),
+    return {bed:'motor',volume:.076+.071*load+.027*clamp(speed/17),
       rate:.94+load*.49+speed*[.30,.18,.124,.088,.067][gear]}
   }
   const sport=v.spec?.kind==='sport'
-  return {bed:'electric',volume:clamp(speed/2)*(.049+.093*load+.05*clamp(speed/22)),
+  return {bed:'electric',volume:clamp(speed/2)*(.028+.056*load+.031*clamp(speed/22)),
     rate:(sport?.82:.61)+speed*(sport?.041:.048)+load*.24}
 }
 export function bake(context,kind){
@@ -346,6 +346,17 @@ export function bake(context,kind){
         tone(0,2.08,v,f,f,.001,0)
       noise(0,2.08,.055,236,1900,.001,0)
       break
+    case 'siren':
+      // One short high-low call with a rest. Only the closest active
+      // patrol owns it, so multiple cars do not produce a wall of sound.
+      for(let j=0;j<2;j++){
+        const f=j?493:655,t=.095+.33*j
+        tone(t,.346,.43,f*1.04,f,.019,.45)
+        tone(t,.34,.086,f*2.03,f*2,.021,.78)
+        noise(t,.13,.025,197,1356,.023)
+      }
+      break
+    case 'convoy':
     case 'diesel':
       for(const [f,v] of [[18,.45],[36,.53],[54,.36],[90,.23],[108,.21],[144,.11],[198,.07]])
         tone(0,2.08,v,f,f,.001,0)
@@ -405,8 +416,8 @@ const exchanges=[
 ]
 // Attenuate after resolving aliases so a punch and its thud share one mix.
 // Leave quieter interaction cues and the persistent master switch alone.
-const trim={thud:.43,bat:.42,land:.44,crash:.47,glass:.44,metal:.53,wood:.55,slam:.55,
-  pop:.53,shotgun:.49,minigun:.52,explosion:.54,swish:.59,cry:.58}
+const trim={thud:.43,bat:.42,land:.44,crash:.39,scrape:.52,glass:.39,metal:.44,wood:.49,slam:.55,
+  pop:.44,shotgun:.38,minigun:.36,explosion:.29,puff:.47,burst:.47,vista:.43,swish:.59,cry:.58}
 const pref='junction.audio'
 function mixer(){
   let ctx,bus,level,enabled=true,paused=false,bound=false
@@ -556,8 +567,8 @@ function mixer(){
     for(const p of people){
       const flash=!!(p.armed?.gun?.visible&&p.armed.spark?.visible)
       const prev=actors.get(p)
-      if(flash&&!prev?.flash)play('gun',p,.94)
-      if(p.angry)threat=true
+      if(flash&&!prev?.flash&&!p.responseGuard)play('gun',p,.94)
+      if(p.angry||p.responseGuard&&p.armed?.gun.visible)threat=true
       if(p.dog?.startle>0&&!prev?.startle)play('bark',p,.82,1.24)
       if(p.action==='fall'&&p.t>=.52&&prev?.fallen===false)play('land',p,.51)
       if(p.angry&&p.action==='strike'&&p.hit&&!prev?.hit)play('thud',p,.73)
@@ -597,7 +608,7 @@ function mixer(){
       if(!inside&&broken&&!car.bike&&!car.totaled){
         if(!data.broken){
           play('explosion',car,1,.86,.052)
-          if(car.bus){play('explosion',car,.78,1.19,.28);play('explosion',car,.84,.83,.57)}
+          if(car.bus){play('explosion',car,.45,1.19,.28);play('explosion',car,.38,.83,.57)}
         }
         const {gain}=spatial(car,4)
         if(gain>heat){heat=gain;fire=car}
@@ -611,6 +622,20 @@ function mixer(){
       data.broken=broken;data.tyres=tyres;cars.set(car,data)
     }
     bed('fire',heat*.175,.93,spatial(fire,4).pan)
+    let signal=0,sirenPan=0,rumble=0,convoyPan=0,rpm=1
+    if(!inside&&outside.responseVehicles?.length)for(const u of outside.responseVehicles){
+      if(u.wrecked||u.retire||u.kind==='barrier')continue
+      const patrol=u.kind==='patrol'
+      const {gain,pan}=spatial(u,patrol?22:14)
+      if(patrol){
+        if(gain>signal){signal=gain;sirenPan=pan}
+      }else if(gain>rumble){
+        rumble=gain;convoyPan=pan
+        rpm=(u.kind==='tank'?.82:1.04)+clamp(abs(u.speed)/21)*.51
+      }
+    }
+    bed('siren',signal*.078,1,sirenPan)
+    bed('convoy',rumble*.074,rpm,convoyPan)
     const phase=vehicle.phase
     if(phase!==previous.phase){
       if(phase==='water')play('water',null,1.22,.77)
@@ -642,8 +667,8 @@ function mixer(){
     for(const kind of ['motor','electric','diesel'])
       bed(kind,note?.bed===kind?note.volume*total:0,note?.rate||1,pan)
     const rolling=v&&!v.boat&&!v.tumble&&!v.inverted
-    bed('rolling',rolling?clamp(speed/(v.bike?5:21))*(v.bike?.043:.085)*total:0,.67+speed*.04,pan)
-    bed('skid',slip*.235*total,.81+.32*slip+.006*speed,pan)
+    bed('rolling',rolling?clamp(speed/(v.bike?5:21))*(v.bike?.043:.061)*total:0,.67+speed*.04,pan)
+    bed('skid',slip*.176*total,.81+.32*slip+.006*speed,pan)
     const stats=vehicle.stats
     if(stats){
       const prior=previous.stats||{}

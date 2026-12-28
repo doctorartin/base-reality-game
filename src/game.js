@@ -1,5 +1,6 @@
 import {api as gameApi} from './community.js'
 import {world as communityState} from './shared.js'
+import {cityResponse} from './play/response.js'
 import {playMap} from './play/map-play.js'
 import {discovery} from './play/discovery.js'
 import {stores} from './play/stores.js'
@@ -177,7 +178,8 @@ async function start() {
   // A clean private start with temporary gear cannot earn, share or
   // modify an account. Regular course starts always use the real ledger.
   const rehearsal=privatePlay&&!requested&&!location.hash&&
-    /^\?try=(equipment|cafe|arms|dealer|sports|cart|football|bench|tools|grapple|carry|range|splash|throw|utility|grip|scope)$/.exec(location.search)?.[1]
+    /^\?try=(equipment|cafe|arms|dealer|sports|cart|football|bench|tools|grapple|carry|range|splash|throw|utility|grip|scope|driver|patrol|convoy)$/.exec(location.search)?.[1]
+  const streetTrial=['driver','patrol','convoy'].includes(rehearsal)
   const practice=classic||escapeTest||params.has('draft')||location.origin==='https://draft.invalid'||
     privatePlay&&['try','drive','rooms','playtest','study'].some(k=>params.has(k))
   const activity=progression({api:gameApi,balance,props,notify,update:updateStats,practice,
@@ -457,9 +459,10 @@ async function start() {
   const counters=statFeedback(el,player,camera)
   let armor=0
   const compass=radar(map,player,outside.people)
-  function receiveHit(attacker,bullet=false,arcade=false){
+  function receiveHit(attacker,bullet=false,arcade=false,ownTrace=false){
+    if(hp<=0)return null
     if(attacker)compass.warn(attacker)
-    if(bullet&&!dodge.fire(attacker,arcade,!!attacker?.armsDealer))return null
+    if(bullet&&!dodge.fire(attacker,arcade,!!attacker?.armsDealer,ownTrace))return null
     const loss=arcade?(bullet?10:5):20
     if(armor>0){
       armor=Math.max(0,armor-loss);hud();sound.play('armor')
@@ -542,7 +545,7 @@ async function start() {
   const homes=walkIns(outside,player,key=>key===slot||layouts.has(key)||!!created.roomKey(key))
   const hatchGear=roofPickups({props,player,balance,blocked:hook.blocked,visible:homes.visible})
   const sniper=action('take','Equip sniper'),swapSniper=action('take','Swap for sniper')
-  let sightPickup=null
+  let sightPickup=null,sightBoard=null
   function takeAction(p){
     if(p.hatch)return balance.replaces(p)?swapSniper:sniper
     const label=p.id==='wallet'?'Take wallet':p.supply?'Collect '+p.label:
@@ -556,13 +559,18 @@ async function start() {
   }
   let pointedRifle=false
   outside.buildings=homes.hits
-  outside.surfaceFeedback=edit=>{
+  outside.surfaceFeedback=(edit,crime=true)=>{
     if(!edit)return
+    if(crime)outside.onOffence?.('damage',edit.point)
     if(edit.glass)sound.play('glass',edit.point)
     else sound.play('metal',edit.point)
     notify(edit.label,770)
   }
-  outside.buildingImpact=event=>outside.surfaceFeedback(homes.hits.vehicle(event))
+  outside.buildingImpact=event=>{
+    const edit=homes.hits.vehicle(event)
+    outside.surfaceFeedback(edit,false)
+    return edit
+  }
   let homeAction=null,gearTarget=null,walkLine=null
   function lineFloor(x,z,top){
     const custom=created.clear(x,z)
@@ -626,12 +634,19 @@ async function start() {
         reactions.witness(actor)
         if(!actor.armsDealer)props?.drop(actor,false)
         outside.onTag?.(actor,id)
-      }else reactions.claim(null)
+      }else{
+        reactions.claim(null)
+        outside.onOffence?.('damage')
+      }
       balance.social(false,actor);updateStats()
     },
     aiming:()=>!!lens,
     fireContinuous(id,target,point){
       if(!toys.canPlay(id))return false
+      if(!lens&&target?.wall){
+        if(fireAtVehicle(target,id))player.pulse=.32
+        return
+      }
       if(!lens&&target?.cargo&&gear.act('gear:shoot',target))return
       if(!lens&&target?.g&&target.action!=='fall'&&contactAngle(target)!==null&&gear.strikeActor(target,id,point))return
       shotDirection(target?.g||target?.cargo?null:target)
@@ -780,6 +795,13 @@ async function start() {
     }
     return false
   }
+  const vehicleEye=new T.Vector3(),vehicleRay=new T.Vector3()
+  function fireAtVehicle(m,id){
+    if(!m.mesh.visible||m.wrecked||dist(player,m)>12)return false
+    vehicleEye.set(player.x,player.level+1.29,player.z)
+    vehicleRay.set(m.x,(m.mesh.position.y||0)+(m.bike?.61:1),m.z).sub(vehicleEye).normalize()
+    return gear.fireRay(id,vehicleEye,vehicleRay,actionRange(),null)
+  }
   function shotDirection(point){
     if(pointerRay(point)){
       const hit=homes.hits.trace(camera.position,lookVector,actionRange())
@@ -826,6 +848,20 @@ async function start() {
     if(interiorDoor===doorway)openRoom(false)
   })
   const propUse=op=>['sit','polish','spin','fruit','clean','locate'].includes(op.id)
+  function access(m){
+    if(m.tesla&&m.locked)return action('tryDoor','Try door')
+    return action('board',m.tesla?'Drive Tesla':boardName[m.kind]||
+      (m.bike?'Ride bike':m.bus?'Board bus':'Enter car'),m.pilot?-1:0)
+  }
+  function boardVehicle(m){
+    if(!m||!vehicle.enter(bikeOffset))return
+    if(m.pilot){outside.onOffence?.('theft',m);balance.social(false);updateStats()}
+    if(m.pilot?.guest)notify(names[m.pilot.guest]+' · Midnight electric',2600)
+    if(!m.tesla||!m.locked)event('drive')
+    gear.stop();lens=inspect=0
+    board=sightBoard=false
+    release()
+  }
   function menuForTarget(){
     if(hp&&vehicle.forkTarget)return choice(vehicle.occupied,
       action('hoist',vehicle.occupied.loadItem?'Lower load':'Lift load'),action('exit','Exit forklift'))
@@ -838,11 +874,18 @@ async function start() {
     }
     if(vendors.focus)return vendors.focus.menu
     if(gear.moving||homes.inside?.live.car?.exitPath)return null
+    if(board&&!gear.occupied&&!gear.firing&&(ranged(balance.equipped)||dousing(balance.equipped))){
+      const id=balance.equipped
+      const shot=action('vehicleShot',id==='puff'?'Pulse':dousing(id)?'Spray':id==='bow'?'Shoot bow':automatic(id)?'Fire burst':'Fire')
+      return choice(board,access(board),shot)
+    }
     if(pointedRifle)return choice(pickup,takeAction(pickup),homeAction?action('roomUse',homeAction.label):null)
     if(!pickup&&!inside&&(!zoomed||balance.equipped==='grapple')&&!opening&&overview<.32&&!player.swimming){
       const free=!pickup&&!creatorTarget&&!tourTarget&&!stallTarget&&!board&&!doorway&&!homeAction&&
         !routeFocus&&!pipe&&!pet&&!pane&&!artFocus
       const gearMenu=gear.menu({target:gearTarget,near,street:selectedProp,board,free,drop:canDrop()&&!lens})
+      if(gearMenu?.primary.id==='gear:service'&&board===gearMenu.target)
+        return choice(board,gearMenu.primary,access(board))
       if(gearMenu)return gearMenu
     }
     if(homeAction){
@@ -895,15 +938,13 @@ async function start() {
         p.bin&&dist(player,p.container)<=2.39?action('gear:tipBin','Push bin'):null)
       return choice(p,takeAction(p),p.hatch&&high&&high===sitePlan&&dist(player,high)<1.12?action('return','Return to lobby'):null)
     }
-    if(board?.tesla&&board.locked)return choice(board,action('tryDoor','Try door'),null,'Tesla · Locked')
-    if(board?.tesla)return choice(board,action('board','Drive Tesla'),null,'Roadster · Impact flip')
-    if(board)return choice(board,action('board',boardName[board.kind]||
-      (board.bike?'Ride bike':board.bus?'Board bus':board.pilot?'Take car':'Drive car'),board.pilot?-1:0))
+    if(board)return choice(board,access(board),null,board.tesla&&board.locked?'Tesla · Locked':'')
     if(near){
       const weapon=ranged(balance.equipped)?'Fire '+balance.equipment.label:balance.equipment?.branch?'Swing branch':
         balance.equipped==='bat'?'Swing bat':balance.equipped==='crowbar'?'Swing crowbar':''
       if(player.rooftop)return choice(near,action('attack',weapon,balance.equipped==='puff'?0:-1))
       const note=near.guest?names[near.guest]:dist(player,near)>=reach&&!ranged(balance.equipped)?'Walk to pedestrian':''
+      if(near.responseGuard)return choice(near,action('attack',weapon||'Punch',-1))
       if(near.armsDealer&&weapon)return choice(near,action('attack',weapon,-1))
       return personChoice(near,weapon,reactions.asked,balance.rewardAvailable(near)?1:0,note,balance.equipped==='puff')
     }
@@ -912,7 +953,7 @@ async function start() {
     if(playful){
       const hit=playful!==freePulse&&playful!==toys.floor
       const label=balance.equipped==='puff'?'Pulse':'Fire'
-      return choice(playful,action('fire',label+(lens?aimMaterial():''),hit?-1:0),hit?null:drop)
+      return choice(playful,action('fire',label+(lens?aimMaterial():''),hit?-1:0),drop)
     }
     if(drop&&club(balance.equipped)){
       const name=balance.equipment.branch?'branch':balance.equipped
@@ -955,7 +996,10 @@ async function start() {
     }
     return point.surface
   }
+  const doorRay=new T.Raycaster()
   function aimAt(p,press=false){
+    const entry=press&&!p.mouse&&!lens&&!inspect&&board&&interaction?.target===board&&
+      ['board','tryDoor'].includes(interaction.primary.id)?board:null
     if(press&&(!p.mouse||vendors.focus)&&interaction){
       // A gesture on the action labels addresses the current outline, even
       // when a different person or some paving is behind the right rail.
@@ -972,7 +1016,20 @@ async function start() {
       // A deliberate tap high above a nearby entrance must not be pulled
       // down to the automatic Open action. Keep explicit door/prop hits.
       if(aim&&ranged(balance.equipped))aim.building=shotDirection(p)
+      // When beside the door, prefer a touch on the actual bodywork over
+      // the wall that would be hit on a ray through the side window.
+      let touchedCar=false
+      if(entry&&aim){
+        doorRay.setFromCamera(aim,camera)
+        doorRay.far=dist(camera.position,entry)+entry.length
+        touchedCar=doorRay.intersectObject(entry.mesh,true).some(hit=>
+          hit.object.visible&&hit.object.name!=='Focus contour'&&hit.object.material?.opacity!==0)
+      }
       targets(0)
+      if(entry&&!pointed&&(touchedCar||p.x>=innerWidth*.5&&p.y>=innerHeight*.34)){
+        aim=null;targets(0)
+        if(board===entry){p.direct=touchedCar;return}
+      }
       if(aim&&!(pointed&&(pickup||gearTarget))&&!balance.equipped&&!p.secondary&&!games.active&&!player.action&&!gesture.active){
         p.flag=markers.flag(p.x,p.y,camera)
         if(p.flag){p.direct=true;aim=null;return}
@@ -994,7 +1051,7 @@ async function start() {
     order=null;lens=0;health.discover('dodge');journey.action('dodge');sound.play('roll');return true
   }
   const input = controls(canvas, {
-    immediate:()=>!!lens&&!sightPickup&&(playful===freePulse||automatic(balance.equipped)),
+    immediate:()=>!!lens&&!sightPickup&&!sightBoard&&(playful===freePulse||automatic(balance.equipped)),
     cue,
     driving:()=>vehicle.active||!!rail?.driving,
     driveTask:()=>interaction?.primary?.id==='hoist'?interaction:null,
@@ -1041,7 +1098,7 @@ async function start() {
     exit: leaveVehicle,
     aim:aimAt, offer,
     movingAim:()=>encounter?.active,
-    runningTap: focus => focus===player||gear.firing||focus===balance.equipment&&automatic(balance.equipped)||(encounter?.active&&board&&focus===board) || focus===freePulse || (focus===playful&&!!focus) || (focus===near&&!!near&&(encounter?.active||ranged(balance.equipped))),
+    runningTap: focus => focus===player||gear.firing||focus===balance.equipment&&automatic(balance.equipped)||(board&&focus===board) || focus===freePulse || (focus===playful&&!!focus) || (focus===near&&!!near&&(encounter?.active||ranged(balance.equipped))),
     act(op,point) {
       const id=op.id
       if(!paused()&&id==='hoist')return vehicle.hoist()
@@ -1064,10 +1121,28 @@ async function start() {
         return
       }
       if(id==='cycleGear')return cycleGear()
+      if(id==='board'||id==='tryDoor'){
+        const m=sightBoard||board
+        if(m&&(!point?.choice||point.choice.target===m))boardVehicle(m)
+        return
+      }
+      if(id==='vehicleShot'){
+        if(!board||point?.choice&&point.choice.target!==board)return
+        const kind=balance.equipped
+        if(dousing(kind))return gear.act('gear:spray',board)
+        if(automatic(kind))return gear.act('gear:start',board)
+        if(!ranged(kind)||!toys.canPlay(kind))return
+        if(kind==='puff'){
+          if(!toys.impact(kind,board))return
+        }else if(!fireAtVehicle(board,kind))return
+        player.pulse=.32
+        journey.action('shoot');health.discover('shoot')
+        return
+      }
       if(id==='take'&&sightPickup)return takeLoose(sightPickup)
       if(id.startsWith('gear:')){
         const target=point?.choice?.target||interaction?.target
-        if(gear.act(id,sightPickup&&target===sightPickup?balance.equipment:target,point)){
+        if(gear.act(id,target&&(target===sightPickup||target===sightBoard)?balance.equipment:target,point)){
           if(id==='gear:hook'){
             journey.action('grapple')
             if(gear.rappelling){
@@ -1275,18 +1350,6 @@ async function start() {
         }
         return takeLoose(pickup)
       }
-      if(board){
-        const guest=board.pilot?.guest
-        const occupied=!!board.pilot
-        if(vehicle.enter(bikeOffset)){
-          if(occupied){balance.social(false);updateStats()}
-          if(guest)notify(names[guest]+' · Midnight electric',2600)
-          if(!board.tesla||!board.locked)event("drive")
-          board=false
-          release()
-        }
-        return
-      }
       if(playful===freePulse){
         if(!ranged(balance.equipped))return
         const kind=balance.equipped
@@ -1473,7 +1536,7 @@ async function start() {
       }
       return
     }
-    const route=document.body.dataset.creatorPreview!==undefined&&!location.hash&&
+    const route=streetTrial?'sport':document.body.dataset.creatorPreview!==undefined&&!location.hash&&
       /^\?drive=(sport|ev|petrol|impact|contact|bus|wall|compact|estate|police|van|truck|motorcycle|scooter|forklift|speedboat|jetski)$/.exec(location.search)?.[1]
     if(!route||stockActive||!malmo||created.current)return
     if(!['sport','ev','petrol','impact','contact','bus','wall'].includes(route)){
@@ -1577,8 +1640,48 @@ async function start() {
         (!shop||!created.roomKey(row.door.slot)&&!layouts.has(row.door.slot))
     }
   })
-  outside.onTag=(p,id=balance.equipped)=>{vendors.guard.tag(p,id);games.tag(p)}
+  const dispatch=cityResponse({outside,player,camera,vehicle,notify,hud:el('wanted'),
+    barriers:[outside.boxes,pavements,exteriorBarriers],
+    ready:()=>hp>0&&!opening&&!escapeTest&&!inspection,
+    ground:(x,z)=>stockActive?stockholmFloor(x,z,0):malmo?.nav.ground(x,z)??0,
+    clear(x,z,r,h){
+      const built=created.clear(x,z)
+      if(built!=null)return built
+      if(stockActive){
+        const y=stockholmFloor(x,z,0)
+        return north.city.nav.clear(x-S,z-S,y,r)&&!north.city.tram?.blocks(x-S,z-S,r)&&
+          (h<=1.8||!north.city.nav.solid(x-S,z-S,y+h,y+1.74,r))
+      }
+      if(onBlock(x,z)&&groundMesh.solid(x,z,0,r,false,h))return false
+      return malmo?malmo.nav.safe(x,z,0,r)&&(h<=1.8||!malmo.nav.solid(x,z,h,1.74,r)):onBlock(x,z)
+    },
+    sight(eye,to,y){
+      if(created.current){
+        const n=Math.ceil(dist(eye,to)/.52)
+        for(let i=1;i<n;i++)if(created.current.clear(eye.x+(to.x-eye.x)*i/n,eye.z+(to.z-eye.z)*i/n)===false)return false
+      }
+      return stockActive?north.sight(eye,to,y):malmo?.nav.sight(eye,to,y)!==false
+    },
+    hurt:(attacker,bullet)=>receiveHit(attacker,bullet,true,true)
+  })
+  outside.onOffence=dispatch.report
+  outside.onTrafficOffence=(kind,m,hit)=>dispatch.report(kind,hit?.vehicle||hit)
+  outside.onTag=(p,id=balance.equipped)=>{
+    vendors.guard.tag(p,id);games.tag(p)
+    const shot=ranged(id)&&id!=='paintball'
+    dispatch.report(p.responseGuard||p.armed?.police?'officer':shot?'shot':'punch',p)
+  }
+  function stageResponse(){
+    balance.restore({small:null,big:'puff',cash:0,karma:0},props.make)
+    if(rehearsal!=='driver'){
+      armor=100
+      dispatch.stage(rehearsal==='convoy'?5:3)
+    }
+    counters.reset(hp,balance)
+    hud()
+  }
   function reset(replaying=false) {
+    dispatch.reset()
     cancelLiftTap()
     if(floorPicker.open)floorPicker.close()
     if(replaying!==true)games.reset()
@@ -1623,7 +1726,7 @@ async function start() {
       if(!stockActive&&!tour.stock)placeOpening(openingPose({city:'malmo'}))
     }
     if(encounter&&!stockActive)startEscape()
-    if(driveStop&&(!stockActive||testRoom==='stockholm')){placeOpening(driveStop);roomProp()}
+    if(driveStop&&(!stockActive||testRoom==='stockholm')){placeOpening(driveStop);if(streetTrial)stageResponse();else roomProp()}
     sharingLoop.dismiss()
     hud()
     notify('')
@@ -2616,6 +2719,7 @@ async function start() {
     tourTarget=null;stallTarget=false;creatorTarget=null;gearTarget=null
     const choicePlace=created.current&&ground&&!vehicle.active&&!gesture.active&&!balance.equipped&&!trip&&!high&&!seat.active&&!zoomed&&!lens&&!chasing&&created.current.focus(player,camera,displayYaw,aim)
     const previous=near,lastPickup=pickup
+    const passing=player.pace>.71&&!aim&&!inspect&&!lens
     const turning=!aim&&1-Math.abs(lastView.dot(camera.quaternion))>1e-8
     lastView.copy(camera.quaternion)
     // Equal scoring for people and equipment. Lead a deliberate camera
@@ -2677,13 +2781,13 @@ async function start() {
       const hit=streetFX.focus(camera,true,aim)
       const prop=tour?tour.poleTarget(hit,centre,aim):hit,b=prop?.object
       const art=artActions.select(outside.scene,camera,player,pavements,true,aim)
-      const plant=props?.leaves?.focus(leafView,lastPickup)
+      const plant=!passing&&props?.leaves?.focus(leafView,lastPickup)
       const windowPick=!ranged(balance.equipped)&&glass.focus(camera,balance.equipped,aim)
       // A distant Roadster cannot win while aiming at a guest or post.
       // Skip its boarding probe entirely until the input can select it.
       const carRange=tour?dist(player,tour.car):Infinity
       const demo=carRange<5.85&&(aim?tour.pointsAtCar(camera,aim):carRange<2.57||tour.driveNext)
-      const vehiclePick=balance.equipped!=='puff'&&vehicle.choose(true,
+      const vehiclePick=vehicle.choose(true,
         m=>m.tesla&&!demo?null:bikeOffset(m),true)
       const candidates=[]
       function offer(key,angle){
@@ -2699,7 +2803,7 @@ async function start() {
       if(windowPick)offer('pane',centre(windowPick.mid,windowPick.mid.y,.52))
       if(!dogDown&&dog?.visible&&dist(player,dog.position)<(ranged(balance.equipped)?arcadeReach:2.33))
         offer('pet',offset(dog.position,dog.position.y+.46,.32))
-      if(prop?.p)offer('prop',centre(prop.p,prop.p.y,.14))
+      if(!passing&&prop?.p)offer('prop',centre(prop.p,prop.p.y,.14))
       if(hitDoor&&(hitDoor===doorway||previewDoor))offer('door',-1)
       else if(doorway)offer('door',focusedDoor(doorway))
       if(drain)offer('pipe',centre(drain))
@@ -2717,11 +2821,11 @@ async function start() {
             const handoff=!tour.stock&&!vehiclePick.locked&&near===tour.guests[0]
             offer('vehicle',score-(handoff?.19:nearDoor?.045:0))
           }
-        }else offer('vehicle',score)
+        }else offer('vehicle',score===null?null:score-(aim?0:.045))
       }
-      if(b)offer('prop',b===tour?.lamp?
+      if(b&&(!passing||b===tour?.lamp&&near))offer('prop',b===tour?.lamp?
         centre(b,1.56,1.53)+(aim?0:.062):centre(b,Math.min(1,b.h*.54),Math.min(.66,b.h*.5)))
-      if(art){
+      if(art&&!passing){
         const p=art.getWorldPosition(new T.Vector3())
         offer('art',centre(p,Math.min(1.16,p.y),.4))
       }
@@ -2748,7 +2852,7 @@ async function start() {
     const canBuild=!!doorway
     if(canBuild)near=null
     const free=ground&&available&&!canBuild&&!chasing&&!zoomed
-    board=fine?aimedVehicle:vehicle&&vehicle.choose(free&&!lens&&balance.equipped!=='puff'&&(!near||dist(player,near)>=reach),bikeOffset)
+    board=fine?aimedVehicle:vehicle&&vehicle.choose(free&&!lens&&(!near||dist(player,near)>=reach),bikeOffset)
     if(board)near=null
     if(fine)pipe=drain
     else{
@@ -2786,7 +2890,7 @@ async function start() {
       else if(!near&&!lens)playful=toys.floor
     }
     if((ground||aloft||hall)&&!pipe&&!pane&&!pet&&!canBuild&&!aimedProp&&!aimedArt&&available&&!zoomed&&!pickup&&!board&&!near&&!playful&&!order&&ranged(balance.equipped))playful=freePulse
-    const streetTarget=fine?aimedProp:scenery===streetFX&&!pipe&&!pet&&!pane&&!board&&!pickup&&!playful?.mesh?streetFX.focus(camera):null
+    const streetTarget=fine?aimedProp:!passing&&scenery===streetFX&&!pipe&&!pet&&!pane&&!board&&!pickup&&!playful?.mesh?streetFX.focus(camera):null
     if((streetTarget||pet)&&!playful?.mesh)playful=null
     if(!fine&&streetTarget?.object&&near&&!near.angry){
       const b=streetTarget.object,h=b.h||1.8
@@ -2843,6 +2947,17 @@ async function start() {
         }else vehicle.choose(false)
       }
     }
+    // A nearby usable door remains available with a weapon drawn and
+    // while escaping. Respect direct aim, the key handoff and locked cars.
+    if(!board&&ground&&available&&!zoomed&&!lens&&!order&&!escaping&&!gear.occupied&&
+       !gear.firing&&!tourTarget&&!pickup&&!canBuild&&!gearTarget&&!aimedArt&&!aimedProp&&
+       (chasing||!aim&&!near)){
+      const m=vehicle.choose(true,bikeOffset,true)
+      if(m&&(!m.tesla||dist(m,player)<2.57)&&
+         (!near||!aim&&(bikeOffset(m)??Infinity)<.13||aim&&(bikeOffset(m)??Infinity)<(contactAngle(near)??Infinity))){
+        board=m;near=pipe=pane=pet=playful=null
+      }
+    }
     // A real hit outranks pursuit, approach and vehicle suggestions. Keep
     // weapon sight mode separate so pressing Fire never swaps equipment.
     if(!lens&&(direct||directGear)){
@@ -2893,7 +3008,7 @@ async function start() {
     if(trip)hint=trip.mode==='stairs'?'Climbing the stairs…':trip.t<.53?'Boarding lift…':'Lift to the roof…'
     if(falling)hint='Falling…'
     camera.updateMatrixWorld()
-    artFocus=hall||pickup||directGear?null:fine?(pickup||pane||pet?null:aimedArt):!canBuild&&!near?.angry&&!lowerStep.active&&!gesture.active&&!pipe&&!vault.active&&!drains.moving&&!trip&&!lens&&!falling&&!hook.moving&&!vehicle.active&&!seat.active&&!balance.picking&&hp?artActions.select(inside?room.scene:outside.scene,camera,player,inside?boxes:pavements):null
+    artFocus=hall||pickup||directGear||passing?null:fine?(pickup||pane||pet?null:aimedArt):!canBuild&&!near?.angry&&!lowerStep.active&&!gesture.active&&!pipe&&!vault.active&&!drains.moving&&!trip&&!lens&&!falling&&!hook.moving&&!vehicle.active&&!seat.active&&!balance.picking&&hp?artActions.select(inside?room.scene:outside.scene,camera,player,inside?boxes:pavements):null
     if(escaping&&board)artFocus=null
     if(artFocus&&near&&!inside){
       const pos=artFocus.getWorldPosition(new T.Vector3())
@@ -3001,6 +3116,16 @@ async function start() {
     // action and its own outline, never an implicit weapon replacement.
     sightPickup=lens&&direct&&['fire','gear:start'].includes(interaction?.primary.id)?direct:null
     if(sightPickup)interaction=choice(sightPickup,interaction.primary,takeAction(sightPickup))
+    // In sights, never take the weapon trigger away from the player.
+    sightBoard=null
+    if(lens&&ground&&available&&!sightPickup&&!gear.occupied&&!order&&
+       ['fire','gear:start'].includes(interaction?.primary.id)){
+      const m=vehicle.choose(true,bikeOffset,true)
+      if(m&&(bikeOffset(m)??Infinity)<.14&&(!m.tesla||dist(m,player)<2.57)){
+        sightBoard=m
+        interaction=choice(m,interaction.primary,access(m))
+      }
+    }
     hints(interaction,controlsUsed.touch,paused()?0:dt)
     // Editing is explicit. No missed double tap can open the atlas.
     const buildDoor=!classic&&doorway&&interaction?.target===doorway&&
@@ -3020,11 +3145,11 @@ async function start() {
     if(!hint&&near?.guest==='huang'&&interaction?.primary.id==='hug'&&tour&&!tour.stock&&
       tour.car.locked&&!tour.keys.base.visible&&dist(player,near)<3.6)hint='Jensen has the Tesla keys'
     reticle.classList.toggle('entrySight',!!(inspect&&(doorway||previewDoor)))
-    const target=sightPickup?sightPickup.mesh:stockItem?stockItem.mesh:gearTarget?.mesh||(creatorTarget?creatorTarget.root:stallTarget?stall.mesh:tourTarget?tourTarget.base:routeFocus==='hook'?hook.highlight:routeFocus==='return'?deck.mesh:
+    const target=sightBoard?sightBoard.mesh:sightPickup?sightPickup.mesh:stockItem?stockItem.mesh:gearTarget?.mesh||(creatorTarget?creatorTarget.root:stallTarget?stall.mesh:tourTarget?tourTarget.base:routeFocus==='hook'?hook.highlight:routeFocus==='return'?deck.mesh:
       artFocus||pipe?.mesh||pet||pane||near?.body||board?.mesh||mooring?.steps||pickup?.mesh||pickup?.container?.model||
       (pickup?.searchMask&&pickup)||playful?.mesh||
       selectedProp)
-    const active=(!lens||sightPickup)&&!trip&&!drains.moving&&!vault.active&&interaction
+    const active=(!lens||sightPickup||sightBoard)&&!trip&&!drains.moving&&!vault.active&&interaction
     const hostile=active&&!sightPickup&&near?.angry&&interaction.target===near
     if(hostile&&!threatOutline&&play.outline)threatOutline=outline(outside.scene,renderer,true)
     // Detach the old contour before attaching another to the same rig.
@@ -3210,7 +3335,11 @@ async function start() {
     const row=[...games.routes,...vendors.shops()].find(q=>q.place===destination.place.id&&q.id===visitId)
     if(!row||!await visitGame(row))notify('Location unavailable · Start here instead',3200)
   }
-  if(rehearsal){
+  if(streetTrial){
+    await registry
+    if(driveStop)placeOpening(driveStop)
+    stageResponse()
+  }else if(rehearsal){
     await registry
     const loadout={grapple:[null,'grapple'],carry:['paintball','minigun'],tools:['toolkit','grapple'],range:['pop','bow'],
       splash:['paintball','extinguisher'],throw:['bottle','bat'],utility:['brick','hose'],
@@ -3491,6 +3620,7 @@ async function start() {
     const flat = !stockActive&&!created.added&&overview > (underCanopy ? 0.025 : 0.77)
     outside.block.visible = outside.canal.visible = !stockActive&&!flat
     if(malmo&&(stockActive||flat))malmo.group.visible=false
+    outside.trafficPressure=budget.pressure
     if (vehicle) vehicle.visibility(!flat,budget.pressure,lens||zoomed)
     if (flat) for (const p of outside.people) p.distant.visible = p.g.visible = false
     player.g.scale.setScalar(1 + overview * 2.7)
@@ -3612,7 +3742,7 @@ async function start() {
       cam.pitch=-.055
     }
     camera.position.set(cam.x, cam.y, cam.z)
-    camera.rotation.set(cam.pitch,boomYaw-cartView*.065,0,'YXZ')
+    camera.rotation.set(cam.pitch,boomYaw+(cam.driveYaw||0)-cartView*.065,0,'YXZ')
     if(shot){
       const look=camera.quaternion.clone()
       camera.lookAt(shot.x,player.level+1.1,shot.z)
@@ -3674,6 +3804,7 @@ async function start() {
     else if(!inside&&(trainView||stockActive||malmo)&&!vehicle.active&&Math.abs(camera.position.y-player.level-1.42)<.71&&
         close<(streetView ? .52 : (trainView||platformGuard||setBack||streetCamera&&!lens&&!inspect ? 1.31 : .56))**2)player.g.visible=false
     camera.updateMatrixWorld()
+    dispatch.update(dt,{alive:hp>0,hidden:!!(inside||homes.inside||rail?.active||trip||player.swimming),paused:!!(opening||flat||inspection)})
     vendors.guard.alert(dt,camera,lens,!!(hp&&vendors.current&&!inspect&&!flat&&!opening))
     if(!inside)drawPeople.prepare()
     gaze.update(player, displayYaw, cam.pitch, overview, dt)
@@ -3695,7 +3826,7 @@ async function start() {
     phase='audio'
     sound.update(dt,{player,outside,vehicle,gesture,hook,drains,vault,lowerStep,falling,inside,trip,balance,hp,yaw:displayYaw})
     markers.update(now,inspection||lens||overview>.44||!!inspect)
-    if(!inside)compass.update(now,displayYaw,vehicle.active,markers)
+    if(!inside)compass.update(now,displayYaw,vehicle.active,markers,vehicle.speed,dispatch)
     phase='focus'
     targets(dt)
     const ready=!!hp&&!opening&&!gesture.active&&!player.action&&!trip&&!falling&&!balance.picking&&

@@ -18,10 +18,11 @@ import {currentFormat,edgeDistance} from '../../src/creator/contract.js'
 import {edges} from '../../src/rooms/facade.js'
 
 const {abs,sin,cos,hypot,PI}=Math
-function drive({x=0,z=12,angle=0,boxes=[],people=[],malmo,stockholm,place,gas=1,listen=true,parked=false}){
+function drive({x=0,z=12,angle=0,boxes=[],people=[],malmo,stockholm,place,gas=1,listen=true,parked=false,glide}){
   const scene=new Scene(),events=[],losses=[]
   const world={fleet:[],boxes,people,scene,malmo,stockholm}
-  const p={x:x+1.9*sin(angle),z:z+1.9*cos(angle),angle:0,level:0,g:new Group(),stride:0}
+  const door=glide?-1.9*glide:1.9
+  const p={x:x+door*sin(angle),z:z+door*cos(angle),angle:0,level:0,g:new Group(),stride:0}
   let hp=100
   const controller=ride(world,p,()=>{},(_,loss,total)=>{
     losses.push(loss);hp=crashHealth(hp,loss,total)
@@ -35,7 +36,11 @@ function drive({x=0,z=12,angle=0,boxes=[],people=[],malmo,stockholm,place,gas=1,
   assert(controller.enter())
   for(let i=0;i<60;i++)controller.update(1/30,0,0)
   assert(controller.driving)
-  for(let i=0;i<90;i++)controller.update(1/30,0,gas)
+  if(glide){
+    const speed=21
+    Object.assign(car,{speed,vx:speed*cos(angle),vz:-speed*sin(angle)})
+    for(let i=0;i<30;i++)controller.update(1/30,.1*glide,speed/car.spec.top)
+  }else for(let i=0;i<135;i++)controller.update(1/30,0,gas)
   return {events,car,losses,stats:controller.stats,pose:[car.x,car.z,car.speed,car.angle,hp]}
 }
 function one(run,dx,dz){
@@ -49,10 +54,11 @@ function one(run,dx,dz){
   return e
 }
 const wall={x:8,z:12,w:2,d:18,h:9}
-const legacy=drive({boxes:[wall]})
+// Allow enough run-up for a damaging approach with the city EV.
+const legacy=drive({x:-3,boxes:[wall]})
 assert.equal(one(legacy,1,0).x,7)
 assert(legacy.pose[4]<100)
-const silent=drive({boxes:[wall],listen:false})
+const silent=drive({x:-3,boxes:[wall],listen:false})
 for(const key of ['losses','stats','pose'])assert.deepEqual(legacy[key],silent[key])
 assert.equal(one(drive({boxes:[{...wall,x:-8}],gas:-1}),-1,0).x,-7)
 console.log('PASS legacy forward/reverse, one event while held, identical driving, HP and car wear counters')
@@ -70,6 +76,25 @@ city.nav.box(258,250,2,18,0,0,22)
 const s=one(drive({...start,angle:-.27}),1,0)
 assert(abs(s.x-(S+257))<.3)
 console.log('PASS Malmö and Stockholm wall points',m.x,s.x)
+
+// Slanted facades between the old radial sample headings must remain
+// continuous tangents in both city systems, in either direction of travel.
+for(const stock of [false,true])for(const side of [-1,1]){
+  const a=.35,angle=a-side*.14
+  const x=stock?S+250:145,z=stock?S+250:12
+  const u=x+side*3.14*sin(a),v=z+side*3.14*cos(a)
+  const nav=stock?north({buildings:[],water:[]}):district()
+  const region={nav}
+  if(stock){
+    Object.assign(region,trafficSpace(region))
+    nav.box(u-S,v-S,140,4,a,0,22)
+  }else nav.insert([quad(u,v,140,4,a).map(p=>es(...p))],0,16,'house',{})
+  const run=drive({x,z,angle,[stock?'stockholm':'malmo']:region,glide:side})
+  const dist=(run.car.x-x)*cos(a)-(run.car.z-z)*sin(a)
+  assert(dist>20&&run.car.speed>20.5,'preserve tangent on mapped wall')
+  assert(run.stats.scrapes===1&&!run.stats.impacts&&!run.events.length&&!run.losses.length)
+}
+console.log('PASS mapped slanted wall scrapes with no building cut or crash')
 
 registerHooks({load(url,ctx,next){
   if(url.endsWith('.webp'))return {format:'module',shortCircuit:true,source:'export default ""'}

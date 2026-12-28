@@ -9,15 +9,15 @@ const {startFleet,vehicleFits}=await import('../src/play/mobility.js')
 const {fleetMesh,fleetDetail}=await import('../src/play/garage.js')
 const {afloat,automaticBerth,coastalBerth}=await import('../src/play/coast.js')
 const {vehicleSizes}=await import('../src/play/catalog.js')
-const {engineNote}=await import('../src/soundscape.js')
+const {engineNote,sound}=await import('../src/soundscape.js')
 const {cos,sin,hypot,PI}=Math
 
-function scene(){
+function scene(crash){
   const outside={fleet:[],boxes:[],people:[],scene:new T.Scene()}
   const player={g:new T.Group(),body:new T.Group(),trunk:new T.Group(),limbs:[],
     x:140,z:2.41,level:0,angle:0,stride:0,pace:0,swimming:false}
   const notices=[]
-  const driver=ride(outside,player,t=>notices.push(t))
+  const driver=ride(outside,player,t=>notices.push(t),crash)
   const run=(n,steer=0,power=0)=>{
     for(let i=0;i<n;i++)driver.update(1/60,steer,power)
   }
@@ -66,7 +66,7 @@ for(const [kind,[l,w,h]] of Object.entries(vehicleSizes)){
   assert(m)
   assert(!driver.install(kind,{x:146,z:1,id:'demo',angle:0}),'duplicate id')
   board(m)
-  run(90,0,1)
+  run(180,0,1)
   assert(m.x>142,kind+' must move')
   speeds[kind]=m.speed
   const note=engineNote(m,m.speed,.5)
@@ -74,6 +74,8 @@ for(const [kind,[l,w,h]] of Object.entries(vehicleSizes)){
   run(16,.73,.6)
   assert(m.angle<-.005,kind+' must turn')
   driver.pose()
+  for(let i=0;i<120&&m.speed>.1;i++)run(1,0,-1)
+  assert(m.speed<=.1,kind+' service brake')
   run(165)
   exit()
   assert(driver.remove(m)&&!driver.remove(m))
@@ -269,6 +271,97 @@ function start(world,m){
   if(m.bus)Object.assign(world.player,{x:m.x+2.81,z:-1.3})
   world.board(m)
 }
+// Use a real installed car and collision slices. Stage the initial motion
+// so contact angle, rather than a change in launch time, controls the case.
+function strip(speed,angle=0,tesla=false){
+  const losses=[],offences=[],edits=[]
+  const world=scene((m,loss,total)=>losses.push({m,loss,total}))
+  const {outside,driver}=world
+  const m=driver.install(tesla?'sport':'ev',{id:'driver',x:140,z:1,angle})
+  if(tesla)Object.assign(m,{tesla,spec:null,landings:0})
+  assert(driver.seat(m))
+  outside.onTrafficOffence=(kind,car,target)=>offences.push({kind,car,target})
+  outside.buildingImpact=hit=>edits.push(hit)
+  Object.assign(m,{speed,vx:speed*cos(angle),vz:-speed*sin(angle)})
+  return {...world,m,losses,offences,edits}
+}
+for(const side of [-1,1])for(const tesla of [false,true]){
+  const {driver,run,outside,m,losses,offences,edits}=strip(18,-.24*side,tesla)
+  const z=1+side*(.965+sin(.24)*2.25+.072)
+  outside.boxes.push({x:170,z,d:.05,w:130,h:8})
+  const cues=[],play=sound.play
+  sound.play=kind=>cues.push(kind)
+  let firstX,lastX
+  for(let i=0;i<60;i++){
+    run(1,side*.26,18/m.spec.top)
+    if(driver.stats.sparks){
+      firstX??=m.x;lastX=m.x
+      assert(driver.stats.sparks<=48)
+    }
+    assert(!m.stunt&&!m.tumble&&!m.inverted&&!m.braking)
+    assert(Math.abs(z-m.z)>m.width*.5,'stays on this side of the wall')
+  }
+  assert(m.x>155&&m.speed>16&&lastX-firstX>10,'moves along wall with continuing sparks')
+  sound.play=play
+  assert(cues.length>=2&&cues.length<=4&&cues.every(k=>k==='scrape'),'bounded scrape sound only')
+  assert(driver.stats.scrapes===1&&!driver.stats.impacts&&!driver.stats.shattered)
+  assert.equal(losses.length+offences.length+edits.length,0)
+  assert(m.wear.scuffs[side===1?'right':'left']>0)
+  assert(m.shell.parts.some(({g,original})=>g.attributes.position.array.some((p,i)=>
+    Math.abs(original.attributes.position.array[i]-p)>.003)),'rub visible on the private body mesh')
+  assert(!m.wear.power&&!m.wear.steer&&!m.wear.grip&&!m.wear.axles)
+  run(66,-side*.36,0)
+  assert(!driver.stats.sparks&&Math.abs(z-m.z)>1.5,'can steer away')
+  driver.reset()
+  assert(!m.wear&&!driver.stats.sparks&&!driver.stats.scrapes)
+}
+console.log('PASS sustained side scrapes, contact sparks, cosmetic wear, steering clear, no HP, surface cut, offence or boost')
+const wall={x:142.6,z:1,w:.15,d:22,h:7}
+for(const ob of ['wall','car','person','nudge','uncut']){
+  const {driver,run,outside,m,offences,edits}=strip(ob==='nudge'?2:13)
+  const p={x:142.6,z:1}
+  if(ob==='wall'||ob==='uncut')outside.boxes.push(wall)
+  if(ob==='uncut')outside.buildingImpact=()=>null
+  if(ob==='person'||ob==='nudge')outside.people.push(p)
+  const other=ob==='car'&&near({driver},'petrol',145)
+  run(26)
+  assert.equal(offences.length,ob==='nudge'||ob==='uncut'?0:1,ob)
+  if(ob==='nudge')assert(p.gentle&&driver.stats.bumps===1)
+  if(!offences.length)continue
+  const [{kind,car,target}]=offences
+  assert.equal(car,m)
+  assert.equal(kind,ob==='person'?'person':'collision')
+  if(ob==='person')assert.equal(target,p)
+  if(ob==='wall')assert.equal(target,edits[0])
+  if(ob==='car')assert.equal(target.vehicle,other)
+}
+for(const vx of [5,17]){
+  const {run,outside,m,losses,offences}=strip(18)
+  const hits=[]
+  const unit={x:145,z:1,length:4.5,width:1.9,angle:0,vx,vz:0,impact:v=>hits.push(v)}
+  for(let i=-2;i<=2;i++)outside.boxes.push({x:unit.x+i*.9,z:1,w:.9,d:1.9,h:1.6,kind:'response',responseUnit:unit})
+  run(8)
+  assert(!offences.length)
+  if(vx===5)assert(hits.length===1&&hits[0]>12&&hits[0]<13)
+  else assert(!hits.length&&!losses.length&&m.speed>16,'co-moving unit')
+}
+console.log('PASS player damage and pedestrian reporting, nudge and unconfirmed surface exclusions, relative response contacts')
+for(const ob of ['minor','parking','low barrier','tall wall','trapped']){
+  const {run,outside,m,losses}=strip(ob==='parking'?3:31,0,true)
+  const bin={kind:'bin',model:new T.Group(),x:142.9,z:1,w:.4,d:.4,h:.9}
+  outside.boxes.push(ob==='minor'?bin:{...wall,h:ob==='low barrier'?1.4:7})
+  if(ob==='trapped')outside.boxes.push({...wall,x:137.4})
+  run(9)
+  if(ob==='minor')assert(bin.broken&&m.speed>29&&!m.stunt&&!losses.length)
+  if(ob==='parking')assert(!m.stunt&&!m.tumble&&!m.totaled)
+  if(ob==='trapped')assert(!m.stunt&&m.totaled&&losses[0].total)
+  if(ob==='low barrier'||ob==='tall wall'){
+    assert.equal(m.stunt?.direction,ob==='low barrier'?1:-1)
+    run(125)
+    assert(!m.stunt&&m.landings===1&&!losses.length&&!m.wear)
+  }
+}
+console.log('PASS Roadster knocks minor props aside, parks, boosts over or away from hard contacts and crashes when trapped')
 const basin={wet:(x,z,r)=>x+r<180&&x-r>101&&Math.abs(z)+r<16,y:-1.3,dry:()=>true}
 for(const [kind,speed] of Object.entries({bus:16,bicycle:6.1,scooter:6.4,motorcycle:19,forklift:4.54,speedboat:15,jetski:16})){
   const world=scene(),{outside,driver,run}=world

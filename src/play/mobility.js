@@ -2,6 +2,7 @@ import * as T from 'three'
 import {S} from '../stockholm/places.js'
 import {busParts,copyVehicle} from '../malmo/parking.js'
 import {cityRuns} from '../malmo/flow.js'
+import {curbParking} from '../street-parking.js'
 import {touches} from '../creator/contract.js'
 import {vehicleSizes} from './catalog.js'
 import {watercraft} from './coast.js'
@@ -9,7 +10,7 @@ import {fleetMesh} from './garage.js'
 
 const {cos,sin,abs,min,max,atan2,PI,hypot}=Math
 const wheelers=new Set(['motorcycle','scooter','bicycle'])
-export const boardName={compact:'Drive compact',estate:'Drive estate',sport:'Drive sports car',petrol:'Drive car',ev:'Drive EV',
+export const boardName={compact:'Enter car',estate:'Enter car',sport:'Enter car',petrol:'Enter car',ev:'Enter car',
   police:'Drive police car',truck:'Drive truck',van:'Drive van',bus:'Board bus',motorcycle:'Ride motorcycle',
   scooter:'Ride scooter',bicycle:'Ride bike',forklift:'Drive forklift',speedboat:'Board speedboat',jetski:'Ride jet ski'}
 
@@ -121,6 +122,7 @@ export function districtFleet(ride,city,stock,lists){
     if(m&&stock)city.fleet.push(m)
   }
   ride.marina.native(city,stock,install)
+  city.curb=curbParking(city,stock,install)
 }
 
 export function startPoint(ride,outside,kind,safe){

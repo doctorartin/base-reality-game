@@ -44,7 +44,7 @@ export function unobstructed(a,b,boxes,ignoreVehicle,endHeight){
     // At a shared hoop, the two thin open frames have overlapping solid
     // parking boxes. They still block movement, but not each other's view.
     if(ignoreVehicle?.docked&&wall.vehicle?.docked&&Math.abs(wall.z-b.z)<.18)continue
-    if(wall.broken||(ignoreVehicle&&wall.vehicle===ignoreVehicle)||
+    if(wall.broken||(ignoreVehicle&&(wall.vehicle===ignoreVehicle||wall.responseUnit===ignoreVehicle))||
        (endHeight===undefined&&wall.h<1)||Math.abs(wall.x-a.x)>wall.w/2+Math.abs(dx)||
        Math.abs(wall.z-a.z)>wall.d/2+Math.abs(dz))continue
     const x=(wall.x-a.x)/(dx||1e-8),z=(wall.z-a.z)/(dz||1e-8)
@@ -70,6 +70,7 @@ const punchDuration = 0.64
 export function eligible(p, chasing) {
   // Pursuers can be countered during their windup, too.
   if (!p.g.visible || p.bump>0 || p.ragdoll?.driven) return false
+  if(p.responseGuard)return !p.action
   if(p.armsDealer)return !p.action&&p.offerShot
   if (!chasing) return !p.angry && !p.action
   return p.angry && ['run','alert','strike'].includes(p.action)
@@ -273,6 +274,7 @@ export function social(player, people, obstacles, damage, completed=()=>{},repor
     }
     if (player.action === 'ouch' && t > recovery) act(player, '')
     for (const p of people) {
+      if(p.responseGuard&&!p.action&&!p.bump&&!p.ragdoll?.driven)continue
       if(p.armsDealer&&!p.action){
         p.angry=false;p.t+=dt;p.pace=0
         observe(p,player,dist(p,player),dt,sees)

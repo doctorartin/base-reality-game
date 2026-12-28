@@ -359,6 +359,9 @@ src/play/marina.js
 src/play/mobility.js
 src/play/placement.js
 src/play/progress.js
+src/play/response-art.js
+src/play/response-road.js
+src/play/response.js
 src/play/roof-lines.js
 src/play/roof-pickups.js
 src/play/routes.js
@@ -366,6 +369,7 @@ src/play/rules.js
 src/play/shop-art.js
 src/play/stores.js
 src/play/symbols.js
+src/play/wanted.js
 src/playable.js
 src/playtest.js
 src/polis.js
@@ -478,6 +482,7 @@ src/stockholm/surfaces.js
 src/stockholm/vasastan.js
 src/stockholm/waterfront.js
 src/street-car-look.js
+src/street-parking.js
 src/street-play.js
 src/street-repair.js
 src/street.js
@@ -624,7 +629,9 @@ tools/verify-mobility.mjs
 tools/verify-original.mjs
 tools/verify-paint.py
 tools/verify-photo-gate.py
+tools/verify-response.mjs
 tools/verify-stockholm.mjs
+tools/verify-streets.mjs
 tools/verify-stunt.mjs
 tools/verify-surfaces.mjs
 tools/verify-v16.mjs

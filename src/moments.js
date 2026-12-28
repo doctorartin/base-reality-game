@@ -35,9 +35,10 @@ export async function handoff({origin,area,title,source,moment='',copy=false,aut
 export function sharing(el,journey,send,inbound){
   const cue=el('momentCue'),status=el('shareStatus')
   const sessionKey='junction.moment-cue.1'
-  let latest=inbound?.moment||'',offered='',seen=false,activeCity=inbound?.city||'',atOpening=false,timer
+  let latest=inbound?.moment||'',offered='',seen=false,activeCity=inbound?.city||'',atOpening=false,timer,fade
   try{seen=sessionStorage.getItem(sessionKey)==='1'}catch{}
   function dismiss(){
+    clearTimeout(fade)
     cue.hidden=true
     offered=''
   }
@@ -56,6 +57,7 @@ export function sharing(el,journey,send,inbound){
     seen=true
     try{sessionStorage.setItem(sessionKey,'1')}catch{}
     journey.prompt(id)
+    fade=setTimeout(dismiss,4250)
   }
   function current(){
     return latest&&cityForMoment(latest)===activeCity?latest:''

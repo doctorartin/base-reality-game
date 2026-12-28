@@ -77,7 +77,10 @@ export function drivingChecks(qa,reset){
   const lost=qa.hp
   go(150,.82,0)
   assert(!ev.tumble&&!ev.inverted&&qa.hp===lost&&lost>10)
+  // The damaged electric drivetrain now ramps up even in reverse.
   go(55,0,-1)
+  assert(ev.speed<-.2&&!ev.braking,'reverse engages after the wheel landing')
+  go(107,0,-1)
   assert(ev.speed< -1.7,'drive away under the remaining power')
   boxes.splice(boxes.indexOf(wall),1)
   console.log('PASS repairable flight, wheel landing, recovery and no extra HP charge')

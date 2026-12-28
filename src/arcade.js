@@ -33,11 +33,13 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
   const bikes=[],decor=[],sceneRay=new T.Raycaster()
   const comet=flightFX(scene,arrive)
   const span=5.1
+  const targets=()=>outside.responseVehicles?.length?fleet.concat(outside.responseVehicles):fleet
   function arrive(point,subject){
     // The effect lands with the visible comet, never on launch. A
     // cancelled flight (including Reset) owns no pending surface edit.
     const impact=outside.buildings?.pulse(point,subject?.contact)
-    if(impact)outside.surfaceFeedback?.(impact)
+    outside.onOffence?.(impact||subject?.wall||subject?.g?'blast':'noise')
+    if(impact)outside.surfaceFeedback?.(impact,false)
     outside.malmo?.items?.pulse?.(point,span)
     sound.play('explosion',point)
     const near=(b,h=1)=>Math.hypot(Math.max(0,Math.abs(point.x-b.x)-(b.w||0)/2),
@@ -51,9 +53,11 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
       vistaFX.scatter(p)
       onActor(p)
     }
-    for(const v of fleet){
+    for(const v of targets()){
       if(v.boat||v.forklift||v.wrecked||driver.occupied===v)continue
       if(v!==subject&&!(v.spans||v.sections||[v.wall]).some(b=>near(b,v.bus?3.15:1.55)))continue
+      if(v.response){v.take('puff');continue}
+      outside.onOffence?.('wreck',v)
       if(!v.bike){flare.burn(v);continue}
       const angle=Math.atan2(v.x-point.x,v.z-point.z)
       v.wrecked=true
@@ -94,8 +98,9 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
     const hit=sceneRay.intersectObjects(draw,false)[0]
     let end=hit?.point||sceneRay.ray.at(far,new T.Vector3()),subject=null
     if(direction.y<0&&-eye.y/direction.y<eye.distanceTo(end))end=sceneRay.ray.at(-eye.y/direction.y,new T.Vector3())
-    for(const v of fleet){
+    for(const v of targets()){
       if(!v.mesh.visible)continue
+      if(v.response)v.mesh.updateWorldMatrix(true,true)
       const meshes=[]
       v.mesh.traverseVisible(o=>{if(o.isMesh)meshes.push(o)})
       const h=sceneRay.intersectObjects(meshes,false)[0]
@@ -129,7 +134,7 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
   }
   function carFocus(angle,other,previous,range=arcadeReach){
     let best=null,score=other??.34
-    for(const car of fleet){
+    for(const car of targets()){
       if(car.wrecked||!car.mesh.visible||dist(car,player)>=range)continue
       const x=angle(car)
       if(x===null)continue
@@ -163,7 +168,7 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
         }
       })
     }
-    for(const v of fleet)if(v.mesh.visible){
+    for(const v of targets())if(v.mesh.visible){
       v.mesh.updateWorldMatrix(true,true)
       test(v.mesh,v)
     }
@@ -204,7 +209,11 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
     }else if(subject==='dog'){
       outside.hitDog();struckDog=true;result='dog'
     }else if(subject&&subject!=='water'){
-      result=wheels.strike(subject,hit)?'tyre':components.strike(first,null,subject,id)||'vehicle'
+      if(subject.response){subject.take(id);result='vehicle'}
+      else{
+        outside.onOffence?.('damage',subject)
+        result=wheels.strike(subject,hit)?'tyre':components.strike(first,null,subject,id)||'vehicle'
+      }
     }else if(first?.fixture){
       result=outside.malmo.items.strike(first,id)
     }else if(first&&!subject){
@@ -239,6 +248,7 @@ export function arcade(outside,player,onStone,driver,vistaFX,onActor,proxy=()=>n
     if(dist(player,center)>=(id==='vista'?vistaReach:arcadeReach)||
       !(player.rooftop&&!car?clearTag(player,center,boxes):unobstructed(player,center,boxes,car)))return false
     if(floorPlay)return false
+    if(car?.response&&id!=='paintball'&&id!=='bow')car.take(id)
     cooldown=shots[id].delay
     age=0
     effect={id,x:center.x,z:center.z,y:(center.level||0)+1.04}

@@ -4,6 +4,7 @@ import * as T from 'three'
 import {midnight} from './cameos.js'
 import {actor,resetActor} from './people.js'
 import {intersects} from './layout.js'
+export {streetAt} from './street-parking.js'
 const {cos,sin,abs,hypot,min,max,PI}=Math
 
 // In this frame, right of +X is +Z. Positive lateral offset is to the
@@ -32,6 +33,7 @@ export function traffic(outside,player,place,camera){
  const view=new T.Frustum(),vp=new T.Matrix4(),sphere=new T.Sphere(new T.Vector3(),3)
  function unseen(q){
    if(distance(player,q)<18)return false
+   if(distance(player,q)>236)return true
    if(!camera)return distance(player,q)>74
    view.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
    sphere.center.set(q.x,.8,q.z)
@@ -41,7 +43,7 @@ export function traffic(outside,player,place,camera){
  const models=fleet.filter(m=>!m.bus&&!m.bike).slice(0,3)
  const distance=(m,q)=>hypot(m.x-q.x,m.z-q.z)
  function add(attach,barriers,north=false,route=null){
-   const lanes=route?[[route.x,route.z,route.angle,route.length,0]]:north?[[115.1,-28,-PI/2,47,0]]:[[-52,0,0,138,3],[86,0,PI,138,36]]
+   const lanes=route?[[route.x,route.z,route.angle,route.length,0]]:north?[[115.1,-28,-PI/2,47,0]]:[[-52,0,0,148,3],[96,0,PI,148,46]]
    for(const [x,z,angle,length,start] of lanes){
      const dir={x:cos(angle),z:-sin(angle)}
      const kind=route?streetFleet[cars.length%streetFleet.length]:null
@@ -76,7 +78,10 @@ export function traffic(outside,player,place,camera){
    }
  }
  function update(dt,occupied,selected){
+   outside.malmo?.curb?.update(outside,player,dt,unseen,place,occupied,selected)
+   outside.stockholm?.curb?.update(outside,player,dt,unseen,place,occupied,selected)
    outside.malmo?.traffic?.update(player,dt,unseen,place,selected||occupied)
+   outside.stockholm?.traffic?.update(player,dt,unseen,place,selected||occupied)
    for(const m of cars){
      if(!m.pilot||m===occupied)continue
      const l=m.lane,{dir}=l
@@ -85,10 +90,20 @@ export function traffic(outside,player,place,camera){
        if(m.wrecked)m.pilot=null
      }
      if(l.parked||l.route&&distance(m,player)>145)continue
+     // Keep nearby yielding and collision checks at full rate. On a
+     // constrained device, batch distant drivers into smaller updates.
+     let step=dt
+     if(l.route&&outside.trafficPressure>=2&&distance(m,player)>72){
+       l.elapsed=(l.elapsed||0)+dt
+       if(l.elapsed<.09)continue
+       step=min(.14,l.elapsed)
+     }
+     l.elapsed=0
      const probe={}
      function free(t){
        const q=course(l,t),c=abs(cos(q.angle)),s=abs(sin(q.angle))
        if(l.route?.city&&outside.malmo.nav.car(m,q.x,q.z,dir.x,-dir.z))return false
+       if(l.route?.stock&&outside.stockholm.blockedCar(m,q.x,q.z,dir.x,-dir.z))return false
        probe.x=q.x;probe.z=q.z
        probe.w=c*4.52+s*1.95;probe.d=s*4.52+c*1.95
        const blocks=p=>!p.hidden&&(p.level||0)<1.9&&abs(p.x-probe.x)<probe.w/2+.5&&abs(p.z-probe.z)<probe.d/2+.5
@@ -125,8 +140,8 @@ export function traffic(outside,player,place,camera){
      const stop=red||m===selected||distance(m,player)<3.6||room<.03||!free(l.progress+min(braking,gap))
      const speed=stop?0:min(cross?3.25:l.pullIn&&abs(m.x-1)<9?2.1:5.4,Math.sqrt(max(0,8*room)))
      m.braking=speed<l.velocity-.05||bay&&gap<.035
-     l.velocity=max(0,l.velocity+max(-7*dt,min(1.75*dt,speed-l.velocity)))
-     const t=min(limit,l.progress+l.velocity*dt)
+     l.velocity=max(0,l.velocity+max(-7*step,min(1.75*step,speed-l.velocity)))
+     const t=min(limit,l.progress+l.velocity*step)
      if(t>l.progress&&free(t)){
        l.progress=t
        Object.assign(m,course(l,t));place(m)
@@ -145,14 +160,17 @@ export function traffic(outside,player,place,camera){
    people.push(p);m.pilot=null
  }
  function reset(){
+   outside.malmo?.curb?.reset()
+   outside.stockholm?.curb?.reset()
    outside.malmo?.traffic?.reset()
+   outside.stockholm?.traffic?.reset()
    for(const m of cars){
      const l=m.lane,p=l.pilot,i=people.indexOf(p)
      if(i!==-1)people.splice(i,1)
      resetActor(p)
      p.g.visible=false
      if(p.distant)p.distant.visible=false
-     l.parked=false;l.rest=0;l.visited=false;l.pullIn=!l.north&&!l.route&&l.dir.x<0;l.progress=l.start;l.velocity=0;m.pilot=p
+     l.parked=false;l.elapsed=0;l.rest=0;l.visited=false;l.pullIn=!l.north&&!l.route&&l.dir.x<0;l.progress=l.start;l.velocity=0;m.pilot=p
    }
  }
  return {add,reset,update,eject}

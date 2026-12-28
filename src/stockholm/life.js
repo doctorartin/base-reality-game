@@ -1,6 +1,7 @@
 import {lend} from '../human/identity.js'
 import {fleetMesh,streetFleet} from '../play/garage.js'
 import {strideCache,stepDistant} from '../malmo/steps.js'
+import {localTraffic} from '../malmo/flow.js'
 import * as T from 'three'
 import {actor,resetActor} from '../people.js'
 import {S,stops} from './places.js'
@@ -246,7 +247,7 @@ export function activity(city,outside,vehicle){
 // Use the shared traffic controller for short through lanes on ordinary
 // mapped streets. It can stop for people, brake, be taken over and only
 // recycle with both ends out of view. Trams keep their own right of way.
-export function throughLanes(city){
+export function throughLanes(city,runs){
   const anchors=[[-234,-95],[-389,-58],[41,-136],[183,-50],[309,199],
     [-411,106],[-66,-167],[-257,-339],[458,142],[606,-90],[-355,398],[-203,140]]
   const lines=[]
@@ -254,8 +255,17 @@ export function throughLanes(city){
     if(w<6.45)continue
     for(let i=1;i<p.length;i++){
       const [x,z]=p[i-1],[u,v]=p[i],d=hypot(u-x,v-z)
-      if(d<70||d>355||hypot((x+u)/2,(z+v)/2)>746)continue
-      lines.push({x,z,u,v,d,k:one?0:w*.235})
+      if(d<38||d>355)continue
+      const r=hypot((x+u)/2,(z+v)/2),k=one?0:w*.235
+      const line={x,z,u,v,d,k}
+      // The authored approaches remain the starting positions. Lend
+      // those same drivers to the outer districts on ordinary streets.
+      if(runs&&r>145)for(const dir of one?[1]:[1,-1]){
+        const c=dir*(u-x)/d,s=dir*(v-z)/d
+        runs.push({x:S+(dir>0?x:u)+c*7-s*k,z:S+(dir>0?z:v)+s*7+c*k,
+          angle:-atan2(s,c),length:min(135,d-14),segment:line,stock:true})
+      }
+      if(d>=70&&r<=746)lines.push(line)
     }
   }
   const route=city.data.rails.filter(([n])=>n===1).map(([,p])=>p)
@@ -281,24 +291,33 @@ export function throughLanes(city){
       }
       if(to-from<48)continue
       const [X,Z]=coords(from+3)
-      rows.push({x:S+X,z:S+Z,angle:-atan2(s,c),length:min(130,to-from-6),stock:true})
+      rows.push({x:S+X,z:S+Z,angle:-atan2(s,c),length:min(130,to-from-6),segment:line,stock:true})
       line.used=true
       break
     }
   }
   for(const s of [-1,1]){
     const [x,z]=goldPoint(s>0?5:span-5,s*7.82)
-    rows.push({x:S+x,z:S+z,angle:gold[2]+(s>0?0:PI),length:span-10,stock:true})
+    rows.push({x:S+x,z:S+z,angle:gold[2]+(s>0?0:PI),length:span-10,stock:true,bridge:true})
   }
   return rows
 }
 function lanes(city,outside,vehicle){
-  for(const row of throughLanes(city)){
+  const runs=[],pool=[]
+  for(const row of throughLanes(city,runs)){
     const n=outside.fleet.length
     vehicle.addTraffic(city.objects,row)
     if(outside.fleet.length===n)continue
     const car=outside.fleet[n]
     car.stock=true
     city.fleet.push(car)
+    if(!row.bridge)pool.push(car)
   }
+  const tracks=city.data.rails.filter(([n])=>n===1).map(([,p])=>p)
+  function blocked(m,x,z,c,s){
+    return roadY(x-S,z-S)>.01||city.blockedCar(m,x,z,c,s)||
+      stops.some(p=>(p.spawn[0]-x)**2+(p.spawn[1]-z)**2<4.2**2)||
+      tracks.some(p=>p.some((q,i)=>i>0&&along(x-S,z-S,p[i-1],q)<3.16**2))
+  }
+  city.traffic=localTraffic(city,outside,vehicle,city.objects,{runs,pool,blocked})
 }

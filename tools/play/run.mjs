@@ -74,7 +74,10 @@ function drive(row,goal,dt){
   const steer=max(-1,min(1,diff*1.14))
   const desired=row.kind==='stunt'?car.spec.top:goal.action==='drop'?min(12,max(0,(d-2)*1.1)):
     row.kind==='race'?14.8:10
-  vehicle.update(dt,steer,desired/car.spec.top)
+  // Lift-off coasts. Approach a drop using the service brake, then
+  // release it at walking pace so the van never selects reverse.
+  const brake=goal.action==='drop'&&car.speed>desired+.35
+  vehicle.update(dt,steer,brake?-1:desired/car.spec.top)
 }
 function walk(goal,dt,state){
   const d=separation(player,goal),amount=min(5*dt,d)

@@ -27,7 +27,8 @@ export function shock(m,part,controlled){
 // Contact at the nearest edge of the overlap, including rotated doors. The
 // standing player's axis-aligned slices are only a broad phase for cars.
 export function boxContact(m,x,z,a,hit){
-  const b=hit.vehicle&&!hit.vehicle.bus?hit.vehicle:null
+  // Rows of broad-phase slices must share one continuous side plane.
+  const b=hit.vehicle&&!hit.vehicle.bus?hit.vehicle:hit.responseUnit
   const ca=cos(a),sa=sin(a),cb=b?cos(b.angle):1,sb=b?sin(b.angle):0
   const dx=(b||hit).x-x,dz=(b||hit).z-z
   const h=m.length*.5,w=m.width*.5,l=(b?b.length:hit.w)*.5,d=(b?b.width:hit.d)*.5
@@ -64,21 +65,31 @@ export function trafficVelocity(m){
     m.lane.parked=true;m.lane.velocity=0
   }
 }
+// Classify in the surface frame before moving a traffic pilot, changing
+// the chassis, cutting a wall or committing to a Roadster flight.
+export function approach(a,b,{nx,nz}){
+  const lane=b?.pilot&&b.lane&&!b.lane.parked?b.lane:null
+  const vx=a.vx-(lane?cos(b.angle)*lane.velocity:b?.vx||0)
+  const vz=a.vz-(lane?-sin(b.angle)*lane.velocity:b?.vz||0)
+  const closing=vx*nx+vz*nz,tangent=vz*nx-vx*nz,along=abs(tangent)
+  const sliding=along>1.3&&closing<max(2.6,min(16,along*.42))
+  const kind=sliding&&along>=3?'scrape':sliding||closing<1.6?'brush':
+    along>closing*.65?'angled':'direct'
+  return {closing,tangent,kind}
+}
 // Coordinate the kinematic lane pilot only after an actual collision.
 // Restitution applies to the relative normal speed, never to the tangent.
-export function resolveImpact(a,b,q,rigid=true){
-  if(b)trafficVelocity(b)
-  const {nx,nz,x,z}=q
-  const vx=a.vx-(b?.vx||0),vz=a.vz-(b?.vz||0)
-  const closing=vx*nx+vz*nz
+export function resolveImpact(a,b,q,rigid=true,motion=approach(a,b,q)){
+  const {nx,nz,x,z}=q,{closing,tangent,kind}=motion
   if(closing<=.002)return null
-  const tangent=vz*nx-vx*nz
+  if(b)trafficVelocity(b)
+  const grazing=kind==='brush'||kind==='scrape'
   const ma=a.spec.mass,mb=b?b.spec.mass:Infinity
   const pair=b&&!b.bus&&!a.bus
   const total=rigid&&!a.bike&&!b?.bike&&!a.boat&&!a.forklift&&!b?.forklift&&(pair?closing>=32:closing>=27)
-  const restitution=total?.39:closing<1.6?.01:rigid?.205:.12
+  const restitution=total?.39:grazing?0:rigid?.205:.12
   const impulse=(1+restitution)*closing/(1/ma+1/mb)
-  const brush=clip(tangent/(1/ma+1/mb),impulse*(total?.24:.08))
+  const brush=clip(tangent/(1/ma+1/mb),impulse*(total?.24:grazing?.012:.08))
   const jx=nx*impulse-nz*brush,jz=nz*impulse+nx*brush
   function apply(m,dir,mass){
     const loss=impulse/mass
@@ -93,11 +104,11 @@ export function resolveImpact(a,b,q,rigid=true){
       const delta=dir*recoil-(m.vx*nx+m.vz*nz)
       m.vx+=nx*delta;m.vz+=nz*delta
     }
-    const torque=clip(dir*arm*loss*5.2/(m.length**2+m.width**2),total?4.6:2.55)
+    const torque=grazing?0:clip(dir*arm*loss*5.2/(m.length**2+m.width**2),total?4.6:2.55)
     return {m,loss,torque,arm,lateral:dir*lateral,dir}
   }
   const first=apply(a,-1,ma),second=b&&apply(b,1,mb)
-  return {first,second,closing,tangent,total}
+  return {first,second,closing,tangent,kind,total}
 }
 // The same HP event goes through the normal 6A counter. Never heal,
 // double-charge on a bounce or make a mechanical crash a fatal hit.

@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
-import {launchRoadster,flyRoadster} from '../src/tesla-stunt.js'
+import {launchRoadster,flyRoadster,seriousImpact} from '../src/tesla-stunt.js'
 
 const car=(more={})=>({x:8,z:6,angle:0,speed:18,tesla:true,landings:0,...more})
 const yes=()=>true
-for(const x of [{tesla:false},{speed:0},{speed:.8},{wrecked:true},{stunt:{}},{totaled:true}]){
+for(const x of [{tesla:false},{speed:0},{speed:.8},{speed:2},{speed:-7},{speed:8.9},{wrecked:true},{stunt:{}},{totaled:true}]){
   const m=car(x),before=structuredClone(m)
   assert(!launchRoadster(m,yes,yes))
   assert.deepEqual(m,before)
+}
+for(const kind of ['brush','scrape','angled','direct']){
+  for(const closing of [1,8.9,9,11.9,12,31]){
+    assert.equal(seriousImpact({kind,closing}),kind==='direct'&&closing>=9||kind==='angled'&&closing>=12)
+  }
 }
 // Overhead deck or no free landing in either direction. The caller must
 // receive the unmodified crash energy, with no stationary flip.
@@ -15,7 +20,7 @@ for(const [ground,air] of [[yes,()=>false],[()=>false,yes],[x=>Math.abs(x-8)<1,y
   assert(!launchRoadster(m,ground,air))
   assert.deepEqual(m,before)
 }
-for(const side of [-1,1])for(const speed of [2,-7,18,27,51])for(const angle of [0,.9,-1.34,Math.PI]){
+for(const side of [-1,1])for(const speed of [9,-10,18,27,51])for(const angle of [0,.9,-1.34,Math.PI]){
   for(const height of [1.8,12]){
     const m=car({speed,angle})
     const travel=(x,z)=>(x-8)*Math.cos(angle)-(z-6)*Math.sin(angle)

@@ -96,6 +96,12 @@ globalThis.FakeRenderer=class{
  setAnimationLoop(f){globalThis.frame=f}
 }
 let source="import {offerSubmission} from './community.js';import {world as qaWorld} from './shared.js'\n"+fs.readFileSync('src/game.js','utf8').replace('new T.WebGLRenderer','new FakeRenderer').replace('renderer.setAnimationLoop((now)',"globalThis.qa={get interaction(){return interaction},pavements,get north(){return north},get stockActive(){return stockActive},camera,stockholmFloor,arriveStockholm,leaveStockholm,offerSubmission,qaWorld,dodge,input,gaze,aim(a){pitch=a},get armor(){return armor},mount(x,z){const level=groundMesh.roofAt(x,z,24)+.055;high={x,z,level,yaw:0,supports:(u,v)=>groundMesh.tread(u,v,level)!=null};player.rooftop=true;Object.assign(player,{x,z,level});hook.mount(high);displayYaw=yaw=0},lowerStep,get vista(){return hatchGear.item},seat,gesture,objects,get prop(){return selectedProp},drains,groundMesh,dog,dogWalker,get pet(){return pet},streetFX,get pipe(){return pipe},safeStep,keys,vault,reticle,hook,props,toys,vistaFX,reactions,balance,get near(){return near},get inspect(){return inspect},get lens(){return lens},player,outside,map,doors,vehicle,get roof(){return high},get trip(){return trip},get plan(){return sitePlan},get hp(){return hp},get member(){return editing},get inside(){return inside},get room(){return room},warp(x,z,angle){Object.assign(player,{x,z,angle:angle+Math.PI});displayYaw=yaw=angle},get pickup(){return pickup},get route(){return routeFocus},get target(){return doorway}};renderer.setAnimationLoop((now)").replace('await contributions({resolve:', 'await contributions(globalThis.publishHooks={resolve:').replace('start().catch','globalThis.started=start().catch')
+const responseRun=process.env.VERIFY_RESPONSE==='1'
+if(responseRun){
+  document.body.dataset.creatorPreview=''
+  location.search='?try=driver'
+  source=source.replace('globalThis.qa={','globalThis.qa={T,dispatch,targets,reset,get board(){return board},')
+}
 const openingRun=process.env.VERIFY_OPENING==='1'
 if(openingRun){
   location.search=''
@@ -130,6 +136,71 @@ await globalThis.started
 let now=performance.now()
 function tick(n=2){for(let i=0;i<n;i++){now+=70;frames.splice(0).forEach(f=>f(now));frame(now)}}
 tick()
+if(responseRun){
+  const {dispatch,vehicle,outside,player,input,props,balance,keys,T}=qa
+  const settle=()=>new Promise(r=>setTimeout(r,290))
+  const reset=()=>{el('reset').click();tick(6)}
+  tick(6)
+  assert(qa.board?.id==='car-13'&&balance.equipped==='puff')
+  assert.equal(qa.interaction?.primary.id,'board')
+  assert.equal(qa.interaction?.alternate?.id,'vehicleShot')
+  const go=qa.board
+  tap(0,innerWidth*.91,innerHeight*.44)
+  await settle()
+  assert.equal(vehicle.phase,'entering')
+  tick(43)
+  assert(vehicle.driving&&!player.heldArcade&&!dispatch.heat.stars)
+  keys.add('KeyW');tick(43);keys.clear()
+  assert(vehicle.speed>8)
+  vehicle.exit();tick(52)
+  assert(!vehicle.active&&player.heldArcade==='puff')
+  reset()
+  const at=new T.Vector3(go.x+.88*Math.cos(go.angle),1,go.z-.88*Math.sin(go.angle)).project(qa.camera)
+  const press=t=>tap(t,(at.x+1)*innerWidth/2,(1-at.y)*innerHeight/2)
+  press(0);press(128);await settle();tick(31)
+  assert(!vehicle.active&&go.wrecked&&dispatch.heat.stars>=1&&dispatch.heat.stars<=2)
+  assert(!el('wanted').hidden)
+  reset()
+  assert(!dispatch.heat.stars&&!dispatch.units.length&&el('wanted').hidden)
+  console.log('PASS single tap armed boarding, holster and exit restore, double tap only fires, real incident and reset')
+  for(const [slot,id] of [['small','pop'],['big','burst'],['big','puff'],['big','minigun'],['big','bow'],['big','hose']]){
+    reset()
+    assert(balance.restore({[slot]:id,cash:0,karma:0},props.make))
+    tick(6)
+    assert.equal(qa.interaction?.primary.id,'board',id)
+    assert.equal(qa.interaction?.alternate?.id,'vehicleShot',id)
+    assert(input.button(qa.interaction,false))
+    assert.equal(vehicle.phase,'entering',id)
+  }
+  reset()
+  const view=el('view')
+  const touch=(pointerId,clientX)=>({pointerId,clientX,pointerType:'touch',clientY:550,timeStamp:performance.now()})
+  view.onpointerdown(touch(10,233));view.onpointerdown(touch(11,279))
+  view.onpointermove(touch(11,379))
+  view.onpointerup(touch(11,379));view.onpointerup(touch(10,233));tick(4)
+  assert(qa.lens>.8)
+  assert.equal(qa.interaction.primary.id,'fire')
+  assert.equal(qa.interaction.alternate?.id,'board')
+  input.button(qa.interaction,true)
+  assert(vehicle.active&&!qa.lens&&!go.wrecked)
+  console.log('PASS all loadouts retain door access, deliberate scope keeps primary fire')
+  reset()
+  dispatch.stage(5)
+  tick(95)
+  const members=dispatch.units
+  assert(members.some(u=>u.kind==='tank')&&members.some(u=>u.kind==='truck')&&members.some(u=>u.p?.armed.military))
+  assert(outside.responseVehicles.every(u=>u.mesh.visible&&u.sections.every(b=>outside.boxes.includes(b)&&qa.pavements.includes(b))))
+  tick(88)
+  assert(members.some(u=>u.kind==='truck'&&u.volley>=3)&&members.some(u=>u.kind==='tank'&&u.volley>0))
+  const tank=members.find(u=>u.kind==='tank')
+  assert(qa.toys.impact('puff',tank))
+  tick(36)
+  assert(tank.damage>0)
+  reset()
+  assert(!outside.people.some(p=>p.responseGuard)&&!outside.boxes.some(b=>b.responseUnit)&&!qa.pavements.some(b=>b.responseUnit))
+  console.log('PASS Malmö full response with aiming, mounted bursts, player counterfire and complete cleanup')
+  process.exit(0)
+}
 if(openingRun){
  const {player,tour,camera,T,vehicle}=qa
  const walk=n=>{
@@ -644,7 +715,7 @@ const {parkBus}=await import(process.cwd()+'/src/transit.js')
   for(let i=0;i<43;i++)driver.update(.016,0,0)
   assert(driver.phase==='entering'&&v.mesh.getObjectByName(v.bus?'Sliding bus doors':'Hinged front door'))
   for(let i=0;i<80;i++)driver.update(.016,0,0)
-  for(let i=0;i<120;i++)driver.update(.016,0,.32)
+  for(let i=0;i<135;i++)driver.update(.016,0,.32)
   assert(o.x>356.3&&(heavy?o.x>358:o.x<357.5))
   console.log('push',heavy,driver.speed,v.x,o.x,o.vx,o.vz)
   el('reset').click();tick(2)
@@ -800,13 +871,16 @@ drivingChecks(qa,()=>{el('reset').click();tick(2)})
  assert(toys.spark('pop',point,point.clone().set(0,0,-1)))
  assert(v.tyres?.has(3),'near front tyre has separated')
  assert(outside.scene.getObjectByName('Detached tyre'))
- for(let i=0;i<60;i++)driver.update(.016,0,1)
+ for(let i=0;i<168;i++)driver.update(.016,0,1)
  assert(v.rims?.length&&Math.abs(v.wheelAngle)>.001)
  assert(driver.speed>8&&Math.abs(v.angle)>.01,'damaged car pulls to one side')
  el('reset').click();tick(2)
  assert.equal(v.tyres.size,0)
  startCar()
- for(let i=0;i<196;i++)driver.update(.016,0,1)
+ // The revised throttle takes a real run-up. Place the wall after
+ // reaching test speed so the exit and crash checks stay speed-based.
+ wall.x=690
+ for(let i=0;i<780&&driver.speed<=30.3;i++)driver.update(.016,0,1)
  assert(driver.speed>30)
  wall.x=v.x+9
  const throttle={pointerId:6,pointerType:'touch',clientX:64,clientY:490,timeStamp:now-585}
@@ -823,7 +897,7 @@ drivingChecks(qa,()=>{el('reset').click();tick(2)})
  el('reset').click();tick(2)
  startCar()
  let damaged=false
- for(let i=0;i<570&&driver.active;i++){
+ for(let i=0;i<1100&&driver.active;i++){
    driver.update(.016,0,1)
    if(v.tumble){damaged=true;assert(!driver.exit(),'stay seated during the roll')}
  }

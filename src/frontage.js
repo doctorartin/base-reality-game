@@ -190,7 +190,7 @@ function finishReturn(g,points,{mesh,granite,paint},setts){
   band(paint,1,[[-.208-.0445,.029],[-.208+.0445,.029]])
 }
 
-export function frontage(g, wall, kit) {
+export function frontage(g, wall, kit, connected = false) {
   const { mesh, group, box, post, texture, age, granite, asphalt, paint, arrow, pavement } = kit
   const plate = plates(texture)
   function sign(x, z, angle, kind, parkingEnd = false) {
@@ -293,7 +293,17 @@ export function frontage(g, wall, kit) {
   // Skeppsbron ways 136758091, 1281927625, 136758082, 166514567 and the bridge.
   const axis = roadAxis
   const bay = (x) => ease(x, -15, -10) * (1 - ease(x, 12, 19))
-  const edge = (x, s) => axis(x) + s * (5.36 + 1.34 * ease(x, 29, 64) + (s < 0 ? 2.48 * bay(x) : 0))
+  // Two parallel bays fit between the lamps before the bridge. Widen
+  // only the connected street here, leaving a four-metre sidewalk and
+  // keeping both the through lane and the crossing approach intact.
+  const pullIn = x => connected ? 3.64 * ease(x, 40, 44) * (1 - ease(x, 58, 61)) : 0
+  function edge(x,s){
+    const half=5.36+1.34*ease(x,29,64)+(s<0?2.48*bay(x):pullIn(x))
+    // At x=102 the two surveyed curb returns start at z=17.21 and 27.49.
+    // Match their approach before the road narrows to the two-lane zebra.
+    const taper=connected?T.MathUtils.clamp((x-98)/4,0,1)**2:0
+    return axis(x)+s*(half-taper*(s<0?1.51:1.61))
+  }
   const path = []
   for (let x = -53; x <= 102; x++) path.push([x, edge(x, -1), edge(x, 1)])
   ribbon(path, asphalt, 0.012, 7.2)
@@ -408,6 +418,13 @@ export function frontage(g, wall, kit) {
   ribbon(westBay,parked,.017,7.2)
   for(const x of [-12,-6,1])line(x,edge(x,1)-2.33,x,edge(x,1)-.42,.082)
   for(let x=-12;x<1;x+=2)line(x,edge(x,1)-2.37,x+.65,edge(x+.65,1)-2.37,.078)
+  if(connected){
+    const bridgeBays=[]
+    for(let x=44;x<=58;x++)bridgeBays.push([x,edge(x,1)-2.54,edge(x,1)-.31])
+    ribbon(bridgeBays,parked,.017,7.2)
+    for(const x of [44,51,58])line(x,edge(x,1)-2.54,x,edge(x,1)-.42,.082)
+    for(let x=44;x<58;x+=2)line(x,edge(x,1)-2.57,x+.65,edge(x+.65,1)-2.57,.078)
+  }
   for(const x of [-12.7,-8.2,1.9,11.8,20.1,33.4]){
     const z=edge(x,1)+.84
     line(x,z,x,36.69,.105,granite,.003,.009)

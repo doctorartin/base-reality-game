@@ -1,6 +1,6 @@
 import {Batch,from,quad,length,lineMap,bounds,loops,tint} from './geometry.js'
 import {M,random} from './surfaces.js'
-import {cut,along,inside} from './streets.js'
+import {cut,along,inside,zebras} from './streets.js'
 const {abs,PI,atan2,round,min,max,hypot,floor,ceil}=Math
 const white=0xffffff, iron=0x323839,slate=0x494e4e
 // Cut open the quays, not just blue planes on top of the pavement. Rail,
@@ -77,7 +77,7 @@ export function paving(parent,mats,data){
   for(const batch of strokes.values())batch.finish(parent,'Tram rails, kerbs, road paint',false,true,138)
   // Mark the busy pedestrian connections. Crossing bars lie on top of paint
   // but below the tram grooves on Klarabergsgatan.
-  for(const [x,z,w,d,a] of [[-125.4,-29,9,9,0],[-45.4,-30,4,7,0],[-31,-1,4,10,-1.11],[10.78,24.57,5,7,0],[35.8,-73,5,25,1.7],[112.2,54.1,5,18,-.34],[271,110,5,24,-.34],[-387.1,62,7,15,1.5],[-31,-102,6,8,0],[-126.7,-103,5,9,0],[-126,139,7,7,0],[-213,-29,7,11,0],[-243,-26,5,10,0]]){
+  for(const [x,z,w,d,a] of zebras){
     for(let i=.43;i<d;i+=.92){
       const [u,v]=from(x,z,a,0,i-d/2)
       b.flat(u,.027,v,w,.46,a,0xf0ebe0)

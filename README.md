@@ -1,10 +1,16 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V53 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V54 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V53 · Independent camera
+## Production V54 · Driving and pursuit
+
+Approach a car door and tap Enter car even with a weapon equipped. While aiming, Fire stays primary. Ease into the throttle, let go to coast and hold back to brake before reversing. A shallow scrape throws sparks and lets you keep moving.
+
+At one star, stop peacefully for a warning. A patrol follows at two stars, armed reinforcements at three and roadblocks at four. Sustained serious damage can bring a military response at five. Break sight and leave the search area to lose stars.
+
+## Independent camera
 
 Hold forward with your left thumb and sweep the right thumb around to look back. Your legs keep running in the direction of travel while your shoulders and head turn. Raise the weapon or fire to line it up with the shot.
 

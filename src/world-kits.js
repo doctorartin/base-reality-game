@@ -388,12 +388,10 @@ export function makeDistrict({ring,d,activity,art,join,frontages=[]},index,palet
       for(let j=z+1;j<v-2;j+=6)if(j<13||j>29)strip(path(-.067,.067,j,j+2),.019,null,0xedece3)
     }
     if(spec.id==='south'){
-      strip([[102,16],[102,28],[126,28],[126,16]],.021,'roadMap',0xffffff)
+      // The connected city's carriageway pass owns the Skeppsbron
+      // crossing, including when a riverfront building is installed.
+      strip([[109.63,19.28],[109.44,25.78],[126,28],[126,16]],.021,'roadMap',0xffffff)
       strip([[126,20],[126,25],[188,25],[188,20]],.022,'roadMap',0xffffff)
-      for(let i=0;i<10;i++){
-        const z=16.5+1.12*i
-        strip([[104,z],[104,z+.55],[106.7,z+.55],[106.7,z]],.032,null,0xeee9dd)
-      }
     }
     scene.userData.streetLife={activity,alongX:true,s:-1,edge:126,mid}
     return {scene,barriers,center:spec.id==='south'?[122,14.7]:[124,mid],corners:spec.rings[0],viewYaw:-1.3,attached}

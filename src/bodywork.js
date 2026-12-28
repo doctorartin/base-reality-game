@@ -212,6 +212,20 @@ export function bodywork(scene,boxes,stats,glass,ground,free){
     stats.parts=fragments.length
     return true
   }
+  // Shallow rubs affect the skin of this door only. Keep them separate
+  // from permanent mechanical damage, cracked panes and panel loss.
+  function scuff(m,q,speed){
+    if(openFrame(m)||m.wrecked||m.tumble)return
+    const zone=localZone(m,q)
+    if(zone.end)return
+    const {wear}=prepare(m)
+    const scuffs=wear.scuffs??={}
+    const prev=scuffs[zone.key]||0
+    const amount=min(.14-prev,.038+speed*.002)
+    if(amount<.005)return
+    scuffs[zone.key]=prev+amount
+    crumple(m,zone,amount,false,false,false)
+  }
   function mark(m,q,loss,total=false){
     if(m.totaled||m.wrecked||loss<2.1)return
     prepare(m)
@@ -226,7 +240,7 @@ export function bodywork(scene,boxes,stats,glass,ground,free){
       w.grip=min(.38,w.grip+amount*.22)
       bendFrame(m,z,amount)
       stats.dents++
-      return
+      return true
     }
     const level=total?1:min(.86,prev+max(.075,(loss-1.6)/26))
     const amount=level-prev
@@ -251,6 +265,7 @@ export function bodywork(scene,boxes,stats,glass,ground,free){
       stats.totaled++
     }
     stats.dents++
+    return true
   }
   function remove(i){
     const b=fragments[i]
@@ -314,5 +329,5 @@ export function bodywork(scene,boxes,stats,glass,ground,free){
     for(const m of damaged)restore(m)
     for(let i=fragments.length-1;i>=0;i--)remove(i)
   }
-  return {mark,cut,prepare,kick,update,reset,restore,get count(){return fragments.length}}
+  return {mark,scuff,cut,prepare,kick,update,reset,restore,get count(){return fragments.length}}
 }

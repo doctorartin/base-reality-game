@@ -29,6 +29,7 @@ export function neighbours(player,people,sees,random,act){
    const pool=[]
    let n=0
    for(const p of people){
+     if(p.responseGuard)continue
      if(p.angry){n++;continue}
      if(p===target||!p.mind)continue
      const d=distance(p,at)

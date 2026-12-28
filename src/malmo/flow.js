@@ -19,8 +19,9 @@ export function cityRuns(city){
   }
   return paths
 }
-export function localTraffic(city,outside,vehicle,barriers){
-  const {nav}=city,runs=cityRuns(city),pool=[],probe={length:4.5}
+export function localTraffic(city,outside,vehicle,barriers,stock){
+  const runs=stock?.runs??cityRuns(city),pool=stock?.pool??[],probe={length:4.5}
+  const blocked=stock?.blocked??city.nav.car
   const known=new WeakMap()
   function legal(q){
     if(known.has(q))return known.get(q)
@@ -30,7 +31,7 @@ export function localTraffic(city,outside,vehicle,barriers){
     // may shorten a run. Keep its longest continuously legal interval.
     for(let i=0;i<q.length;i+=1.34){
       const x=q.x+c*i,z=q.z-s*i
-      if(abs(x)<103&&abs(z-20)<11||nav.car(probe,x,z,c,s))a=i+1.34
+      if(!stock&&abs(x)<103&&abs(z-20)<11||blocked(probe,x,z,c,s))a=i+1.34
       else if(i-a>end-start){start=a;end=i}
     }
     const route=end-start<14?null:{...q,x:q.x+c*start,z:q.z-s*start,length:end-start}
@@ -38,11 +39,11 @@ export function localTraffic(city,outside,vehicle,barriers){
     return route
   }
   function options(p){
-    return runs.filter(q=>distance(q,p)<225).sort((a,b)=>rank(a)-rank(b))
+    return runs.filter(q=>(q.x-p.x)**2+(q.z-p.z)**2<225**2).sort((a,b)=>rank(a)-rank(b))
     function rank(q){return distance(q,p)-min(42,q.length*.48)-(q.segment.kind==='main'?7:0)}
   }
   const hub={x:0,z:0}
-  for(const q of options(hub)){
+  if(!stock)for(const q of options(hub)){
     if(pool.some(m=>m.lane.route.segment===q.segment||distance(m,q)<19))continue
     const route=legal(q)
     if(!route||distance(route,hub)<24)continue
@@ -54,28 +55,41 @@ export function localTraffic(city,outside,vehicle,barriers){
   function update(p,dt,unseen,place,selected){
     cooldown-=dt
     if(cooldown>0||!city.group.visible||p.level>6)return
-    cooldown=.88
+    const hot=outside.trafficPressure>=2
+    cooldown=hot?1.38:.64
+    let budget=hot?1:2
+    if(pool.filter(m=>m.pilot&&!m.lane.parked&&distance(p,m)<145).length>=(hot?3:6))return
     let list
     for(const m of pool){
       const l=m.lane
-      if(m===selected||!m.pilot||l.parked||m.wrecked||m.airTime||m.vx||m.vz||m.yawRate||distance(p,m)<130)continue
+      if(m===selected||!m.pilot||l.parked||m.wrecked||m.airTime||m.tumble||m.shell||m.tyres?.size||
+        m.vx||m.vz||m.yawRate||distance(p,m)<130)continue
       if(!unseen(m))continue
       list??=options(p)
       for(const q of list){
         if(!unseen(q)||distance(q,p)<28||pool.some(o=>o!==m&&(distance(q,o)<20||o.lane.route.segment===q.segment)))continue
         const r=legal(q)
-        if(!r||distance(r,p)>155||!unseen(r))continue
+        if(!r||distance(r,p)>142||distance(r,p)<28||!unseen(r))continue
         const c=cos(r.angle),s=sin(r.angle)
+        // A parking bay can become occupied after the road was surveyed.
+        // Avoid assigning a lane that would strand a driver behind it.
+        if(outside.fleet.some(o=>{
+          if(o===m||o.pilot&&o.lane&&!o.lane.parked||o.boat)return false
+          const dx=o.x-r.x,dz=o.z-r.z,t=dx*c-dz*s
+          return t>-5&&t<r.length+5&&abs(dx*s+dz*c)<2.57
+        }))continue
         const box={x:r.x,z:r.z,w:abs(c)*5+abs(s)*2.3,d:abs(c)*2.3+abs(s)*5}
         if(outside.boxes.some(b=>!b.broken&&b.vehicle!==m&&intersects(box,b))||
-          outside.people.some(o=>distance(o,r)<3.6)||nav.car(m,r.x,r.z,c,s))continue
+          outside.people.some(o=>distance(o,r)<3.6)||blocked(m,r.x,r.z,c,s))continue
         Object.assign(l,{route:r,x:r.x,z:r.z,dir:{x:c,z:-s},length:r.length,progress:0,velocity:0})
         Object.assign(m,{x:r.x,z:r.z,angle:r.angle});place(m)
+        if(!--budget)return
         break
       }
     }
   }
   function reset(){
+    cooldown=0
     for(const m of pool){
       const l=m.lane,r=m.originalRun
       Object.assign(l,{route:r,x:r.x,z:r.z,dir:{x:cos(r.angle),z:-sin(r.angle)},length:r.length})

@@ -48,6 +48,10 @@ export const bays=[
   [808.22,460.54,-1.005,'car'],
   [834.99,443.56,2.137,'car'],
   [884.04,412.45,-1.005,'car'],
+  // Car-free arrivals. Leave the timber seats, the mill path and the
+  // marked cycling lane open, including the pull-out from each bike.
+  [-1682.61,-363.08,4.45,'bike'], // Sundspromenaden
+  [-770.37,707.65,2.62,'bike'], // Slottsmöllan
 ]
 
 export function copyVehicle(group,part,flanks){

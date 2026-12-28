@@ -93,6 +93,7 @@
 <div id="returnArrow" hidden aria-label="Direction back to the playable area"></div>
 <header>
 <div>
+<div id="wanted" class="glass" hidden role="status" aria-live="polite"></div>
 <div id="place" class="glass"><svg><use href="#pin"/></svg><div><strong id="street">Skeppsbron</strong><small id="city">Malmö Central</small><small id="author"></small></div></div>
 <div class="glass" id="stats"><span aria-label="Health" title="Health"><em>♥</em> <b id="hp">100</b></span><i></i><span aria-label="Cash" title="Cash"><em>$</em> <b id="cash">0</b></span><i></i><span aria-label="Karma" title="Karma"><em>☯︎</em> <b id="karma">0</b></span><span id="armorMeter" hidden title="Armor"><svg viewBox="0 0 20 22"><path d="M10 1 19 4V10Q19 17 10 21Q1 17 1 10V4Z"/></svg> <b id="armor"></b></span></div>
 </div>
@@ -204,7 +205,8 @@
 <p>Run at rails to vault or low ledges to climb. <span class="keyboardOnly">Click</span><span class="touchOnly">Tap</span> a pipe to climb it.</p>
 <p>Face a door to enter. In a lift, tap once for the roof or double-tap to choose a floor. You can also take the stairs and open the hatch yourself. Look for a sniper rifle near the roof hatch.</p>
 <p>The grapple reaches 18 m. Face an open window large enough to climb through, a balcony or a roof. From a breach, turn toward the street to climb again. Look down at the edge to rappel.</p>
-<p id="carHelp" hidden><span class="keyboardOnly">Click a car, bus door or bike to ride. Steer with A and D. W accelerates, S brakes or reverses. Double-click to exit.</span><span class="touchOnly">Tap a car, bus door or bike to ride. Steer and adjust speed on the left, or steer with your right thumb while keeping speed on the left. Pull back to brake or reverse. Tap Exit or double-tap the view.</span></p>
+<p>Stars show how hard the police are looking for you. Witnesses can report damage or theft. Serious incidents bring patrols and roadblocks. Sustained destruction can bring military vehicles at five stars. Break line of sight and stay hidden until the stars clear. Karma is separate.</p>
+<p id="carHelp" hidden><span class="keyboardOnly">Click a car, bus door or bike to ride. Steer with A and D. W accelerates. Release to coast or hold S to brake, then reverse. Double-click to exit.</span><span class="touchOnly">Tap a car, bus door or bike to ride. Steer and adjust speed on the left, or steer with your right thumb while keeping speed on the left. Release to coast. Pull back to brake, then reverse. Tap Exit or double-tap the view.</span></p>
 <p id="canalHelp" hidden>Run at a bridge rail to dive. Swim toward a gap between bollards to climb out.</p>
 </details>
 <details id="wallet" hidden><summary>Items, aiming and escape</summary>

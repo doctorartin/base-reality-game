@@ -8,7 +8,7 @@ export function radar(map,player,people){
  const plate=document.createElement('canvas'),base=plate.getContext('2d')
  const arc=document.getElementById('fireArc')
  canvas.width=canvas.height=256;plate.width=plate.height=448
- let x0=Infinity,z0=Infinity,at=-Infinity,scale=0,painted=0,hazard
+ let zoom=0,x0=Infinity,z0=Infinity,at=-Infinity,scale=0,painted=0,hazard
  function repaint(x,z,k,now){
   scale=k;x0=x;z0=z;painted=now
   if(inStockholm(x,z)&&map.stock){map.stock.radar(base,x,z,k);base.setTransform(k,0,0,k,224-k*x,224-k*z);map.places?.draw(base,k,x,z);return}
@@ -32,7 +32,7 @@ export function radar(map,player,people){
   }
   for(const s of streets)if(s.loaded&&s.corners?.length>2&&(!remote||s.city===local.city))region([s.corners],true)
  }
- function update(now,yaw,driving,markers){
+ function update(now,yaw,driving,markers,speed=0,response){
   const {x,z,angle}=player
   if(hazard){
    const dx=hazard.x-x,dz=hazard.z-z
@@ -41,9 +41,13 @@ export function radar(map,player,people){
    if(now>=hazard.until)hazard=null
   }
   if(now-at<66)return
+  const dt=now-at
   at=now
-  const k=driving?1.32:2.08
-  if(k!==scale||Math.hypot(x0-x,z0-z)*k>80||now-painted>2300)repaint(x,z,k,now)
+  // Scale the cached plate smoothly, rebuilding only on large changes.
+  const goal=driving?1.32-.68*Math.max(0,Math.min(1,(speed-5)/27)):2.08
+  zoom+=(goal-zoom)*(1-Math.exp(-dt/570))
+  const k=zoom
+  if(!scale||Math.abs(k/scale-1)>.14||Math.hypot(x0-x,z0-z)*k>53||now-painted>2300)repaint(x,z,k,now)
   ctx.setTransform(1,0,0,1,0,0)
   ctx.clearRect(0,0,256,256)
   ctx.translate(128,128)
@@ -51,9 +55,10 @@ export function radar(map,player,people){
   const rotation=inStockholm(x,z)?-tilt:map.places?.remote||
     remote?.world&&!remote.attached&&remote.id!=='MMA-RUNDELEN'?0:Math.atan2(.961,.275)
   if(rotation)ctx.rotate(rotation)
-  ctx.drawImage(plate,(x0-x)*k-224,(z0-z)*k-224)
+  const side=448*k/scale
+  ctx.drawImage(plate,(x0-x)*k-side/2,(z0-z)*k-side/2,side,side)
   for(const p of people){
-   if(!p.g.visible||p.staysDown)continue
+   if(!p.g.visible||p.staysDown||p.responseGuard)continue
    const u=(p.x-x)*k,v=(p.z-z)*k
    if(u*u+v*v>119**2)continue
    ctx.beginPath();ctx.arc(u,v,p.angry?6:4,0,Math.PI*2)
@@ -62,6 +67,7 @@ export function radar(map,player,people){
   }
   map.places?.current?.street?.guide?.paint(ctx,player,k)
   markers?.paint(ctx,k,rotation)
+  response?.paint(ctx,k)
   ctx.rotate(-angle)
   ctx.lineJoin='round';ctx.beginPath()
   ctx.moveTo(0,17);ctx.lineTo(-11,-11);ctx.lineTo(0,-6);ctx.lineTo(11,-11);ctx.closePath()

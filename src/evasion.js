@@ -13,13 +13,14 @@ export function evasion(player,scene){
  let count,alert,lock,roll,duck,side,exposed,grace
  function reset(){alert=count=lock=duck=exposed=grace=0;side=1;roll=null;trace.visible=false}
  reset()
- function fire(p,arcade=false,direct=false){
+ function fire(p,arcade=false,direct=false,ownTrace=false){
   if(!alert)count=0
   alert=2.1;duck=.48
   side=++count%2?1:-1
   // The drill already checked cover. Count only exposed attempts, independently
   // of the standard chase counter and of gaps between shots.
   const landed=!roll&&(direct|| (arcade?grace<=1e-9&&exposed++%3===0:count%3===0))
+  if(ownTrace)return landed
   const start=new T.Vector3(p.x,1.31+(p.level||0),p.z)
   const end=new T.Vector3(player.x,(player.level||0)+(landed?.95:1.55),player.z)
   const line=end.clone().sub(start)

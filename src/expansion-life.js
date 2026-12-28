@@ -159,7 +159,9 @@ export function expansionLife(outside){
     }
     vehicle?.attachFleet({vehicles},barriers)
     if(unit.id==='south')vehicle?.addTraffic(barriers)
-    else if(plan.lane&&level&&outside.fleet.filter(m=>m.lane?.route).length<6){
+    // The six native Malmö drivers used to exhaust the parcel budget
+    // before any authored street could open. Keep that budget separate.
+    else if(plan.lane&&level&&!(outside.trafficPressure>=2)&&outside.fleet.filter(m=>m.lane?.route?.expansion).length<2){
       const signals=[]
       root.traverse(m=>{
         if(m.userData.signal==='stoplamp'||m.userData.signal==='waitlamp'){
@@ -167,7 +169,7 @@ export function expansionLife(outside){
           signals.push({point,node:m})
         }
       })
-      vehicle?.addTraffic(barriers,{...plan.lane,signals})
+      vehicle?.addTraffic(barriers,{...plan.lane,signals,expansion:true})
     }
     streets.add(unit)
   }

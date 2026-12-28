@@ -3,30 +3,31 @@
 const {abs,min,max,sin,cos,tan,sign,exp}=Math
 export const clamp=v=>max(-1,min(1,v))
 export const models={
-  sport:{kind:'sport',top:77,reverse:12,mass:1.75,launch:16.5,brake:20,grip:25,lock:.68,rack:15},
-  ev:{kind:'ev',top:55,reverse:10,mass:2.08,launch:11.9,brake:16.6,grip:20,lock:.63,rack:12},
-  petrol:{kind:'petrol',top:47,reverse:8.5,mass:1.38,launch:8.6,brake:14.2,grip:16,lock:.65,rack:10},
-  compact:{kind:'compact',top:43,reverse:7.8,mass:1.17,launch:8.1,brake:14.5,grip:16,lock:.72,rack:13},
-  estate:{kind:'estate',top:51,reverse:8,mass:1.71,launch:8.9,brake:14.4,grip:16.5,lock:.59,rack:10},
-  police:{kind:'police',top:57,reverse:9,mass:1.94,launch:10.4,brake:16.7,grip:20,lock:.62,rack:12},
-  van:{kind:'van',top:39,reverse:6.4,mass:2.39,launch:6.35,brake:11.8,grip:13,lock:.58,rack:9},
-  truck:{kind:'truck',top:28,reverse:5.7,mass:4.96,launch:4.95,brake:9.8,grip:10.9,lock:.52,rack:7.4},
+  sport:{kind:'sport',top:77,reverse:12,mass:1.75,launch:5.34,brake:20,grip:25,lock:.68,rack:11},
+  ev:{kind:'ev',top:55,reverse:10,mass:2.08,launch:3.49,brake:16.6,grip:20,lock:.63,rack:9},
+  petrol:{kind:'petrol',top:47,reverse:8.5,mass:1.38,launch:3.22,brake:14.2,grip:16,lock:.65,rack:8},
+  compact:{kind:'compact',top:43,reverse:7.8,mass:1.17,launch:2.98,brake:14.5,grip:16,lock:.72,rack:10},
+  estate:{kind:'estate',top:51,reverse:8,mass:1.71,launch:3.03,brake:14.4,grip:16.5,lock:.59,rack:8},
+  police:{kind:'police',top:57,reverse:9,mass:1.94,launch:4.14,brake:16.7,grip:20,lock:.62,rack:10},
+  van:{kind:'van',top:39,reverse:6.4,mass:2.39,launch:2.5,brake:11.8,grip:13,lock:.58,rack:8},
+  truck:{kind:'truck',top:28,reverse:5.7,mass:4.96,launch:2.04,brake:9.8,grip:10.9,lock:.52,rack:7.4},
   motorcycle:{kind:'motorcycle',top:53,reverse:2.3,mass:.298,launch:12.3,brake:15.8,grip:19,lock:.47,rack:15},
   scooter:{kind:'scooter',top:7.15,reverse:1.67,mass:.113,launch:4.28,brake:8.45,grip:12,lock:.72,rack:22},
   forklift:{kind:'forklift',top:4.65,reverse:3.85,mass:3.42,launch:3.94,brake:7,grip:10,lock:.92,rack:9},
   speedboat:{kind:'speedboat',top:18.4,reverse:4.2,mass:1.34,launch:5.3,brake:5.1,rack:4.9},
   jetski:{kind:'jetski',top:20.8,reverse:3.7,mass:.391,launch:8.7,brake:6.6,rack:8.3},
-  bus:{kind:'bus',top:23,reverse:4.7,mass:14,launch:4.6,brake:9,grip:9,rack:7},
+  bus:{kind:'bus',top:23,reverse:4.7,mass:14,launch:2.15,brake:9,grip:9,rack:7},
   bike:{kind:'bike',top:6.4,reverse:2,mass:.098,launch:7,brake:10,grip:13,lock:.52,rack:21}
 }
+const roadster={...models.sport,launch:7.93}
 // Clones used across the cities share the original geometry. Remember the
 // authored drivetrain on that geometry without modifying the shared mesh.
 const engines=new WeakMap()
 export function drivetrain(m){
+  if(m.tesla)return roadster
   if(m.kind&&models[m.kind])return models[m.kind]
   if(m.bus)return models.bus
   if(m.bike)return models.bike
-  if(m.tesla)return models.sport
   const tag=m.mesh?.userData.driveModel
   if(tag)for(const o of m.mesh.children)if(o.geometry&&!o.isInstancedMesh)engines.set(o.geometry,tag)
   const kind=tag||m.mesh?.children.map(o=>engines.get(o.geometry)).find(Boolean)
@@ -38,58 +39,85 @@ export function startMotion(m){
   Object.assign(m,{airTime:0,rest:0,alt:0,up:0,rollSpeed:0,yawRate:0,spin:0,nose:0,
     slide:false,speed:0,vx:0,vz:0,steering:0,turn:0,slip:0,braking:false,brakeTime:0,
     spring:0,lift:0,roll:0,pitch:0,rate:0,bank:0,skid:0,load:0,brakeForce:0,
-    lastSteer:0,brakeSlide:0,requested:0,releaseTime:0,hitYaw:0,skate:0,contactTime:0,unsteady:0})
+    lastSteer:0,brakeSlide:0,requested:0,shiftTime:0,ramp:0,hitYaw:0,skate:0,contactTime:0,unsteady:0})
 }
 export function pedal(m,input,h){
   const p=m.spec
   const condition=1-(m.wear?.power||0)
-  const requested=clamp(input)*(input<0?p.reverse:p.top)*condition
-  const diff=requested-m.speed
-  const braking=m.speed*diff<0
-  // Setpoint control. Keep the requested speed through a steering handoff,
-  // ease out of a stop before reversing and taper power at road speed.
-  const fraction=min(1,abs(m.speed)/p.top)
-  const rate=braking?p.brake*(input*m.speed<0?1.18:1):
-    p.launch*condition*(m.bike?1:(input<0?.74:1)*(1-.83*fraction**1.55))
+  input=clamp(input)
+  const requested=input*(input<0?p.reverse:p.top)*condition
+  const speed=abs(m.speed),fraction=min(1,speed/p.top)
+  const car=!m.bike&&!m.forklift
+  const reversing=input*m.speed<0,slowing=abs(requested)<speed
+  const braking=reversing||!car&&slowing
+  let diff=requested-m.speed
+  let rate=p.launch*condition*(m.bike?1:(input<0?.74:1)*(1-.83*fraction**1.55))
+  if(car){
+    // Keep a low stick position useful for parking. Give a fresh pedal a
+    // short torque ramp, retaining it through changes of steering hand.
+    if(!input||input*m.requested<=0)m.shiftTime=0
+    if(reversing){
+      // Brake to zero even on a long frame. Only a sustained opposite
+      // input engages the other direction after the stop.
+      diff=-m.speed
+      rate=p.brake*(.35+.65*abs(input))
+      m.shiftTime=.24
+    }else if(m.shiftTime>0){
+      m.shiftTime=max(0,m.shiftTime-h)
+      diff=0
+    }else if(slowing){
+      // Rolling resistance plus aerodynamic drag. Lifting a thumb or
+      // relaxing to a lower setpoint never applies the service brakes.
+      rate=1.38+speed*.04+.0008*speed**2+max(0,1-speed/3)
+    }
+    m.ramp=!input||reversing||m.shiftTime?0:min(1,m.ramp+h/.72)
+    if(!braking&&!slowing)rate*=(.28+.72*m.ramp)*(.54+.46*Math.sqrt(abs(input)))
+  }else if(braking)rate=p.brake*(reversing?1.18:1)
   const acc=clamp(diff/(rate*h))*rate
   m.requested=requested
   m.brakeForce=braking?min(1,abs(diff)/2.5)*min(1,abs(m.speed)):0
   if(m.brakeForce>.1)m.brakeTime=.13
   else m.brakeTime=max(0,m.brakeTime-h)
   m.braking=m.brakeTime>0
-  m.load+=((braking?0:abs(acc)/p.launch)-m.load)*(1-exp(-h*12))
+  m.load+=((braking||slowing?0:abs(acc)/p.launch)-m.load)*(1-exp(-h*12))
   return acc
 }
 export function chassis(m,steer,speedStick,h,roadGrip=1){
   const a=m.angle,c=cos(a),s=sin(a),bike=m.bike,p=m.spec
   const grip=roadGrip*(1-(m.wear?.grip||0))
   const acc=pedal(m,speedStick,h)
-  const v=m.speed+=acc*h,speed=abs(v)
-  const turnIn=abs(steer)>.58 && abs(steer-m.steering)>.45 && abs(steer-m.lastSteer)>.045
-  const brakeTurn=m.brakeForce>.45&&abs(steer)>.46&&m.speed>8
+  m.speed+=acc*h
+  if(abs(m.speed)<1e-8)m.speed=0
+  const v=m.speed,speed=abs(v)
+  const turnIn=abs(steer)>.8 && abs(steer-m.steering)>.54 && abs(steer-m.lastSteer)>.045
+  const brakeTurn=m.brakeForce>.45&&abs(steer)>.56&&m.speed>8
   if(!bike){
-    if(turnIn&&speed>p.grip*grip*.58)m.slip=.65
-    if(brakeTurn)m.brakeSlide=.38
+    if(turnIn&&speed>max(12,p.grip*grip*.63))m.slip=.49
+    if(brakeTurn)m.brakeSlide=.32
   }
   m.lastSteer=steer
-  const neutral=abs(steer)<.12
+  const neutral=abs(steer)<.06
   const centering=neutral||steer*m.steering<0
   m.steering+=(steer-m.steering)*(1-exp(-h*(centering?22:p.rack)))
-  m.slip=max(0,m.slip-h*(neutral?4:1))
-  m.brakeSlide=max(0,m.brakeSlide-h*(neutral?4:1))
+  const recovery=neutral?5:abs(steer)<.5?2.8:1
+  m.slip=max(0,m.slip-h*recovery)
+  m.brakeSlide=max(0,m.brakeSlide-h*recovery)
   const swing=min(1,max(m.slip/.27,m.brakeSlide/.2))
   const moto=m.kind==='motorcycle'
   const lock=p.lock/(bike&&!moto?1:1+speed*.046)
   const target=-v*tan(lock*m.steering)/(moto?1.49:bike?1.14:m.forklift?1.79:2.65)
   const limit=bike&&!moto?1.97:min(1.86,(p.grip*grip/max(1,speed)+.11)*(1+swing*(m.brakeSlide?.53:.23)))
-  const demand=clamp(target/limit)*limit*(1-(m.wear?.steer||0))
+  // Scale the whole rack to the available grip at speed. Clamping only
+  // the result would give a small correction the same yaw as full lock.
+  const available=bike||m.forklift?limit:limit*abs(m.steering)
+  const demand=sign(target)*min(abs(target),available)*(1-(m.wear?.steer||0))
   m.turn+=(demand-m.turn)*(1-exp(-h*(centering?24:15)))
   m.angle+=h*(m.turn+m.hitYaw)
   m.hitYaw*=exp(-h*4.4)
   // Rotate velocity into the new body frame and recover lateral grip. No
   // stored world heading: neutral always rolls out along the new heading.
   const lateral=m.vx*s+m.vz*c
-  const decay=bike?38:centering?16:15-(12.25+min(1.42,speed*.034))*swing
+  const decay=bike?38:centering?21:17-(14+min(1.42,speed*.034))*swing
   const carry=(lateral+v*m.turn*h)*exp(-h*decay*grip)
   const cap= min(13,speed*(.16+.30*swing))
   const side=m.skate>0?lateral*exp(-h*4):clamp(carry/max(.001,cap))*cap
@@ -98,6 +126,7 @@ export function chassis(m,steer,speedStick,h,roadGrip=1){
   m.vx=v*nc+side*ns;m.vz=-v*ns+side*nc
   const slipAngle=abs(side)/max(6,speed)
   m.skid=bike?0:min(1,max(0,(slipAngle-.075)*3.65)*min(1,speed/10)+
+    swing*abs(m.steering)*min(1,speed/24)*.22+
     (brakeTurn?.16:0)+max(0,m.brakeForce-.82)*min(1,speed/21)*.65)
   m.slide=m.skid>.15&&speed>4.5
   m.rate+=h*((-acc*.0037-m.pitch)*65-m.rate*11)
