@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import worker from '../dist/server/index.js'
 const db=new DatabaseSync(':memory:'),store=new Map()
-for(const {tag} of JSON.parse(readFileSync('drizzle/meta/_journal.json','utf8')).entries)db.exec(readFileSync('drizzle/'+tag+'.sql','utf8'))
+for(const {tag} of JSON.parse(readFileSync('dist/drizzle/meta/_journal.json','utf8')).entries)db.exec(readFileSync('dist/drizzle/'+tag+'.sql','utf8'))
 function prepare(sql,args=[]){
  const stmt=db.prepare(sql)
  return {bind:(...params)=>prepare(sql,params),first:()=>stmt.get(...args)||null,all:()=>({results:stmt.all(...args)}),run:()=>({meta:stmt.run(...args)})}

@@ -1,15 +1,15 @@
-# Base Reality V54
+# Base Reality V55
 
 [Play Base Reality](https://playbasereality.com/) · [Production source ZIP](https://playbasereality.com/source.zip) · [Release record](PUBLIC-RELEASE.json) · [Contribute](CONTRIBUTING.md)
 
-Released 28 December 2026. This is the reviewed source snapshot of the public game. The V54 release number comes from the hosting service. The package version in `package.json` has a different purpose.
+Released 28 December 2026. This is the reviewed source snapshot of the public game. The V55 release number comes from the hosting service. The package version in `package.json` has a different purpose.
 
 | Record | Value |
 | --- | --- |
-| Deployed source commit | `a9a137a9a12cb3e02be7f91bb22217b9a69233ee` |
-| V54 source ZIP SHA-256 | `fefa9638d4d083971a8ccf38e78b9cbf89e9b9349aba34b480dfe44c9df3c9af` |
-| Unpacked source | 657 files under `malmo-junction/` |
-| Production game.js SHA-256 | `f8f52f7f78157a98910462b87f80cf6137ef8885aae321430ab84eeac9056872` |
+| Deployed source commit | `5f05de1eebbc2bccc9d093d9ce40a9c172e93466` |
+| V55 source ZIP SHA-256 | `bbb9ac6bd3e0bc84a0c0176e5e3d102e4d3ab140d3addaf7a4cdfc315ca13398` |
+| Unpacked source | 663 files under `malmo-junction/` |
+| Production game.js SHA-256 | `2ada0c2b5feb2aa7dccf834a4d158bbd650e520ba63dbdca4930b00b8259ac5a` |
 
 ## Changes since the V42 snapshot
 
@@ -23,9 +23,11 @@ Released 28 December 2026. This is the reviewed source snapshot of the public ga
 - **V53** keeps the original running stride through camera turns. The torso, gaze and weapon follow aim independently of travel.
 - **V54** smooths acceleration and steering, lets cars scrape along walls, improves parking and traffic, and lets armed players enter vehicles. Witnessed offences and serious damage can trigger a pursuit. The five-star response adds soldiers in Swedish-style camouflage, a tracked tank and an armed truck. Pursuers search around the last sighting when they lose the player.
 
+- **V55** adds the Sport pedal and steering, a thumb tutorial, optional speed dial and a smoother transition from angled impacts to sliding.
+
 ## What matches the release
 
-The game, assets, build inputs, server code, package contracts, migrations and tests match the V54 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
+The game, assets, build inputs, server code, package contracts, migrations and tests match the V55 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
 
 For a clean comparison, open the repository at the desired commit, run the [local checks](CONTRIBUTING.md#local-checks) and compare the compiled client with the hash above. The worker can differ because it embeds the source download and local builds have no production account bindings or hosted assets. GitHub changes do not deploy the game.
 

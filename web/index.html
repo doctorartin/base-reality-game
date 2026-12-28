@@ -75,15 +75,21 @@
   <span id="leaveName">Exit car</span>
 </button>
 <output class="glass" id="speed" aria-live="off" hidden></output>
+<div id="scale" hidden aria-hidden="true"><b id="target"></b>
+<svg viewBox="-90 -90 180 180" xmlns="http://www.w3.org/2000/svg">
+  <g id="ticks" fill="none" stroke="currentColor" stroke-linecap="round"></g>
+  <text x="-61" y="-6">0</text><text x="-53" y="35">R</text>
+  <g id="needle" fill="currentColor"><path d="M-3 -65L0 -90L3 -65Z"/><circle cy="-66" r="3"/></g>
+</svg></div>
 <div id="touchGuides" data-mode="walk" aria-hidden="true">
   <div id="moveStick" class="stick">
     <span><svg class="byFoot"><use href="#steps"/></svg>
-    <svg class="combined"><use href="#wheel"/></svg>
-    <svg class="motor"><use href="#pedal"/></svg></span>
+    <svg class="combined wheel"><use href="#wheel"/></svg>
+    <svg class="motor pedal"><use href="#pedal"/></svg></span>
   </div>
   <div id="lookStick" class="stick">
     <span><svg class="byFoot"><use href="#eye"/></svg>
-    <svg class="motor"><use href="#wheel"/></svg></span>
+    <svg class="motor wheel"><use href="#wheel"/></svg></span>
   </div>
   <span id="zoomCue" class="gestureLabel"><svg><use href="#pinchZoom"/></svg>Zoom</span>
   <span id="aimCue" class="gestureLabel"><svg><use href="#pinchAim"/></svg>Aim</span>
@@ -181,6 +187,7 @@
 <p class="aimNote"><span class="touchOnly">Tap your character</span><span class="keyboardOnly">Press Q or click your character</span> to switch between your small item, large item and empty hands. A swap leaves the old item on the ground.</p>
 <p class="aimNote">Open the map to find shops and activities. Approach a display to see its price. A held prop uses the primary action and drops with the alternate action.</p>
 <p class="aimNote">Walls and windows break from strikes, gunfire, Pulse rockets and car impacts. A gap leads through only where there’s a playable room. Reset restores the street.</p>
+<label class="touchOnly"><input type="checkbox" id="drivingDial" checked> Show driving dial</label>
 <button id="restoreGuides"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#turnIcon"/></svg>Restore teaching cues</button>
 <button id="guideMap"><svg aria-hidden="true"><use href="#mapIcon"/></svg><span>Open map<small>Find a place or expand the map</small></span><kbd class="keyboardOnly">M</kbd><svg class="touchOnly" aria-hidden="true"><use href="#arrowIcon"/></svg></button>
 <details class="touchOnly"><summary>Try the thumb controls</summary>
@@ -206,7 +213,7 @@
 <p>Face a door to enter. In a lift, tap once for the roof or double-tap to choose a floor. You can also take the stairs and open the hatch yourself. Look for a sniper rifle near the roof hatch.</p>
 <p>The grapple reaches 18 m. Face an open window large enough to climb through, a balcony or a roof. From a breach, turn toward the street to climb again. Look down at the edge to rappel.</p>
 <p>Stars show how hard the police are looking for you. Witnesses can report damage or theft. Serious incidents bring patrols and roadblocks. Sustained destruction can bring military vehicles at five stars. Break line of sight and stay hidden until the stars clear. Karma is separate.</p>
-<p id="carHelp" hidden><span class="keyboardOnly">Click a car, bus door or bike to ride. Steer with A and D. W accelerates. Release to coast or hold S to brake, then reverse. Double-click to exit.</span><span class="touchOnly">Tap a car, bus door or bike to ride. Steer and adjust speed on the left, or steer with your right thumb while keeping speed on the left. Release to coast. Pull back to brake, then reverse. Tap Exit or double-tap the view.</span></p>
+<p id="carHelp" hidden><span class="keyboardOnly">Click a car, bus door or bike to ride. Steer with A and D. W accelerates. Release to coast or hold S to brake, then reverse. Double-click to exit.</span><span class="touchOnly">Tap a car, bus door or bike to ride. Steer and adjust speed on the left, or steer with your right thumb while keeping speed on the left. Release to coast. Return to centre to brake, then pull below centre to reverse. Lift the right thumb and move the left sideways to steer again. Tap Exit or double-tap the view.</span></p>
 <p id="canalHelp" hidden>Run at a bridge rail to dive. Swim toward a gap between bollards to climb out.</p>
 </details>
 <details id="wallet" hidden><summary>Items, aiming and escape</summary>

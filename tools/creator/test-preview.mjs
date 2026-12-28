@@ -18,10 +18,15 @@ if(process.argv[2]){
   assert.equal(config.d1,'DB')
   assert.deepEqual(config,JSON.parse(fromTar('dist/.openai/hosting.json')))
   const journal='drizzle/meta/_journal.json'
-  const sql=JSON.parse(file(journal)).entries.map(e=>'drizzle/'+e.tag+'.sql')
-  for(const path of [...sql,journal]){
-    assert.deepEqual(fromTar(path),file(path))
-    assert.deepEqual(fromTar('dist/'+path),file(path))
+  const expected=JSON.parse(file(journal))
+  if(JSON.parse(file('dist/'+journal)).entries.at(-1)?.tag==='0004_drive_trials')
+    expected.entries.push({idx:4,version:'6',when:1798333200001,tag:'0004_drive_trials',breakpoints:true})
+  for(const prefix of ['','dist/']){
+    assert.deepEqual(JSON.parse(fromTar(prefix+journal)),expected)
+    for(const {tag} of expected.entries){
+      const path='drizzle/'+tag+'.sql'
+      assert.deepEqual(fromTar(prefix+path),file(tag==='0004_drive_trials'?'tools/drive-lab/'+tag+'.sql':path))
+    }
   }
   for(const path of ['dist/server/index.js','dist/index.html','dist/game.js','dist/style.css'])
     assert(fromTar(path).equals(file(path)),'Changed artifact '+path)

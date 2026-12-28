@@ -87,10 +87,15 @@ def verify(s):
   actual=q("""id=>{
     const node=G.el(id), rect=node.getBoundingClientRect()
     const offset=new DOMMatrix(getComputedStyle(node.firstElementChild).transform)
-    return [rect.x+rect.width/2,rect.y+rect.height/2,offset.m41,offset.m42]
+    return [rect.x+rect.width/2,rect.y+rect.height/2,offset.m41,offset.m42,offset.m33]
   }""",stick)
-  limit=min(.58,21/(math.hypot(dx,dy) or 1))
-  assert stick in cues() and math.dist(actual,[x,y,round(dx*limit),round(dy*limit)])<1.6,(stick,actual,x,y,dx,dy,cues())
+  if q('HUD.vehicle.driving'):
+   dx=math.copysign(max(0,abs(dx)-5)/39,dx)
+   dy=math.copysign(max(0,abs(dy)-5)/55,dy)
+   limit=21/max(1,math.hypot(dx,dy))
+   if dx or dy:assert actual[4]<1,('expected pivoting cap',actual)
+  else:limit=min(.58,21/(math.hypot(dx,dy) or 1))
+  assert stick in cues() and math.dist(actual[:4],[x,y,round(dx*limit),round(dy*limit)])<1.6,(stick,actual,x,y,dx,dy,cues())
  def pair(driving=False,check=False):
   # Use deliberately different heights, well away from the resting icons.
   x,y=121,615
@@ -224,10 +229,16 @@ def verify(s):
   tap('car,1.12');tick(44)
   assert q('HUD.vehicle.driving') and cues()==['moveStick'],q('[HUD.state,HUD.cues]')
   translucent(1)
+  assert q('G.el("moveStick").dataset.demo==="solo"')
+  assert q("getComputedStyle(G.el('moveStick').firstElementChild,'::after').backgroundImage!=='none'")
   capture('drive')
   drag((66,730),0,-24)
-  assert cues()==both and progress()['drive']==1,(progress(),cues())
+  assert cues()==['moveStick'] and progress()['drive']==1,(progress(),cues())
   assert q('parseFloat(G.el("speed").textContent)>0')
+  tick(52)
+  assert cues()==both and q('G.el("lookStick").dataset.demo==="steer"')
+  assert q('G.el("touchGuides").dataset.mode==="drive"')
+  capture('optional-steering')
   for i in range(3):
    pair(True,i==0)
    assert q('G.el("touchGuides").dataset.mode==="split"'),q('[HUD.state,HUD.input.gesture.wheel,HUD.input.looking,HUD.cues]')

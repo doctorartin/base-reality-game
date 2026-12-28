@@ -21,7 +21,7 @@ import {cast,bumpPath} from './contacts.js'
 import { channel } from './canal.js'
 import { integrate } from './backend.js'
 import {bodywork} from './bodywork.js'
-import {boxContact,contact,approach,resolveImpact,destabilise,settle,openFrame,shock} from './impact.js'
+import {boxContact,contact,approach,resolveImpact,wallImpact,alignWall,destabilise,settle,openFrame,shock} from './impact.js'
 import { tracks, tilt, rearLights, tailSignal } from './drive-effects.js'
 const {abs,sin,cos,hypot,PI,min,max}=Math
 const duration=.74
@@ -874,12 +874,12 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     const d=hypot(x-m.x,z-m.z)||1
     shell.mark(m,{x,z,nx:(x-m.x)/d,nz:(z-m.z)/d},min(6,abs(m.speed)*.26))
   }
-  function react(part,q,total,closing){
+  function react(part,q,total,closing,wallKind){
     const {m,loss,torque}=part
     const controlled=m===v&&mode==='driving'
     const fresh=!m.tumble&&!m.totaled&&(!m.contactTime||total||loss>m.lastLoss*1.6)
     m.speed=m.vx*cos(m.angle)-m.vz*sin(m.angle)
-    if(loss>.18){
+    if(!wallKind&&loss>.18){
       m.skate=.19;m.braking=true;m.brakeTime=.16
       if(controlled&&!m.tumble)m.hitYaw=clamp((m.hitYaw+torque)/2.32)*2.32
       else m.yawRate=clamp((m.yawRate+torque)/4.3)*4.3
@@ -891,10 +891,10 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     m.spring=min(.72,loss*.084)
     if(controlled){
       crash(m,loss,total)
-      if(loss>6)impactView=max(impactView,min(1,loss/23))
+      if(loss>6)impactView=max(impactView,min(wallKind==='angled'?.32:1,loss/23))
     }
-    const damage=shell.mark(m,q,loss,total)
-    if(destabilise(m,part,total,closing)){
+    const damage=wallKind==='angled'?shell.corner(m,q,loss):shell.mark(m,q,loss,total)
+    if(!wallKind&&destabilise(m,part,total,closing)){
       stats.airborne++
       if(abs(m.tumble.omega)*2*m.up/13>PI)stats.rolls++
     }
@@ -917,7 +917,7 @@ export function ride(outside, player, notify, crash=()=>false, camera){
   function exchange(m,other,q,rigid,hit=null){
     const unit=hit?.responseUnit
     const motion=approach(m,other||unit,q)
-    const {closing,tangent,kind}=motion
+    const {closing,tangent}=motion
     const controlled=m===v&&mode==='driving'
     // Yielding props and people have already cleared in collision().
     // Make the last-resort flight decision before transferring momentum.
@@ -927,9 +927,10 @@ export function ride(outside, player, notify, crash=()=>false, camera){
         return {boosted:true}
     }
     const into=m.vx*q.nx+m.vz*q.nz
-    const force=resolveImpact(m,other,q,rigid,motion)
+    const wall=controlled&&m.tune&&rigid&&hit&&!other&&!unit&&!openFrame(m)&&!m.tumble&&!m.inverted&&!m.wrecked
+    const force=wall?wallImpact(m,q,motion):resolveImpact(m,other,q,rigid,motion)
     if(!force)return
-    const {total,first,second}=force
+    const {total,first,second,kind}=force
     if(kind==='brush'||kind==='scrape'){
       if(abs(tangent)<1.3){
         if(controlled&&closing>.72&&!rubSound){
@@ -950,7 +951,8 @@ export function ride(outside, player, notify, crash=()=>false, camera){
       sound.play(hard?'crash':'metal',m,min(1,.17+closing*.037),max(.71,1.19-closing*.014))
       if(closing>7)sound.play('metal',m,min(.67,closing*.026),.82,.044)
     }
-    react(first,q,total,closing)
+    react(first,q,total,closing,wall&&kind)
+    if(wall&&kind==='angled')scrape(m,q,tangent)
     if(second){
       if(other.bike&&second.loss>1.3&&(m.bike||rigid))other.docked=false
       const damage=react(second,{...q,nx:-q.nx,nz:-q.nz},total&&!other.bus,closing)
@@ -991,9 +993,18 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     const small=!other&&!hit.responseUnit&&!hit.rail&&!hit.pier&&hit.w<1.1&&hit.d<1.1
     const force=exchange(m,other,q,!small&&!hit.parts&&!hit.pane,hit)
     if(force?.boosted)return force
+    let pivot=0
     if(force){
       const {closing}=force
-      if(!other&&force.kind==='scrape'&&m===v&&!openFrame(m)&&!m.tumble){
+      if(force.wall){
+        if(force.glide){
+          const {angle,offset}=alignWall(m,q,a,h)
+          // The proposed centre may already be inside the wall. Start
+          // from its contact plane and keep a hair of clearance.
+          pivot=offset+(q.depth==null?0:h*closing-q.depth-.0001)
+          a=angle
+        }else a=m.angle
+      }else if(!other&&force.kind==='scrape'&&m===v&&!openFrame(m)&&!m.tumble){
         // Ease the flank parallel to the contacted face. Otherwise grip
         // would drive the nose back into it on every tick, draining speed.
         const nose=c*q.nx-s*q.nz,side=s*q.nx+c*q.nz
@@ -1015,7 +1026,9 @@ export function ride(outside, player, notify, crash=()=>false, camera){
     // Preserve the free tangent even when the swept rotation itself is the
     // blocked degree of freedom. Never commit an untested pose.
     const u=m.x+m.vx*h,w=m.z+m.vz*h
-    if(!collision(m,u,w,a,false)){m.x=u;m.z=w;m.angle=a}
+    if(pivot&&!collision(m,u+pivot*q.nx,w+pivot*q.nz,a,false)){
+      m.x=u+pivot*q.nx;m.z=w+pivot*q.nz;m.angle=a
+    }else if(!collision(m,u,w,a,false)){m.x=u;m.z=w;m.angle=a}
     else if(!collision(m,u,w,m.angle,false)){m.x=u;m.z=w}
     else{
       // The leading corner may just graze a side plane while the

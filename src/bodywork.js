@@ -7,7 +7,7 @@ const glassTint=new T.Color(0x334955)
 const ease=t=>t<=0?0:t>=1?1:t*t*(3-2*t)
 // These folds are authored in vehicle metres. Mirror the end template at
 // the rear, or shear the door pillars inward for a T-bone. Keep this car's
-// livery and trim, on a private copy only. No per-frame vertex deformation.
+// livery and trim, on a private copy only. Only affected corner vertices animate during a wall strike.
 function fold(p,zone,amount,total,wheel){
   const {end,dir,s,t}=zone
   const x=p.x,y=p.y,z=p.z
@@ -130,7 +130,41 @@ export function localZone(m,q){
   return {end,dir,t,s:reach,key:end?dir<0?'rear':'front':dir<0?'left':'right'}
 }
 export function bodywork(scene,boxes,stats,glass,ground,free){
-  const fragments=[],damaged=new Set()
+  const fragments=[],damaged=new Set(),folds=new Map()
+  // Compute one target per affected vertex. No topology changes, mesh
+  // cloning or full normal rebuilds in the interpolation loop.
+  function beginFold(m,zone,amount){
+    finishFold(m)
+    const parts=[],p=new T.Vector3()
+    for(const {g,toCar,fromCar} of m.shell.parts){
+      const pos=g.attributes.position,changes=[]
+      for(let i=0;i<pos.count;i++){
+        p.fromBufferAttribute(pos,i).applyMatrix4(toCar)
+        if(zone.dir*p.x<=zone.s-.91||abs(p.z-zone.t)>=1.41)continue
+        if(abs(p.z)>.594&&hypot(p.x-(p.x>0?1.412:-1.39),p.y-.328)<.342)continue
+        fold(p,zone,amount,false,false)
+        p.applyMatrix4(fromCar)
+        const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i)
+        changes.push(i,x,y,z,p.x-x,p.y-y,p.z-z)
+      }
+      if(changes.length)parts.push({g,pos,changes})
+    }
+    if(parts.length)folds.set(m,{parts,time:0})
+  }
+  function finishFold(m,h=.17){
+    const active=folds.get(m)
+    if(!active)return
+    active.time+=h
+    const f=ease(active.time/.17)
+    for(const {g,pos,changes:a} of active.parts){
+      for(let j=0;j<a.length;j+=7)
+        pos.setXYZ(a[j],a[j+1]+a[j+4]*f,a[j+2]+a[j+5]*f,a[j+3]+a[j+6]*f)
+      pos.needsUpdate=true
+      g.boundingBox=null
+      if(f===1){g.computeVertexNormals();g.computeBoundingSphere()}
+    }
+    if(f===1)folds.delete(m)
+  }
   function prepare(m){
     if(!m.shell){m.shell=privateBody(m);m.wear=m.shell.wear;damaged.add(m)}
     return m.shell
@@ -147,6 +181,7 @@ export function bodywork(scene,boxes,stats,glass,ground,free){
     const color=o.geometry.attributes.color
     const pane=!lamp&&(o.material.userData?.vehicleGlass||color&&
       new T.Color().fromBufferAttribute(color,face.a).getHex()===glassTint.getHex())
+    finishFold(m)
     const existing=m.shell,shell=prepare(m)
     let changed=false
     if(lamp&&(p.x<0||o===m.lights)&&m.lights){
@@ -215,7 +250,7 @@ export function bodywork(scene,boxes,stats,glass,ground,free){
   // Shallow rubs affect the skin of this door only. Keep them separate
   // from permanent mechanical damage, cracked panes and panel loss.
   function scuff(m,q,speed){
-    if(openFrame(m)||m.wrecked||m.tumble)return
+    if(openFrame(m)||m.wrecked||m.tumble||folds.has(m))return
     const zone=localZone(m,q)
     if(zone.end)return
     const {wear}=prepare(m)
@@ -226,8 +261,26 @@ export function bodywork(scene,boxes,stats,glass,ground,free){
     scuffs[zone.key]=prev+amount
     crumple(m,zone,amount,false,false,false)
   }
+  // An oblique wall strike folds the leading bumper corner back into the
+  // fender. Bound each corner separately so a sustained run along the
+  // same barrier cannot strip the whole bumper or disable the drivetrain.
+  function corner(m,q,loss){
+    if(m.totaled||m.wrecked||loss<2.6)return
+    const c=cos(m.angle),s=sin(m.angle),dx=q.x-m.x,dz=q.z-m.z
+    const dir=sign(dx*c-dz*s)||1,side=sign(dx*s+dz*c)||1
+    const zone={end:true,dir,t:side*m.width*.38,s:m.length*.47}
+    const key=(dir>0?'front':'rear')+(side>0?'Right':'Left')
+    const {wear}=prepare(m)
+    const prev=wear.zones[key]||0,amount=min(.88-prev,.13+(loss-2.6)*.039)
+    if(amount<.001)return
+    wear.zones[key]=prev+amount
+    beginFold(m,zone,amount)
+    stats.dents++
+    return true
+  }
   function mark(m,q,loss,total=false){
     if(m.totaled||m.wrecked||loss<2.1)return
+    finishFold(m)
     prepare(m)
     const z=localZone(m,q),w=m.wear,{key,end,dir,t}=z
     const prev=w.zones[key]||0
@@ -284,6 +337,7 @@ export function bodywork(scene,boxes,stats,glass,ground,free){
     stats.kicks++
   }
   function update(h,player){
+    for(const m of folds.keys())finishFold(m,h)
     for(let i=fragments.length-1;i>=0;i--){
       const b=fragments[i]
       b.age+=h
@@ -314,6 +368,7 @@ export function bodywork(scene,boxes,stats,glass,ground,free){
   }
   function restore(m){
     if(!damaged.delete(m))return
+    folds.delete(m)
     for(const [index,saved] of m.shell.lamps){
       m.lights.setMatrixAt(index,saved)
       m.lights.instanceMatrix.needsUpdate=true
@@ -329,5 +384,5 @@ export function bodywork(scene,boxes,stats,glass,ground,free){
     for(const m of damaged)restore(m)
     for(let i=fragments.length-1;i>=0;i--)remove(i)
   }
-  return {mark,scuff,cut,prepare,kick,update,reset,restore,get count(){return fragments.length}}
+  return {mark,scuff,corner,cut,prepare,kick,update,reset,restore,get count(){return fragments.length+folds.size}}
 }

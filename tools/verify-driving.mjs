@@ -90,7 +90,7 @@ console.log('PASS launch, top speed, speed hold, lift-off, braking, reverse, lig
     assert.deepEqual(read(),[0,1],'no steering snap after handoff')
     finger('move',1,10,541)
     const slow=read()
-    assert(slow[0]===0&&slow[1]>.1&&slow[1]<.3,'held thumb keeps throttle only')
+    assert(slow[0]===-1&&slow[1]>.1&&slow[1]<.3,'a fresh sweep steers without a re-grip')
     finger('down',2,310);finger('move',2,366)
     assert.deepEqual(read(),[1,slow[1]])
     finger('up',1,10,541)

@@ -1,8 +1,8 @@
 # Contribute to Base Reality
 
-[Play](https://playbasereality.com/) · [V54 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+[Play](https://playbasereality.com/) · [V55 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
 
-For driving or pursuit changes run `npm run test:response` and `npm run test:play`. Check armed boarding, shallow wall scrapes, offscreen reinforcement arrivals and loss of sight in both cities.
+For driving or pursuit changes run `npm run test:handling`, `npm run test:response` and `npm run test:play`. Check armed boarding, shallow wall scrapes, offscreen reinforcement arrivals and loss of sight in both cities.
 
 For pickup changes run `VERIFY_OPENING=1 node tools/verify-game.mjs` and `node tools/verify-gear.mjs`. Check the camera handoff between a pedestrian and a wallet, plus automatic collection with empty and full slots.
 

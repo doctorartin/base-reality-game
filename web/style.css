@@ -222,8 +222,58 @@ header #globe svg{width:21px;height:21px}
 #touchGuides[data-mode=walk] :is(.motor,.combined),
 #touchGuides:not([data-mode=walk]) .byFoot,
 #touchGuides[data-mode=split] .combined{display:none}
-#touchGuides[data-mode=drive] #moveStick svg{width:39%;height:49%}
-#touchGuides[data-mode=drive] #moveStick .motor{width:34%}
+#scale{pointer-events:none;position:fixed;z-index:3;aspect-ratio:1;transform:translate(-50%,-50%);color:white;filter:drop-shadow(0 1px 1px #000) drop-shadow(0 2px 3px #0009)}
+#scale svg{display:block;width:100%;overflow:visible}
+#scale b{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);font:italic 700 14px/1.2 system-ui;white-space:nowrap;font-variant-numeric:tabular-nums}
+#scale text{font:italic 700 14px system-ui;fill:currentColor;text-anchor:middle}
+/* drive pads */
+/* The bezel, recessed socket and pivot stay still. The cap rocks above them. */
+.stick:is([data-mode=drive],[data-mode=split]){
+ --face:radial-gradient(ellipse at 50% 66%,#464d55 5%,#282e34 54%,#171c22 67%,#59606b 73%,#21252b 86%);
+ isolation:isolate;border:1px solid #e8f4ff99;
+ background:linear-gradient(165deg,#7f8a94,#222a32 38%,#13171c 68%,#5f6b78);
+ box-shadow:inset 0 1px 2px #fff9,0 3px #10151b,0 7px 10px #0008
+}
+.stick:is([data-mode=drive],[data-mode=split]):before{
+ content:"";position:absolute;inset:7%;border-radius:50%;
+ background:radial-gradient(circle,#48505a 24%,#12171c 36%,#05090c 68%,#242930 75%);
+ box-shadow:inset 0 4px 9px #000b,0 1px 1px #fff8
+}
+.stick:is([data-mode=drive],[data-mode=split]):after,
+.stick:is([data-mode=drive],[data-mode=split])>span{
+ position:absolute;content:"";inset:13% 13% 17%;border-radius:50%;
+ transform:var(--pad-pose);transform-origin:center
+}
+.stick:is([data-mode=drive],[data-mode=split]):after{
+ margin-top:5%;margin-bottom:-5%;
+ background:linear-gradient(90deg,#12171d,#414952 32%,#12181e 79%,#30393f);
+ box-shadow:0 6px 6px #0009
+}
+.stick:is([data-mode=drive],[data-mode=split])>span{
+ display:flex;align-items:center;justify-content:center;z-index:1;
+ color:#f2fffc;background:var(--face);
+ border:1px solid #d5dfeb80;
+ box-shadow:inset 0 2px 3px #fffa,inset 0 -3px 4px #090e1677,0 2px 2px #0008
+}
+.stick:is([data-mode=drive],[data-mode=split])>span:before{
+ content:"";position:absolute;inset:5%;border-radius:50%;
+ border:1px dashed #edf8ff63;box-shadow:0 1px 1px #090b1088,inset 0 1px 1px #000a
+}
+.stick[data-mode] :is(.wheel,.pedal){width:53%;height:53%}
+.stick[data-mode=drive] span:has(.pedal) :is(.wheel,.pedal){width:38%;height:42%}
+.stick[data-mode=drive] span:has(.pedal) .pedal{width:31%}
+/* Nail, knuckle and palm. The fingertip shares the cap's transform.
+   Mirror the entire silhouette for the opposite hand. */
+.stick:is([data-demo=solo],[data-demo=steer])>span:after{
+ content:"";position:absolute;width:176%;aspect-ratio:90/100;
+ top:24%;left:-83%;pointer-events:none;
+ background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 90 100'%3E%3Cpath fill='%23c2ffee' fill-opacity='.78' stroke='white' stroke-width='3' d='M-5 55Q19 50 41 25L56 9C67-2 86 5 82 20Q80 28 72 39C65 49 67 62 61 74Q55 88 39 104H-5Z'/%3E%3Cpath d='M57 18Q69-1 78 13Q80 20 72 27C68 31 54 24 57 18Z' fill='white' stroke='%23134d48' stroke-width='1.8'/%3E%3Cpath d='M43 32Q53 32 59 42M43 38Q48 38 51 42M17 65Q30 60 39 49' fill='none' stroke='%23377e70' stroke-width='2.3' stroke-linecap='round'/%3E%3C/svg%3E");
+ filter:drop-shadow(0 1px 2px #05131e);
+ mask-image:linear-gradient(215deg,#000 52%,transparent 86%);
+ -webkit-mask-image:linear-gradient(215deg,#000 52%,transparent 86%)
+}
+.stick[data-demo=steer]>span:after{left:7%;transform:scaleX(-1)}
+/* end drive pads */
 
 #zoomCue,#aimCue{bottom:var(--rail-b)}
 #zoomCue{left:max(12px,env(safe-area-inset-left))}

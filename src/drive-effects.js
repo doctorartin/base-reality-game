@@ -28,14 +28,8 @@ export function tracks(scene,ground){
   }),40)
   cloud.name='Sliding tyre haze';cloud.frustumCulled=cloud.visible=false
   cloud.count=0
-  const sparks=new T.InstancedMesh(new T.BoxGeometry(),
-    new T.MeshBasicMaterial({toneMapped:false,depthWrite:false}),48)
-  sparks.name='Body contact sparks'
-  sparks.count=0;sparks.frustumCulled=sparks.visible=false
+  const spray=grindingSparks(ground),sparks=spray.mesh
   scene.add(mesh,cloud,sparks)
-  const flecks=Array.from({length:48},()=>({ttl:0}))
-  const up=new T.Vector3(0,1,0),velocity=new T.Vector3(),glow=new T.Color()
-  let sparkIndex=0,lastSpark=-1
   const patches=Array.from({length:capacity},()=>({})),puffs=Array.from({length:40},()=>({ttl:0}))
   let written=0,lastX,lastZ,lastYaw,lastY,t=0,lastSmoke=0,cursor=0,clean=0
   const stamp=new T.Object3D(),empty=new T.Matrix4().makeScale(0,0,0)
@@ -43,29 +37,11 @@ export function tracks(scene,ground){
   return {
     mesh,cloud,sparks,stop,
     reset(){stop();mesh.visible=cloud.visible=sparks.visible=false;written=mesh.count=cloud.count=sparks.count=0
-      lastSpark=-1;sparkIndex=0
-      for(const p of flecks)p.ttl=0
+      spray.reset()
       for(const p of puffs)p.ttl=0
       for(const p of patches)p.live=false},
     get count(){return mesh.count},
-    scrape(m,q,tangent){
-      // Emit on the actual wall plane. Send hot flecks outward and let
-      // the vehicle outrun them. Cap emissions across physics substeps.
-      if(t-lastSpark<.038||abs(tangent)<3)return
-      lastSpark=t
-      const {nx,nz}=q
-      const x=q.radius?q.probeX+q.radius*nx:q.x,z=q.radius?q.probeZ+q.radius*nz:q.z
-      const y=ground(m,x,z)+.34
-      const power=min(1,abs(tangent)/21)
-      for(let i=0;i<3+power*4;i++){
-        const k=sparkIndex++,f=flecks[k%flecks.length]
-        const pace=tangent*(.09+.26*(k*13%17)/17)
-        const bounce=.5+1.6*(k*7%11)/11
-        const life=.14+.16*(k*11%13)/13
-        Object.assign(f,{life,ttl:life,x:x-nx*.045,z:z-nz*.045,y:y+.38*(k*5%7)/7,
-          dx:-nz*pace-nx*bounce,dz:nx*pace-nz*bounce,dy:-1.6+4*(k*3%8)/8})
-      }
-    },
+    scrape:spray.contact,
     add(m){
       if(!m.slide||m.bike||m.tumble||m.airTime||m.inverted||m.wrecked)return stop()
       const c=cos(m.angle),s=sin(m.angle),x=m.x-c*1.39,z=m.z+s*1.39,y=ground(m,x,z)
@@ -110,21 +86,7 @@ export function tracks(scene,ground){
       }
       cloud.count=n;cloud.visible=!!n
       if(n)cloud.instanceMatrix.needsUpdate=true
-      n=0
-      for(const p of flecks){
-        if(p.ttl<=dt){p.ttl=0;continue}
-        const k=(p.ttl-=dt)/p.life
-        p.x+=dt*p.dx;p.z+=dt*p.dz;p.y+=dt*p.dy;p.dy-=dt*12
-        velocity.set(p.dx,p.dy,p.dz)
-        stamp.scale.set(.026*k,(.065+min(.19,velocity.length()*.023))*k,.026*k)
-        stamp.position.set(p.x,p.y,p.z)
-        stamp.quaternion.setFromUnitVectors(up,velocity.normalize())
-        stamp.updateMatrix()
-        sparks.setColorAt(n,glow.setRGB(1,.18+.78*k*k,.03+.42*k**4))
-        sparks.setMatrixAt(n++,stamp.matrix)
-      }
-      sparks.count=n;sparks.visible=!!n
-      if(n)sparks.instanceColor.needsUpdate=sparks.instanceMatrix.needsUpdate=true
+      spray.advance(dt)
       if(t<clean||!mesh.count)return
       clean=t+.7
       let live=0
@@ -138,6 +100,104 @@ export function tracks(scene,ground){
       if(!live)written=mesh.count=0
     }
   }
+}
+
+// A single batch of camera-facing streaks. The instance columns hold the
+// trail vector, heat and position. Keep a bright core even when looking
+// almost straight along the wall, with a soft amber fringe on pale façades.
+function grindingSparks(ground){
+  const pool=Array.from({length:48},()=>({ttl:0}))
+  const mesh=new T.InstancedMesh(new T.PlaneGeometry(),new T.ShaderMaterial({
+    transparent:true,depthWrite:false,toneMapped:false,
+    vertexShader:`varying vec2 v; varying float heat;
+      void main(){
+        v=uv*2.-1.;
+        vec4 centre=modelViewMatrix*vec4(instanceMatrix[3].xyz,1.);
+        heat=instanceMatrix[1].x*smoothstep(.8,2.4,-centre.z);
+        vec3 trail=mat3(modelViewMatrix)*instanceMatrix[0].xyz;
+        vec2 axis=trail.xy-centre.xy*trail.z/min(-.01,centre.z);
+        float len=length(axis);
+        vec2 along=len>.0001?axis/len:vec2(1.,0.);
+        float radius=max(.049,-centre.z*.010)*(.72+.28*heat);
+        centre.xy+=along*v.x*(.5*min(len,max(0.,-.16*centre.z))+radius)+vec2(-along.y,along.x)*v.y*radius;
+        gl_Position=projectionMatrix*centre;
+      }`,
+    fragmentShader:`varying vec2 v; varying float heat;
+      void main(){
+        float r=length(vec2(v.y*(1.15+.56*v.x),max(0.,abs(v.x)-.72)*3.57));
+        float core=1.-smoothstep(.07,.34,r);
+        float glow=1.-smoothstep(.1,1.,r);
+        vec3 hot=mix(vec3(1.,.32,.015),vec3(1.,1.,.86),smoothstep(.03,.41,heat-.09*v.x));
+        gl_FragColor=vec4(mix(vec3(1.,.23,0.),hot,core),
+          (core+.62*glow*(1.-core))*smoothstep(0.,.26,heat));
+      }`
+  }),pool.length)
+  mesh.name='Body contact sparks'
+  mesh.count=0;mesh.frustumCulled=mesh.visible=false
+  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+  const matrix=new T.Matrix4()
+  let car,x,z,nx,nz,mx,mz,speed,elapsed,index=0,budget=0
+  function contact(m,q,tangent){
+    if(abs(tangent)<3){car=null;return}
+    if(!car)budget=3
+    car=m;mx=m.x;mz=m.z;elapsed=0;speed=tangent
+    nx=q.nx;nz=q.nz
+    x=q.radius?q.probeX+q.radius*nx:q.x
+    z=q.radius?q.probeZ+q.radius*nz:q.z
+  }
+  function emit(dt){
+    // Several physics slices can touch in one frame, then skip a slice
+    // while the chassis aligns. Bridge only short gaps on this same plane.
+    const dx=car.x-mx,dz=car.z-mz,travel=dz*nx-dx*nz
+    if(dt>.15||elapsed>.065||abs(dx*nx+dz*nz)>.08||elapsed&&travel*speed<=0){
+      car=null;return
+    }
+    const power=min(1,abs(speed)/22)
+    const span=min(dt,.08)
+    budget+=span*(48+136*power)
+    const count=Math.floor(budget)
+    budget-=count;elapsed+=dt
+    if(!count)return
+    const u=x-nz*travel-nx*.045,w=z+nx*travel-nz*.045
+    const floor=ground(car,u,w)+.027
+    for(let i=0;i<count;i++){
+      const k=index++,p=pool[k%pool.length]
+      // Stagger births along the travelled strip. A few chips leap above
+      // the wheel arch while the rest fan back and skip on the road.
+      const lag=span*i/count
+      const pace=speed*(.15-.43*(k*13%17)/17)
+      const spread=(.35+power)*(k*7%11)/5
+      p.life=p.ttl=.19+.14*(k*11%13)/13
+      p.floor=floor
+      p.x=u+nz*speed*lag;p.z=w-nx*speed*lag
+      p.y=floor+.39+.29*(k*5%7)/7
+      p.dx=-nz*pace-nx*spread;p.dz=nx*pace-nz*spread
+      p.dy=(-2.5+10.2*(k*5%19)/19)*(.49+.51*power)
+      p.step=lag
+      // The chase camera travels with the car, so the streak trails it.
+      p.tx=nz*speed+p.dx;p.tz=-nx*speed+p.dz
+      p.shutter=min(1,28/abs(speed))
+    }
+  }
+  function advance(dt){
+    if(car)emit(dt)
+    let n=0
+    for(const p of pool){
+      if(!p.ttl)continue
+      const h=p.step??dt
+      p.step=null
+      if((p.ttl-=h)<=0){p.ttl=0;continue}
+      p.x+=h*p.dx;p.z+=h*p.dz;p.y+=h*p.dy;p.dy-=h*16
+      if(p.y<p.floor){p.y=p.floor;p.dy*=-.34}
+      const heat=p.ttl/p.life,shutter=(.019+.022*heat)*p.shutter
+      matrix.set(p.tx*shutter,heat,0,p.x,
+        p.dy*shutter,0,0,p.y,p.tz*shutter,0,0,p.z,0,0,0,1)
+      mesh.setMatrixAt(n++,matrix)
+    }
+    mesh.count=n;mesh.visible=!!n
+    if(n)mesh.instanceMatrix.needsUpdate=true
+  }
+  return {mesh,contact,advance,reset(){car=null;index=0;for(const p of pool)p.ttl=0}}
 }
 
 // Rotate each affected span in its existing static batch. Only two signs can

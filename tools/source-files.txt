@@ -125,6 +125,9 @@ src/districts.json
 src/downpipes.js
 src/draft.js
 src/drive-effects.js
+src/drive-feel.js
+src/drive-ruler.js
+src/drive-sticks.js
 src/ebba-vehicles.js
 src/ebbas-candidate.js
 src/entrances.js
@@ -615,6 +618,7 @@ tools/verify-contact.mjs
 tools/verify-driving.mjs
 tools/verify-driving.py
 tools/verify-expansion.mjs
+tools/verify-feel.mjs
 tools/verify-game.mjs
 tools/verify-gear.mjs
 tools/verify-hud.mjs
@@ -630,6 +634,7 @@ tools/verify-original.mjs
 tools/verify-paint.py
 tools/verify-photo-gate.py
 tools/verify-response.mjs
+tools/verify-sparks.mjs
 tools/verify-stockholm.mjs
 tools/verify-streets.mjs
 tools/verify-stunt.mjs
@@ -640,6 +645,7 @@ tools/verify-v18.mjs
 tools/verify-v19.mjs
 tools/verify-v20.mjs
 tools/verify-v23.mjs
+tools/verify-wall.mjs
 verify.mjs
 web/admin.css
 web/admin.html

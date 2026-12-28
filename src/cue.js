@@ -1,13 +1,22 @@
 import { controlsUsed, event, journey } from './community.js'
+import { pedalPosition } from './drive-feel.js'
+import { speedRuler } from './drive-ruler.js'
+import { drivingSticks } from './drive-sticks.js'
 import { lessons } from './teaching.js'
 
 const el=id=>document.getElementById(id)
 const walkHint=el('walkHint')
 let storage
 try{storage=window.localStorage}catch{}
+let dialEnabled=true
+try{dialEnabled=storage?.getItem('br.drive.dial')!=='off'}catch{}
+const dial=speedRuler(el,{enabled:dialEnabled,save(value){
+  try{storage?.setItem('br.drive.dial',value?'on':'off')}catch{}
+}})
 const coach=lessons(storage)
 window.addEventListener('pagehide',coach.save)
 const sticks=[el('moveStick'),el('lookStick')]
+const pads=drivingSticks(...sticks)
 const cues=[...sticks,el('zoomCue'),el('aimCue')]
 let walked=false,reportedMove=false,visible=-1,layout=''
 walkHint.hidden=controlsUsed.touch
@@ -42,11 +51,12 @@ export function cycleHint(){
 }
 export function restore(){
   coach.restore()
+  pads.reset()
   walked=false
 }
 // Each thumb owns the spot where it first touched the canvas, even when
 // the drag crosses the midline. Only the raised cap travels from this base.
-function displace(node,p,axis) {
+function displace(node,p) {
   if(!p){
     if(node.style.left){
       node.style.left=node.style.top=''
@@ -60,8 +70,8 @@ function displace(node,p,axis) {
     node.style.top=p.sy+'px'
     node.classList.add('floating')
   }
-  const x=axis==='speed'?0:p.x-p.sx
-  const y=axis==='wheel'?0:p.y-p.sy
+  const x=p.x-p.sx
+  const y=p.y-p.sy
   const reach=Math.min(.58,21/(Math.hypot(x,y)||1))
   const travel='translate3d('+Math.round(x*reach)+'px,'+Math.round(y*reach)+'px,0)'
   if(node.style.getPropertyValue('--travel')!==travel)node.style.setProperty('--travel',travel)
@@ -72,21 +82,31 @@ export function frame(dt,context) {
   const {drive,zoom,aim,ready,gesture}=context
   const {left,right,held,first,wheel}=gesture
   if(walkHint.hidden!==!!(walked||touch||drive))walkHint.hidden=walked||touch||drive
-  const mode=drive?(wheel?'split':'drive'):'walk'
+  const mode=drive?(wheel||left?.throttleOnly?'split':'drive'):'walk'
   if(mode!==layout){
+    if(mode==='walk'&&layout)pads.reset()
     layout=mode
     el('touchGuides').dataset.mode=mode
   }
   // A removed weapon or a car transition must not advertise a stale action.
   if(cues[3].hidden===aim)cues[3].hidden=!aim
   if(cues[2].hidden===zoom)cues[2].hidden=!zoom
-  const flags=coach.tick(dt,{drive,touch,ready,held,left:left?.moved,right:right?.drag,first,zoom,aim})
+  let flags=coach.tick(dt,{drive,touch,ready,held,left:left?.moved,right:right?.drag,first,zoom,aim})
+  const road=drive&&touch&&ready&&left?.car?.tune
+  const demand=road&&left.car.pedalHeld?pedalPosition(left.sy-left.y,road.pedalReach):0
+  dial.draw(road?left:null,left?.car,demand)
+  if(drive&&touch){
+    const car=left?.car
+    flags=pads.update(ready?dt:0,gesture,0,0,car?.speed,car?.tune?.pedalReach,flags,coach.progress)
+  }
   if(flags!==visible){
     visible=flags
     for(let i=0;i<cues.length;i++)cues[i].classList.toggle('shown',!!(flags&(1<<i)))
   }
-  if(flags&1)displace(sticks[0],left,wheel?'speed':'')
-  if(flags&2)displace(sticks[1],right,drive?'wheel':'')
+  if(!drive){
+    if(flags&1)displace(sticks[0],left)
+    if(flags&2)displace(sticks[1],right)
+  }
 }
 
 // Restart the same feedback at contact two, including when a gesture

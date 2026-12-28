@@ -88,6 +88,15 @@ if(preview){
   const body=guide(process.env.BR_PLAY_COVER)
   assets['/play']=['text/html',body,'"'+digest(body)+'"']
 }
+const driveLab=preview&&process.env.BR_DRIVE_LAB==='1'
+if(driveLab){
+  const bundle=await build({entryPoints:['tools/drive-lab/main.js'],bundle:true,minify:true,write:false,target:'es2022'})
+  const styles=file('web/style.css','utf8').split('/* drive pads */')[1].split('/* end drive pads */')[0]
+  const html=file('tools/drive-lab/index.html','utf8').replace('/* insert stick styles */',()=>styles+'\n'+file('tools/drive-lab/sticks.css','utf8'))
+  const js=bundle.outputFiles[0].text
+  assets['/drive']=['text/html',html,'"'+digest(html)+'"']
+  assets['/drive.js']=['text/javascript',js,'"'+digest(js)+'"']
+}
 if(preview&&process.env.BR_ROOM_PROOF){
   const {tour}=await import('./rooms/guide.mjs')
   for(const [route,mime,body] of tour(process.env.BR_ROOM_PROOF,atlas.kit.basis))
@@ -145,7 +154,14 @@ mkdirSync('dist/server',{recursive:true})
 mkdirSync('dist/.openai',{recursive:true})
 if(existsSync('.openai/hosting.json'))cpSync('.openai/hosting.json','dist/.openai/hosting.json')
 cpSync('drizzle','dist/drizzle',{recursive:true})
-await build({entryPoints:['worker/index.js'],outfile:'dist/server/index.js',bundle:true,minify:true,format:'esm',target:'es2022',plugins:[{name:'junction',setup(ctx){
+if(driveLab){
+  const path='dist/drizzle/meta/_journal.json'
+  const journal=JSON.parse(file(path))
+  journal.entries.push({idx:4,version:'6',when:1798333200001,tag:'0004_drive_trials',breakpoints:true})
+  writeFileSync(path,JSON.stringify(journal,null,2)+'\n')
+  cpSync('tools/drive-lab/0004_drive_trials.sql','dist/drizzle/0004_drive_trials.sql')
+}
+await build({entryPoints:[driveLab?'tools/drive-lab/server.js':'worker/index.js'],outfile:'dist/server/index.js',bundle:true,minify:true,format:'esm',target:'es2022',plugins:[{name:'junction',setup(ctx){
  ctx.onResolve({filter:/generated\.js$/},()=>({path:'generated',namespace:'junction'}))
  ctx.onLoad({filter:/.*/,namespace:'junction'},()=>({contents:Object.entries(data).map(([k,v])=>'export const '+k+'='+JSON.stringify(v)).join(';')+stockRange}))
 }}]})

@@ -60,7 +60,7 @@ import {roofPickups} from './play/roof-pickups.js'
 import {lineReach} from './play/line-range.js'
 import {onAvatar,dousing,automatic,aimable,club} from './play/gear-rules.js'
 import {splash} from './splash.js'
-import { chase,streetRig } from './chase-camera.js'
+import { chase,streetRig,wallView } from './chase-camera.js'
 import { crashHealth } from './impact.js'
 import { ride } from './ride.js'
 import {boardName,districtFleet,startFleet,startPoint,swimPose} from './play/mobility.js'
@@ -101,6 +101,7 @@ import {interiorKit} from './interior-kit.js'
 import {windowPlay} from './window-play.js'
 import {roofWalk,ebbaPerch} from './roof-walk.js'
 import {landingHealth,landing,lookout,furnishLobby} from './loft.js'
+import {tuneFor} from './drive-feel.js'
 import {streetPlay} from './street-play.js'
 
 import {liftAt,otherFloor} from './stockholm/skywalk.js'
@@ -175,6 +176,7 @@ async function start() {
     safeStep,key=>activity.collected(key))
   const params=new URLSearchParams(location.search)
   const privatePlay=document.body.dataset.creatorPreview!==undefined
+  const driveTune=tuneFor(privatePlay?params.get('feel'):'sport')
   // A clean private start with temporary gear cannot earn, share or
   // modify an account. Regular course starts always use the real ledger.
   const rehearsal=privatePlay&&!requested&&!location.hash&&
@@ -1537,7 +1539,7 @@ async function start() {
       return
     }
     const route=streetTrial?'sport':document.body.dataset.creatorPreview!==undefined&&!location.hash&&
-      /^\?drive=(sport|ev|petrol|impact|contact|bus|wall|compact|estate|police|van|truck|motorcycle|scooter|forklift|speedboat|jetski)$/.exec(location.search)?.[1]
+      /^\?drive=(sport|ev|petrol|impact|contact|bus|wall|compact|estate|police|van|truck|motorcycle|scooter|forklift|speedboat|jetski)(?:&feel=(?:short|sport|long))?$/.exec(location.search)?.[1]
     if(!route||stockActive||!malmo||created.current)return
     if(!['sport','ev','petrol','impact','contact','bus','wall'].includes(route)){
       driveStop=startPoint(vehicle,outside,route,safeStep)
@@ -2472,7 +2474,10 @@ async function start() {
     if(rail?.crossing)return rail.cross(dt)
     if(rail?.driving)return rail.run(dt,input.motion(dt,true)[1]+keys.has('KeyW')-keys.has('KeyS'))
     if (vehicle.active) {
-      const [x,y] = input.motion(dt,true)
+      const car=vehicle.occupied
+      const roadCar=car&&!car.bike&&!car.boat&&!car.bus&&!car.forklift&&!unbuilt?car:null
+      if(car)car.tune=roadCar?driveTune:null
+      const [x,y] = input.motion(dt,true,roadCar)
       let steer=x+keys.has('KeyD')-keys.has('KeyA'),power=y+keys.has('KeyW')-keys.has('KeyS')
       if(unbuilt&&vehicle.driving&&(x||y)){
         const delta=vehicle.yaw-displayYaw+Math.atan2(x,y)
@@ -3628,7 +3633,9 @@ async function start() {
     // Keep the selected person in the original field of view for a distant arcade interaction.
     const pair = ranged(balance.equipped) && player.action==='strike' ? null : reactions.partner
     if (vehicle.active&&!unbuilt) {
-      yaw += Math.atan2(Math.sin(vehicle.yaw-yaw), Math.cos(vehicle.yaw-yaw)) * (1-Math.exp(-dt*(vehicle.coasting?4.7:8.7)))
+      const heading=vehicle.yaw
+      if(vehicle.occupied?.wallEase)yaw=wallView(yaw,heading,dt)
+      else yaw += Math.atan2(Math.sin(heading-yaw), Math.cos(heading-yaw)) * (1-Math.exp(-dt*(vehicle.coasting?4.7:8.7)))
       pitch = .4-vehicle.pitch
     }
     phase='camera'

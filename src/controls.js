@@ -1,3 +1,4 @@
+import { speedInput, wheelInput } from './drive-feel.js'
 import { DirectDriver } from './direct.js'
 import { topSpeed } from './control.js'
 
@@ -5,7 +6,7 @@ import { topSpeed } from './control.js'
 // and a drag can never be promoted back into a click or tap.
 export function controls(canvas, { driving, driveTask, look, begin, steer, cue, zoom, magnify, aim, offer, immediate, runningTap, movingAim, flick, act, exit, paused }) {
   const driver = new DirectDriver()
-  let active = false
+  let active = false, wheelSlop=9
   function stop() {
     active = false
     carefulUntil=0
@@ -250,11 +251,9 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
     } else if (p===right && !p.mouse && driving?.()) {
       // Only a deliberate lateral movement takes steering. Vertical look
       // stays available and the left stick never loses its speed anchor.
-      if(Math.abs(p.x-p.sx)>9){
+      if(Math.abs(p.x-p.sx)>wheelSlop){
         p.wheel=true
-        // A wheel handoff belongs to this throttle press. Lifting or
-        // cancelling the right thumb centres the wheel even if the left
-        // has wandered sideways. A fresh solo press can steer again.
+        // The right thumb owns steering only while held.
         if(left)left.throttleOnly=true
       }
       if(p.wheel||Math.abs(p.y-p.sy)>7){
@@ -313,7 +312,15 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
       !pinch && !paused() && same(p.choice,current(p)) &&
       (p.mouse && p.choice!==leaving || duration < 220) &&
       Math.hypot(e.clientX-p.sx,e.clientY-p.sy)<=(p===left?5:7)
-    if (p === right) right = null
+    if (p === right) {
+      if(p.wheel&&left?.throttleOnly){
+        // Keep the original pedal Y. Ignore any sideways drift that happened
+        // under split control, then accept the next deliberate lateral stroke.
+        left.steerX=left.x
+        left.throttleOnly=false
+      }
+      right = null
+    }
     else if (pinch) {
       p.up = true
       if (interrupted || (pinch.up && left.up)) pinch = left = null
@@ -326,18 +333,20 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
   }
   canvas.onpointerup = (e) => finish(e, false)
   canvas.onpointercancel = canvas.onlostpointercapture = (e) => finish(e, true)
-  function motion(dt = 0, driving = false) {
+  function motion(dt = 0, driving = false, car = null) {
+    wheelSlop=car?.tune?.dead??9
+    if(car)car.pedalHeld=false
     if (!active || pinch) return [0, 0]
     if (driving) {
       const p = driver.left
       const axis = v => Math.sign(v) * Math.min(1, Math.max(0, Math.abs(v)-5)/42)
       // The map also reads raw axes on foot. Only reshape vehicle input.
       const wheel=right?.wheel
-      const dx=wheel?right.x-right.sx:p&&!left?.throttleOnly?p.x-p.originX:0
+      const dx=wheel?right.x-right.sx:p&&!left?.throttleOnly?p.x-(left?.steerX??p.originX):0
       const reach=Math.min(1,Math.max(0,Math.abs(dx)-9)/37)
-      const turn=wheel||left?.drive?reach&&Math.sign(dx)*reach*(.36+.64*reach):axis(dx)
+      const turn=car?.tune?wheelInput(dx,car.tune):wheel||left?.drive?reach&&Math.sign(dx)*reach*(.36+.64*reach):axis(dx)
       const raw=p?axis(p.originY-p.y):0
-      const power=left?.drive?raw*(.48+.52*Math.abs(raw)):raw
+      const power=car?.tune?speedInput(left,car):left?.drive?raw*(.48+.52*Math.abs(raw)):raw
       sampleLeft=!!power||!!(turn&&!right?.wheel)
       sampleRight=!!(right?.wheel&&turn)
       return [turn,power]

@@ -77,6 +77,46 @@ export function approach(a,b,{nx,nz}){
     along>closing*.65?'angled':'direct'
   return {closing,tangent,kind}
 }
+// A fixed wall absorbs the normal component. It cannot kick the car back
+// or spin it as a moving vehicle can. Use velocity, not steering lock, to
+// distinguish a sliding corner from a square stop (within ~16° of normal).
+export function wallImpact(m,q,motion=approach(m,null,q)){
+  const {closing,tangent}=motion
+  if(closing<=.002)return null
+  const along=abs(tangent),glide=along>=1.3&&along>closing*.29
+  const soft=closing<max(2.6,min(7.5,along*.37))
+  const kind=glide?(soft?along>=3?'scrape':'brush':'angled'):closing<1.6?'brush':'direct'
+  const total=kind==='direct'&&closing>=27
+  const carry=glide?tangent-sign(tangent)*min(.045*along,closing*(soft?.012:.035)):0
+  m.vx=-q.nz*carry;m.vz=q.nx*carry
+  m.turn=m.hitYaw=m.yawRate=m.slip=m.brakeSlide=m.skid=0
+  m.slide=false
+  // Give the tyres a moment to follow the rotating body. The normal
+  // chassis side-slip cap would discard tangent speed at large angles.
+  if(kind==='angled'&&!m.wallEase)m.wallEase=.48
+  if(!glide)m.wallEase=0
+  m.wallSlide=m.skate=glide?(m.wallEase?.20:.12):0
+  if(!soft){
+    m.rate=-min(1.38,closing*.066)
+    m.bank=(q.nx*sin(m.angle)+q.nz*cos(m.angle))*min(1.2,closing*.065)
+  }
+  return {wall:true,glide,closing,tangent,kind,total,
+    first:{m,loss:closing,torque:0}}
+}
+// Pivot about the outside corner. Move the centre only by the change
+// in projected half-width. The caller still checks the resulting pose
+// against nearby obstacles, including a second wall in a closed corner.
+export function alignWall(m,q,attempt,h){
+  const {nx,nz}=q
+  const nose=cos(m.angle)*nx-sin(m.angle)*nz,side=sin(m.angle)*nx+cos(m.angle)*nz
+  const delta=Math.atan2(nose*sign(side),abs(side))
+  // Ease the nose onto the wall without changing collision clearance.
+  const rate=m.wallEase?min(4.6,2.4+(.48-m.wallEase)*27):6
+  const angle=m.angle+clip(delta*(1-exp(-h*(m.wallEase?12:18))),h*rate)
+  const reach=a=>q.radius?(m.length*.5-q.radius)*abs(cos(a)*nx-sin(a)*nz):
+    projection(cos(a),sin(a),m.length*.5,m.width*.5,nx,nz)
+  return {angle,offset:reach(attempt)-reach(angle)}
+}
 // Coordinate the kinematic lane pilot only after an actual collision.
 // Restitution applies to the relative normal speed, never to the tangent.
 export function resolveImpact(a,b,q,rigid=true,motion=approach(a,b,q)){
@@ -92,6 +132,7 @@ export function resolveImpact(a,b,q,rigid=true,motion=approach(a,b,q)){
   const brush=clip(tangent/(1/ma+1/mb),impulse*(total?.24:grazing?.012:.08))
   const jx=nx*impulse-nz*brush,jz=nz*impulse+nx*brush
   function apply(m,dir,mass){
+    m.wallSlide=m.wallEase=0
     const loss=impulse/mass
     const arm=(z-m.z)*nx-(x-m.x)*nz
     const lateral=nx*sin(m.angle)+nz*cos(m.angle)

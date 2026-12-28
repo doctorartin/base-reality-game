@@ -39,7 +39,7 @@ export function startMotion(m){
   Object.assign(m,{airTime:0,rest:0,alt:0,up:0,rollSpeed:0,yawRate:0,spin:0,nose:0,
     slide:false,speed:0,vx:0,vz:0,steering:0,turn:0,slip:0,braking:false,brakeTime:0,
     spring:0,lift:0,roll:0,pitch:0,rate:0,bank:0,skid:0,load:0,brakeForce:0,
-    lastSteer:0,brakeSlide:0,requested:0,shiftTime:0,ramp:0,hitYaw:0,skate:0,contactTime:0,unsteady:0})
+    driftSign:0,pedalHeld:false,lastSteer:0,brakeSlide:0,requested:0,shiftTime:0,ramp:0,hitYaw:0,skate:0,wallSlide:0,wallEase:0,contactTime:0,unsteady:0})
 }
 export function pedal(m,input,h){
   const p=m.spec
@@ -49,7 +49,8 @@ export function pedal(m,input,h){
   const speed=abs(m.speed),fraction=min(1,speed/p.top)
   const car=!m.bike&&!m.forklift
   const reversing=input*m.speed<0,slowing=abs(requested)<speed
-  const braking=reversing||!car&&slowing
+  const holding=!!m.tune&&m.pedalHeld
+  const braking=reversing||(!car||holding&&input===0)&&slowing
   let diff=requested-m.speed
   let rate=p.launch*condition*(m.bike?1:(input<0?.74:1)*(1-.83*fraction**1.55))
   if(car){
@@ -60,11 +61,15 @@ export function pedal(m,input,h){
       // Brake to zero even on a long frame. Only a sustained opposite
       // input engages the other direction after the stop.
       diff=-m.speed
-      rate=p.brake*(.35+.65*abs(input))
+      rate=p.brake*(holding?1:.35+.65*abs(input))
       m.shiftTime=.24
     }else if(m.shiftTime>0){
       m.shiftTime=max(0,m.shiftTime-h)
       diff=0
+    }else if(holding&&slowing){
+      // Reduce speed progressively above centre. No brake lights or
+      // brake-induced drift until the stick actually reaches neutral.
+      rate=braking?p.brake:min(p.brake*.43,1.9+.66*abs(diff)+speed*.04)
     }else if(slowing){
       // Rolling resistance plus aerodynamic drag. Lifting a thumb or
       // relaxing to a lower setpoint never applies the service brakes.
@@ -72,11 +77,17 @@ export function pedal(m,input,h){
     }
     m.ramp=!input||reversing||m.shiftTime?0:min(1,m.ramp+h/.72)
     if(!braking&&!slowing)rate*=(.28+.72*m.ramp)*(.54+.46*Math.sqrt(abs(input)))
+    if(m.tune&&!braking&&!slowing){
+      // Same progressive launch in every test. Ordinary cars split the
+      // gap between V54's slow start and V53's instant torque.
+      rate*=(m.tesla?1.06:p.kind==='sport'?1.16:1.32)*(1+.36*(1-m.ramp))
+    }
   }else if(braking)rate=p.brake*(reversing?1.18:1)
   const acc=clamp(diff/(rate*h))*rate
   m.requested=requested
   m.brakeForce=braking?min(1,abs(diff)/2.5)*min(1,abs(m.speed)):0
   if(m.brakeForce>.1)m.brakeTime=.13
+  else if(holding&&!braking)m.brakeTime=0
   else m.brakeTime=max(0,m.brakeTime-h)
   m.braking=m.brakeTime>0
   m.load+=((braking||slowing?0:abs(acc)/p.launch)-m.load)*(1-exp(-h*12))
@@ -89,16 +100,23 @@ export function chassis(m,steer,speedStick,h,roadGrip=1){
   m.speed+=acc*h
   if(abs(m.speed)<1e-8)m.speed=0
   const v=m.speed,speed=abs(v)
-  const turnIn=abs(steer)>.8 && abs(steer-m.steering)>.54 && abs(steer-m.lastSteer)>.045
-  const brakeTurn=m.brakeForce>.45&&abs(steer)>.56&&m.speed>8
+  const t=m.tune
+  // Latch once per wide sweep. Real fingers cross the threshold over
+  // several frames. Sampling one frame's delta used to miss most drifts.
+  if(t&&(abs(steer)<.36||sign(steer)!==m.driftSign))m.driftSign=0
+  const turnIn=t?abs(steer)>=t.turnIn&&!m.driftSign:abs(steer)>.8 && abs(steer-m.steering)>.54 && abs(steer-m.lastSteer)>.045
+  const brakeTurn=m.brakeForce>.45&&abs(steer)>(t?.turnIn??.56)&&m.speed>8
   if(!bike){
-    if(turnIn&&speed>max(12,p.grip*grip*.63))m.slip=.49
+    if(t&&turnIn&&v>t.minSpeed){
+      m.slip=t.hold
+      m.driftSign=sign(steer)
+    }else if(!t&&turnIn&&speed>max(12,p.grip*grip*.63))m.slip=.49
     if(brakeTurn)m.brakeSlide=.32
   }
   m.lastSteer=steer
   const neutral=abs(steer)<.06
   const centering=neutral||steer*m.steering<0
-  m.steering+=(steer-m.steering)*(1-exp(-h*(centering?22:p.rack)))
+  m.steering+=(steer-m.steering)*(1-exp(-h*(centering?22:p.rack*(t?.rack??1))))
   const recovery=neutral?5:abs(steer)<.5?2.8:1
   m.slip=max(0,m.slip-h*recovery)
   m.brakeSlide=max(0,m.brakeSlide-h*recovery)
@@ -109,7 +127,10 @@ export function chassis(m,steer,speedStick,h,roadGrip=1){
   const limit=bike&&!moto?1.97:min(1.86,(p.grip*grip/max(1,speed)+.11)*(1+swing*(m.brakeSlide?.53:.23)))
   // Scale the whole rack to the available grip at speed. Clamping only
   // the result would give a small correction the same yaw as full lock.
-  const available=bike||m.forklift?limit:limit*abs(m.steering)
+  const fraction=abs(m.steering)
+  const available=!t?(bike||m.forklift?limit:limit*fraction):
+    min(2.16,limit*t.yaw*(1+swing*(t.slide-.23)))*
+      min(1,fraction*(1.28+.32*fraction))
   const demand=sign(target)*min(abs(target),available)*(1-(m.wear?.steer||0))
   m.turn+=(demand-m.turn)*(1-exp(-h*(centering?24:15)))
   m.angle+=h*(m.turn+m.hitYaw)
@@ -117,11 +138,13 @@ export function chassis(m,steer,speedStick,h,roadGrip=1){
   // Rotate velocity into the new body frame and recover lateral grip. No
   // stored world heading: neutral always rolls out along the new heading.
   const lateral=m.vx*s+m.vz*c
-  const decay=bike?38:centering?21:17-(14+min(1.42,speed*.034))*swing
+  const decay=bike?38:centering?21:t?15-(12.4+min(1.45,speed*.045))*swing:17-(14+min(1.42,speed*.034))*swing
   const carry=(lateral+v*m.turn*h)*exp(-h*decay*grip)
-  const cap= min(13,speed*(.16+.30*swing))
-  const side=m.skate>0?lateral*exp(-h*4):clamp(carry/max(.001,cap))*cap
+  const cap= min(13,speed*(.16+(t?.slide??.30)*swing))
+  const side=m.skate>0?lateral*exp(-h*(m.wallSlide>0?1.55:4)):clamp(carry/max(.001,cap))*cap
   m.skate=max(0,m.skate-h)
+  m.wallSlide=max(0,m.wallSlide-h)
+  m.wallEase=max(0,m.wallEase-h)
   const nc=cos(m.angle),ns=sin(m.angle)
   m.vx=v*nc+side*ns;m.vz=-v*ns+side*nc
   const slipAngle=abs(side)/max(6,speed)

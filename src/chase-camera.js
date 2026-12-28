@@ -17,6 +17,12 @@ export function boomRange(x,y,z,s,c,slope,range,boxes,vehicle){
   }
   return range
 }
+// A wall cancels inward velocity immediately. Don't snap the view to the
+// resulting slip angle. Sweep the boom using the filtered yaw as usual.
+export function wallView(from,to,dt){
+  const gap=atan2(sin(to-from),cos(to-from))
+  return from+max(-3.9*dt,min(3.9*dt,gap*(1-exp(-dt*12))))
+}
 export function chase(){
   const probe=new Vector3()
   let arm=0,stretch=0,widen=0,over=0,side=0,last=null

@@ -1,10 +1,14 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V54 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V55 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V54 · Driving and pursuit
+## Production V55 · Sport driving
+
+Move up to set speed, return to the original touch point to brake and pull below it to reverse. Lift to coast. Steer with either thumb. When you lift the right thumb, a new sideways motion on the left steers again. You can turn the dial off in Help. Angled impacts fold the corner of the car and slide along the wall.
+
+## Driving and pursuit
 
 Approach a car door and tap Enter car even with a weapon equipped. While aiming, Fire stays primary. Ease into the throttle, let go to coast and hold back to brake before reversing. A shallow scrape throws sparks and lets you keep moving.
 
