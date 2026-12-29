@@ -1,3 +1,4 @@
+import {createChecks} from './creator/checks.js'
 import {sharePlace} from './creator/store.js'
 import {startJourney,campaign} from './journey.js'
 import {testBrowser} from './test-traffic.js'
@@ -40,8 +41,11 @@ export const journey=firstPlay({query,plan:entryPlan,platform:controlsUsed.platf
     credentials:'same-origin',referrerPolicy:'origin',redirect:'error',keepalive:true,body:JSON.stringify(record)})
 }})
 const preview=document.body.dataset.creatorPreview!==undefined
-export const track=startJourney({active:collect||preview&&!excluded(query)&&!playtest&&!['drive','try','rooms','trial'].some(key=>query.has(key))&&location.protocol!=='file:',
+const measurementPage=collect||preview&&!excluded(query)&&!playtest&&!['drive','try','rooms','trial'].some(key=>query.has(key))&&location.protocol!=='file:'
+export const track=startJourney({active:measurementPage,
   query,run:journey.run,platform:controlsUsed.platform,city:entryPlan.city,previous,headers,testing})
+export const builderChecks=createChecks({active:measurementPage,platform:controlsUsed.platform,testing})
+builderChecks.choice(find('buildCheckPreference'))
 const silent=()=>{}
 export const sharingLoop=escapeTest?{payoff:silent,city:silent,describe:silent,dismiss:silent}:
   sharing(find,journey,(id,...args)=>share(id||here(),...args),entryPlan)

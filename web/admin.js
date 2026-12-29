@@ -121,7 +121,7 @@ async function refresh(){
  const {stats,daily,places,funnel,recent,from,to}=report
  const creators=report.creator
  playerReports?.load(from,to)
- table('creatorFunnel',['Type','Kits','Uploads','Published','Updates','Rollbacks'],(creators?.groups||[]).map(row=>[
+ table('creatorFunnel',['Type','Kits','Legacy uploads','Published','Updates','Rollbacks'],(creators?.groups||[]).map(row=>[
    row.category==='area'?'Areas':'Interiors',row.kits,row.uploads,row.published,row.updates,row.rollbacks]))
  table('creatorReports',['UTC','Revision','Report','Inspect'],(creators?.reports||[]).map(row=>[
    new Date(row.created).toISOString().slice(0,16).replace('T',' '),row.rev,row.reason,td=>{

@@ -1,6 +1,6 @@
 # Contribute to Base Reality
 
-[Play](https://playbasereality.com/) · [V58 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+[Play](https://playbasereality.com/) · [V59 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
 
 For changes to feedback, respawning or activity reports, run `npm run test:insights`. Use a local test database and synthetic messages and visits. Check that declining detailed reporting still allows play and that two browsers on the same network can make independent choices. Keep real messages, player activity and account settings out of issues and commits.
 
@@ -21,6 +21,12 @@ Use the standard walker in a community street. The game supplies its pickup and 
 3. **Building a full city centre can take 10+ hours of AI-agent work, depending on its size and complexity. For a faster contribution, start with a district or block.** Download the ZIP and give it to your AI builder. Guest downloads leave the area open.
 4. For a centre or district, follow START.md. Save checkpoints as you complete connected sections. Run `node city.mjs check 1` for the first section and repeat for each section. Preview each part privately, then run `node city.mjs finish` to combine them. For a block, follow its own kit instructions.
 5. Upload the returned `.br.json` unchanged using the arrow beside **Find a place**. Walk across each seam, check entrances, stairs, damage and rooftops, and test traffic and activities in your private draft. Publish only after checking against your references.
+
+### If a file fails to open
+
+Keep the original file and the kit. A kit ZIP is input for the builder. Return only the finished `.br.json` to the map. On a package error, use **Copy repair prompt** and keep the same site. If a centre or district is missing a chunk, correct that chunk and repeat the kit’s checks before combining the full build again. For a connection or storage error, follow the retry instructions before asking for new files. Open **Your drafts** in the same browser to recover a saved copy. Clearing site data can erase local work.
+
+For changes to this flow, run `npm run test:creator`, `npm run test:cities` and `npm run test:insights`. Test a previously issued kit and a saved draft, then try missing chunks, offline validation and unavailable storage. Confirm that the preview loads the first chunk and that a failed transaction leaves no partial city. Use synthetic packages and an isolated database. Confirm that build checks start off, one report leaves them off, and test browsers stay excluded.
 
 ### Reservations and credits
 

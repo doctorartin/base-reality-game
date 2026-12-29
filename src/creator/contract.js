@@ -52,12 +52,12 @@ export const motions=['touch','inspect','brush','drum']
 export const effects=['light','chime','signal','unfold','turn','wave']
 const colors=/^#[0-9a-f]{6}$/i
 const own=(o,k)=>Object.hasOwn(o,k)
-function check(ok,text){if(!ok)throw Error(text)}
+function check(ok,text,step){if(!ok)throw Object.assign(Error(text),{step})}
 const rec=o=>!!o&&Object.getPrototypeOf(Object(o))===Object.prototype&&typeof o==='object'
 function spec(o,required,allowed,name){
   check(rec(o),name+' must be a plain JSON object.')
   for(const k of Object.keys(o))check(required.includes(k)||allowed.includes(k),name+'.'+k.slice(0,32)+' is unsupported. Use only the fields in the kit.')
-  for(const k of required)check(own(o,k),name+' is missing '+k+'.')
+  for(const k of required)check(own(o,k),name+' is missing '+k+'.','package.missing')
 }
 const words=(s,n)=>typeof s==='string'&&s.trim().length>0&&s.length<=n&&!/[<>{}\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(s)&&!/(?:https?:|javascript:|data:|www\.)/i.test(s)
 const validId=s=>typeof s==='string'&&/^[a-z][a-z0-9_-]{0,29}$/.test(s)
@@ -1318,9 +1318,9 @@ function inspect(pkg,site,allowRepair,trial,inspectEdge){
   if(site.update)check(pkg.update?.id===site.update.id&&pkg.update.revision===site.update.revision,
     'Restore the exact update ID and base revision from site.json.')
   const v3=pkg.format===currentFormat,modern=v3||pkg.format===districtFormat
-  check(!site.outline||v3,'Street blocks need the supplied version 3 street recipe.')
+  check(!site.outline||v3,'Street blocks need the supplied version 3 street recipe.','package.version')
   if(v3)check(['area','extension'].includes(site.kind),'Version 3 is for streets only. Retain the supplied room or infill format.')
-  check((pkg.format===format||modern)&&pkg.pin===site.pin,'This kit targets another map version. Rebase against a fresh site.json.')
+  check((pkg.format===format||modern)&&pkg.pin===site.pin,'This kit targets another map version. Rebase against a fresh site.json.',pkg.pin!==site.pin?'package.pin':'package.version')
   spec(pkg.selection,Object.keys(site.selection),[],'selection')
   for(const k of Object.keys(site.selection))check(pkg.selection[k]===site.selection[k],'selection.'+k+' does not match the requested place.')
   check(words(pkg.name,48)&&words(pkg.credit,190),'Add a title (48 characters) and source credit (190 characters). Use plain text.')
@@ -1329,7 +1329,7 @@ function inspect(pkg,site,allowRepair,trial,inspectEdge){
   const cap=budgetsFor(site,pkg.format)
   const meshes=meshInfo(pkg.meshes,modern,cap.definitions)
   const isRoom=!!site.entry,small=site.kind==='infill'||isRoom
-  if(modern&&!small)check(own(pkg,'street'),'Keep the matching street version for an exterior. Empty lanes or houses are allowed where appropriate.')
+  if(modern&&!small)check(own(pkg,'street'),'Keep the matching street version for an exterior. Empty lanes or houses are allowed where appropriate.','package.missing')
   check(Array.isArray(pkg.objects)&&(modern||pkg.objects.length>=1)&&pkg.objects.length<=cap.objects,'Use '+(modern?'0':'1')+'–'+cap.objects+' objects in this place.')
   const box=[],byId=new Map(),active=[],entries=[],walkers=[],[l,t,r,b]=site.bounds
   let {parts,triangles,arrival}=own(pkg,'street')?checkStreet(pkg.street,site,box,modern,entries,v3):{parts:0,triangles:0}
@@ -1476,7 +1476,7 @@ function inspect(pkg,site,allowRepair,trial,inspectEdge){
   const result={...pkg,joins}
   const bytes=new TextEncoder().encode(JSON.stringify(result)).length
   const limit=v3?maxBytes:legacyBytes
-  check(bytes<=limit,'Keep this format below '+(limit/1024)+' KiB.')
+  check(bytes<=limit,'Keep this format below '+(limit/1024)+' KiB.',v3?'file.place_limit':'file.legacy_limit')
   const stats={bytes,triangles,parts,actions:active.filter(a=>!a.probe).length,links,walkable:walking,joins:joins.length}
   if(v3){
     stats.budget={architecture:triangles-furniture-actors-vehicles,furniture,actors:{count:walkers.length,triangles:actors},

@@ -11,7 +11,8 @@ const js=read('dist/game.js','utf8'),html=read('dist/index.html','utf8')
 assert(js.includes(zip.toString('base64'))&&js.includes(kit.toString('base64')))
 // The share cue persists a Boolean. A separate interrupted-save journal
 // stores only pending wallet commands and their opaque profile revision
-// guard. Neither belongs in a share link. Forbid any other tab storage.
+// guard. Builder consent may store only the explicit "yes" preference,
+// read at startup and after a history restore. Forbid all other tab storage.
 const cueKey=js.match(/([\w$]+)="junction\.moment-cue\.1"/)?.[1]
 assert(cueKey)
 const readCue='sessionStorage.getItem('+cueKey+')==="1"',writeCue='sessionStorage.setItem('+cueKey+',"1")'
@@ -20,8 +21,13 @@ const saveKey=js.match(/([\w$]+)="br\.play\.pending\.1"/)?.[1]
 assert(saveKey)
 const writeSave=js.match(/sessionStorage\.setItem\([\w$]+,JSON\.stringify\(\{tag:([\w$]+)\.tag,revision:\1\.revision,flight:[\w$]+,pending:[\w$]+\}\)\)/)?.[0]
 assert(writeSave?.startsWith('sessionStorage.setItem('+saveKey+','))
+const choiceKey=js.match(/([\w$]+)="br\.build-checks\.tab\.1"/)?.[1]
+assert(choiceKey)
+const readChoice='sessionStorage.getItem('+choiceKey+')==="yes"'
+const writeChoice='sessionStorage.setItem('+choiceKey+',"yes")'
 let rest=js
-for(const expected of [readCue,writeCue,writeSave,'sessionStorage.getItem('+saveKey+')','sessionStorage.removeItem('+saveKey+')']){
+for(const expected of [readCue,writeCue,writeSave,'sessionStorage.getItem('+saveKey+')','sessionStorage.removeItem('+saveKey+')',
+    readChoice,readChoice,writeChoice,'sessionStorage.removeItem('+choiceKey+')']){
   assert(rest.includes(expected))
   rest=rest.replace(expected,'')
 }

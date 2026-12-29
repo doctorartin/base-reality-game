@@ -1430,3 +1430,17 @@ body:has(dialog[open],#picker:not([hidden]),#momentCue:not([hidden])) #traceInvi
   #traceInvite:not([hidden]){width:min(46vw,300px);font-size:12px;top:max(6px,env(safe-area-inset-top));padding:8px 10px}
 }
 @media(max-height:530px) and (max-width:570px){#traceInvite:not([hidden]){display:none}}
+
+/* Creator diagnostics are optional. Keep the upload action first. */
+.checkChoice,.checkNote{margin:12px 0;text-align:left}
+:is(#guide,.br) .checkChoice button,.br .checkNote button{font-size:14px;min-height:40px;padding:8px 12px}
+:is(#guide,.br) .checkChoice p,.br .checkNote small{font:500 12px/1.42 system-ui;display:block;white-space:normal;margin:6px 0;overflow-wrap:anywhere}
+#guide .checkChoice p{color:#d2dfdf}
+#guide .checkChoice button[aria-pressed=true]{color:#92ffda}
+.br :is(.checkChoice p,.checkNote small){color:var(--sub)}
+.br .checkChoice button[aria-pressed=true]{background:#d1f8ec}
+.checkChoice button::before{content:"";display:inline-block;width:32px;height:20px;border-radius:12px;vertical-align:middle;margin-right:8px;background:radial-gradient(circle at 10px 10px,#fff 6px,transparent 7px),#758781}
+.checkChoice button[aria-pressed=true]::before{background:radial-gradient(circle at 22px 10px,#fff 6px,transparent 7px),#00725a}
+#buildCommands .checkNote{border-top:1px solid #dce5df;margin:8px 0 0;padding-top:4px}
+#buildCommands .checkNote small{letter-spacing:normal}
+#buildCommands .checkNote button{min-height:42px;font-size:14px}

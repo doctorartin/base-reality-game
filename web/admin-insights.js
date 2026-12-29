@@ -140,6 +140,108 @@ function ownerInsights({el,add,call,table}){
     el('exportTrace').disabled=true
     el('eventRows').replaceChildren()
   }
+  // Deliberately independent of the visitor, campaign and replay tables.
+  let checks,example=false,checkRequested=globalThis.location?.hash
+  const examples=[
+    ['chooser.open',9],['chooser.cancel',1],['chooser.selected',8],['file.zip',2],['json.invalid',1],
+    ['json.parsed',5],['package.missing_chunk',1],['package.combined',4],['storage.batch',3],
+    ['storage.batch_failed',1],['preview.requested',3],['preview.opened',3],['preview.first_chunk',3]
+  ].map(([step,hits])=>({step,hits,mode:'optin',release:'Sample',scope:'centre',flow:'import',
+    platform:'mobile',file:step.startsWith('chooser.')||step.startsWith('preview.')?'unknown':step==='file.zip'?'zip':'br_json',
+    version:/^(chooser\.|file\.|json\.invalid)/.test(step)?'unknown':'city1',
+    size:step.startsWith('chooser.')||step.startsWith('preview.')?'unknown':'to16m'}))
+  const sizeLabel={empty:'Empty',to96k:'≤96 KiB',to1m:'96 KiB–1 MiB',to16m:'1–16 MiB',over16m:'>16 MiB',unknown:'—'}
+  function nextAction(step,repair){
+    if(['file.zip','file.extension','package.contract'].includes(step))return 'Check the attachment handoff first. Verify the assistant returns only the finished .br.json.'
+    if(['file.empty','file.read','json.invalid'].includes(step))return 'Test download and reopening on the affected platform. Check for an empty, truncated or text-only return.'
+    if(step.startsWith('file.'))return 'Check the output size in the kit before delivery. Review the largest geometry budgets.'
+    if(step==='package.missing_chunk')return 'Test the final city assembly. Make the difference between a checkpoint and the complete return clearer.'
+    if(step.startsWith('package.'))return 'Compare the original kit checker with import validation on this release. Reproduce the issue with a synthetic file.'
+    if(step.startsWith('site.'))return 'Review duplicate coverage, update-kit selection and current revision checks.'
+    if(step.startsWith('storage.')||step==='preview.storage')return 'Reproduce in private browsing and with low storage. Verify the original is recoverable before retrying.'
+    if(step.startsWith('registry.')||step==='preview.registry')return 'Check map service availability and retry behavior. Compare with saved drafts that reach a playable frame on retry.'
+    if(step.startsWith('preview.'))return 'Test loading an existing private draft through the affected browser and check the first 3D frame.'
+    if(step.startsWith('signin.')||step==='publish.auth')return 'Check sign-in return, public profile setup and permissions for the draft.'
+    if(step==='publish.network')return 'Check server health and whether an interrupted publication was committed before advising a retry.'
+    return repair
+  }
+  function renderChecks(){
+    if(!checks)return
+    const flow=el('checkFlow').value||'import',scale=el('checkScale').value,release=el('checkRelease').value
+    const platform=el('segment').value
+    const filtered=checks.rows.filter(r=>(!scale||scale===r.scope)&&(!release||release===r.release)&&(!platform||platform===r.platform))
+    const shown=example?examples:filtered.filter(r=>flow==='once'?r.mode==='once':r.mode==='optin'&&r.flow===flow)
+    const status=el('checkStatus'),totals=el('checkTotals'),problems=el('checkProblems')
+    status.textContent=example?'Sample only · Fictional city-centre checks. Filters and live reports are paused.':
+      (checks.truncated?'Partial results · Narrow the date range. ':'')+
+      (!shown.length?'No shared checks for these filters.':flow==='once'?'Errors shared individually. Excluded from automatic counts.':
+        'Opted-in checks · Events can repeat. Playable means the first frame loaded.')
+    if(!example&&flow==='import'){
+      const recovered=filtered.filter(r=>r.mode==='optin'&&r.flow==='retry'&&['preview.playable','preview.first_chunk'].includes(r.step))
+        .reduce((n,r)=>n+r.hits,0)
+      if(recovered)status.textContent+=' Separately, '+recovered+' playable '+(recovered===1?'preview':'previews')+' after a retry or repair.'
+    }
+    el('checkExample').textContent=example?'Show actual reports':'Show sample'
+    el('checkExample').setAttribute('aria-pressed',String(example))
+    for(const id of ['checkFlow','checkScale','checkRelease'])el(id).disabled=example
+    const counts=new Map()
+    for(const row of shown)counts.set(row.step,(counts.get(row.step)||0)+row.hits)
+    const problemsByCount=[...counts].filter(([step])=>checks.outcomes[step]?.[1]).sort((a,b)=>b[1]-a[1])
+    totals.replaceChildren()
+    problems.replaceChildren()
+    if(shown.length){
+      const cards=!example&&flow==='renew'?[['File chosen','chooser.selected'],['Checked','renew.valid'],
+        ['Requested','renew.started'],['Renewed','renew.complete']]:!example&&flow==='publish'?
+        [['Need sign-in','signin.required'],['Sign-in opened','signin.opened'],['Returned','signin.returned'],
+          ['Sent','publish.started'],['Published','publish.complete']]:!example&&flow==='once'?[]:
+        [['File chosen','chooser.selected'],['Validated','package.valid','package.combined'],
+        ['Saved','storage.saved','storage.batch'],['Opening','preview.requested'],['Loaded','preview.opened'],
+        ['Playable','preview.playable','preview.first_chunk']]
+      for(const [label,...steps] of cards){
+        const card=add(totals,'div')
+        add(card,'strong',steps.reduce((sum,s)=>sum+(counts.get(s)||0),0))
+        add(card,'small',label)
+      }
+      if(problemsByCount.length)add(problems,'h3','What to fix first')
+      else add(problems,'p','No errors in these shared checks.')
+      for(const [step,count] of problemsByCount){
+        const [label,repair]=checks.outcomes[step],card=add(problems,'article')
+        add(card,'strong',count+' × '+label)
+        add(card,'p',nextAction(step,repair))
+        add(card,'code',step)
+      }
+    }
+    const order=Object.keys(checks.outcomes)
+    shown.sort((a,b)=>order.indexOf(a.step)-order.indexOf(b.step))
+    table('checkRows',['Stage / result','Count','Scale','Flow','Platform','File','Size','Contract','Release'],shown.map(r=>[
+      checks.outcomes[r.step]?.[0]||r.step,r.hits,r.scope,r.flow,r.platform,r.file==='br_json'?'.br.json':r.file,
+      sizeLabel[r.size],r.version,r.release]))
+  }
+  for(const id of ['checkFlow','checkScale','checkRelease'])el(id).onchange=renderChecks
+  el('checkExample').onclick=()=>{example=!example;renderChecks()}
+  async function loadChecks(from,to,ticket){
+    checks=null
+    el('checkStatus').textContent='Loading checks…'
+    for(const id of ['checkRows','checkProblems','checkTotals'])el(id).replaceChildren()
+    el('checkExample').disabled=true
+    try{
+      const result=await call('build-checks?from='+from+'&to='+to)
+      if(ticket!==request)return
+      checks=result
+      select(el('checkRelease'),[['','All releases'],...Array.from(new Set(checks.rows.map(r=>r.release)),v=>[v,v])],el('checkRelease').value)
+      el('checkExample').disabled=false
+      const reveal=['#checks','#check-sample'].includes(checkRequested)
+      if(reveal){
+        el('checks').open=true
+        example=checkRequested==='#check-sample'
+        checkRequested=''
+      }
+      renderChecks()
+      if(reveal)el('checks').scrollIntoView?.({block:'start'})
+    }catch{
+      if(ticket===request)el('checkStatus').textContent='Check counts unavailable. Refresh to try again.'
+    }
+  }
   async function messages(clear=true,before=null){
     const ticket=++inboxLoad,host=el('inbox'),status=el('inboxStatus'),more=el('moreInbox')
     more.disabled=true;status.textContent='Loading…'
@@ -239,7 +341,7 @@ function ownerInsights({el,add,call,table}){
       return [label(r),r.hits,g.length,count(g,'ready'),duration(median(g.map(v=>v.progress.marks.ready).filter(Number.isFinite)))]
     }))
     if(!tagged.length)add(el('adLoads'),'p','No tagged page requests for these dates.')
-    table('channels',['Source / campaign / creative','Visits','New','Ready','Moved','Acted','60s','Shared¹','Map','ZIP','Uploads','Published','Errors'],
+    table('channels',['Source / campaign / creative','Visits','New','Ready','Moved','Acted','60s','Shared¹','Map','ZIP','File chosen','Published','Errors'],
       groups(list).map(rows=>[label(rows[0]),rows.length,rows.filter(r=>!r.previous).length,...['ready','move','action'].map(k=>count(rows,k)),
         rows.filter(r=>r.progress.active>=60000).length,...['share','map','kit','upload','publish','error'].map(k=>count(rows,k))]))
     const milestones=['map','select','resize','blocked','kit_start','warning','kit','upload_open','upload','preview','signin_needed','publish_start','publish']
@@ -275,10 +377,12 @@ function ownerInsights({el,add,call,table}){
   el('who').onchange=chooseBrowser
   el('which').onchange=()=>{clearTrace();note('Press Review to load this visit.')}
   for(const id of ['cohort','segment','visitType'])el(id).onchange=render
+  el('segment').onchange=()=>{render();renderChecks()}
   async function load(from,to){
     const ticket=++request
     clearTrace()
     messages()
+    loadChecks(from,to,ticket)
     const status=el('runStatus'),result=[]
     status.textContent='Loading visits…'
     try{

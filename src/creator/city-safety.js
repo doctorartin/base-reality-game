@@ -58,7 +58,7 @@ export function validateCityParts(checkPackage,sites,parts,seams,partial,scale){
       extent+=size
       frontage+=built
       chunks.push({...checked,site,index})
-    }catch(error){throw Error('Chunk '+(index+1)+' · '+error.message)}
+    }catch(error){throw Object.assign(Error('Chunk '+(index+1)+' · '+error.message),{step:'package.chunk'})}
   }
   if(!chunks.length)throw Error('Complete at least one signed-off chunk first.')
   const links=[]

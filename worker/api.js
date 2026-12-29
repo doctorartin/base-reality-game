@@ -1,3 +1,4 @@
+import {buildChecksApi} from './build-checks.js'
 import {insightsApi} from './insights.js'
 import {testRequest} from '../src/test-traffic.js'
 import {playApi,playReport} from './play.js'
@@ -29,7 +30,6 @@ export async function ownerAccess(request,owner){
 export async function api(request,env,{owner,areas,stock,cover,atlas}){
  const url=new URL(request.url),path=url.pathname.slice(5),id=url.searchParams.get('id')||''
  const user=request.headers.get('oai-authenticated-user-id')
- const uid=user?await digest(user):null
  const admin=await ownerAccess(request,owner)
  const write=request.method==='POST',now=Date.now()
  if(write&&(request.headers.get('origin')!==url.origin||request.headers.get('x-junction')!=='16'))return bad('Open the game to submit.',403)
@@ -40,6 +40,9 @@ export async function api(request,env,{owner,areas,stock,cover,atlas}){
  if(path==='loading')return loading(request,env,admin,cover)
  const q=(sql,...args)=>args.length?env.DB.prepare(sql).bind(...args):env.DB.prepare(sql)
  const rows=async(...a)=>(await q(...a).all()).results
+ if(path==='build-checks')return buildChecksApi(request,{admin,testing,write,url,now,source:atlas?.kit?.basis?.source,
+   q,rows,batch:items=>env.DB.batch(items),json,bad})
+ const uid=user?await digest(user):null
  const device=request.headers.get('x-visit')||''
  const visitor=/^[a-f0-9-]{36}$/.test(device)?await digest(device):uid
  // Keep the first 64 characters as the stable browser key, including

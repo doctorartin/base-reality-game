@@ -74,7 +74,7 @@ class Session:
   def route(r):
    u=urlparse(r.request.url)
    if u.hostname!='playtest.invalid':return r.abort()
-   if u.path.startswith('/api/') or u.path=='/session-active':return worker.respond(r,self.fixture)
+   if u.path.startswith('/api/') or u.path in ('/session-active','/cities.gz'):return worker.respond(r,self.fixture)
    if not release and u.path=='/game.js':return r.fulfill(body=app,content_type='text/javascript')
    if release and u.path in ('/','/game.js','/style.css','/interiors','/play'):return worker.respond(r)
    path=Path('dist')/(u.path.lstrip('/') or 'index.html')

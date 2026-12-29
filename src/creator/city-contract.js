@@ -32,17 +32,25 @@ export function checkCityPackage(pkg,atlas,{partial=false}={}){
   if(pkg?.format!==cityFormat||Object.keys(pkg).sort().join(' ')!=='chunks format name plan'||
      !Array.isArray(pkg.chunks)||!pkg.chunks.length)throw Error('Use the combined .br.json produced by the City Builder Kit.')
   if(new TextEncoder().encode(JSON.stringify(pkg)).length>maxCityBytes)throw Error('Keep the combined package below 16 MiB.')
-  const {plan,sites}=verifyPlan(atlas,pkg.plan)
+  let verified
+  try{verified=verifyPlan(atlas,pkg.plan)}catch(e){throw Object.assign(e,{step:'package.plan'})}
+  const {plan,sites}=verified
   if(pkg.name!==plan.name)throw Error('The name must match the selected centre or district.')
   const positions=new Map(sites.map((s,i)=>[selectionKey(s.selection),i]))
   const parts=Array(sites.length).fill(null)
   for(const item of pkg.chunks){
     const i=positions.get(selectionKey(item?.selection||{}))
-    if(i===undefined||parts[i])throw Error('Every chunk must have a unique location from the selected plan.')
+    if(i===undefined||parts[i])throw Object.assign(Error('Every chunk must have a unique location from the selected plan.'),{step:'package.chunk_site'})
     parts[i]=item
   }
-  if(!partial&&parts.includes(null))throw Error('Finish every chunk before publishing. A checkpoint is private progress only.')
-  const {chunks,links}=checkCityParts(sites,parts,seamCandidates(sites),partial,plan.scale)
+  if(!partial&&parts.includes(null)){
+    const missing=parts.flatMap((part,i)=>part?[]:[i+1])
+    throw Object.assign(Error((missing.length===1?'Chunk '+missing[0]+' is':'Chunks '+missing.join(', ')+' are')+' missing. Finish every chunk before publishing.'),{step:'package.missing_chunk'})
+  }
+  let checked
+  try{checked=checkCityParts(sites,parts,seamCandidates(sites),partial,plan.scale)}
+  catch(e){throw Object.assign(e,{step:e.step==='package.chunk'?e.step:'package.seam'})}
+  const {chunks,links}=checked
   return {city:plan.cityId,scale:plan.scale,name:plan.name,plan,chunks,links,
     package:{format:cityFormat,name:plan.name,plan,chunks:chunks.map(c=>c.package)}}
 }

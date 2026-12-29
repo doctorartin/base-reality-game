@@ -1,15 +1,15 @@
-# Base Reality V58
+# Base Reality V59
 
 [Play Base Reality](https://playbasereality.com/) · [Production source ZIP](https://playbasereality.com/source.zip) · [Release record](PUBLIC-RELEASE.json) · [Contribute](CONTRIBUTING.md)
 
-Released 29 December 2026. This is the reviewed source snapshot of the public game. The V58 release number comes from the hosting service. The package version in `package.json` has a different purpose.
+Released 29 December 2026. This is the reviewed source snapshot of the public game. The V59 release number comes from the hosting service. The package version in `package.json` has a different purpose.
 
 | Record | Value |
 | --- | --- |
-| Deployed source commit | `4d09f73b60a5e3ced4517efa22cc1cca95728827` |
-| V58 source ZIP SHA-256 | `455e476bb0a4db6789d2cbeb0b6b8022482ff0556f6365725239ed2dd8542192` |
-| Unpacked source | 708 files under `malmo-junction/` |
-| Production game.js SHA-256 | `7ac374f5dd8a38583ff4d4c06c6eae6f1a3f80313c2efcb03dd54f503f940e39` |
+| Deployed source commit | `1bb7550d627dff94edb61d33b21a7c0132f126cb` |
+| V59 source ZIP SHA-256 | `36a844ba9953abc70b6f2139d0b1603a52a48ab8177d6fd3fe90f68f5f111a01` |
+| Unpacked source | 715 files under `malmo-junction/` |
+| Production game.js SHA-256 | `fca58dcbea9e47c8e35c13d2e1c74e4ace7d3c6f9fd01da7972d509d1583dc43` |
 
 ## Changes since the V42 snapshot
 
@@ -27,10 +27,11 @@ Released 29 December 2026. This is the reviewed source snapshot of the public ga
 - **V56** adds city centres, districts and connected blocks on the world map. Builders can reserve a centre, publish a complete build and show their credits. Walking follows the manually controlled camera. Cars recover from wall contact, take gentler corners at low speed and react to impacts from either end. New patrol and footstep audio follows the action.
 - **V57** lets players send feedback or request features in Help or after a knockout. A downed player can share the map, respawn or pick another city. The game tracks progress through play, sharing and building. Players can opt in to sharing detailed controls and movement. Test visits can be excluded per browser.
 - **V58** adds animated guidance for looking, aiming and steering. Four corners mark the selected target. The camera moves past obstructions and fades intervening leaves. The speed readout follows actual travel. Cars scrape along flat walls and can break through eligible walls in a fast, head-on impact. A red arc points toward incoming damage. Staying out of police sight drains the meter below the stats and clears one star at a time.
+- **V59** explains why a build failed and how to repair it. A combined centre or district is checked before its parts are saved together on your device. Builders can choose to share a single error report or enable build checks for a tab. These choices are separate from sharing gameplay details.
 
 ## What matches the release
 
-The game, assets, build inputs, server code, package contracts, migrations and tests match the V58 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
+The game, assets, build inputs, server code, package contracts, migrations and tests match the V59 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
 
 For a clean comparison, open the repository at the desired commit, run the [local checks](CONTRIBUTING.md#local-checks) and compare the compiled client with the hash above. The worker can differ because it embeds the source download and local builds have no production account bindings or hosted assets. GitHub changes do not deploy the game.
 

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import {readFileSync as file} from 'node:fs'
 import {progress,mark} from '../src/play-events.js'
+import {outcomes} from '../src/creator/check-codes.js'
 import '../web/admin-insights.js'
 const html=file('web/admin.html','utf8'),ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1])
 assert.equal(new Set(ids).size,ids.length)
@@ -52,6 +53,13 @@ async function call(path){
   if(path==='feedback')return {messages:[{created:4000,body:unsafe,category:'feature',source:'help'}],before:12}
   if(path==='feedback?before=12')return {messages:[{created:3000,body:'two',category:'feedback',source:'knockout'}]}
   if(url.pathname==='/api/replay')return path.endsWith('after=0')?{events,after:20}:{events:more,after:null}
+  if(url.pathname==='/api/build-checks'){
+    assert.equal(url.search,'?from=2026-12-27&to=2026-12-28')
+    const base={platform:'mobile',scope:'district',flow:'import',mode:'optin',release:'a'.repeat(12),
+      file:'br_json',version:'city1',size:'to16m',hits:2}
+    return {outcomes,rows:[{...base,step:'package.chunk'},{...base,step:'renew.complete',flow:'renew'},
+       {...base,step:'preview.first_chunk'},{...base,mode:'once',step:'file.zip',file:'zip'}]}
+  }
   if(url.pathname==='/api/insights'){
     if(url.searchParams.get('before'))return {runs:[stranger]}
     return {runs:[repeat,sample],before:1,landings:[{...sample,hits:3}],places:{core:'Malmö Central'},
@@ -62,6 +70,19 @@ async function call(path){
 const reports=globalThis.ownerInsights({el,add,call,table})
 await reports.load('2026-12-27','2026-12-28')
 assert.match(el('runStatus').textContent,/3 visits · 2 with traces · 1 opted-in/)
+assert.equal(outputs.get('checkRows').length,2)
+assert.equal(outputs.get('checkRows')[0][0],'Chunk failed checks')
+assert.match(el('checkProblems').children[1].children[1].textContent,/kit checker/)
+el('checkFlow').value='renew';el('checkFlow').onchange()
+assert.equal(outputs.get('checkRows')[0][0],'Reservation renewed')
+el('checkFlow').value='once';el('checkFlow').onchange()
+assert.equal(outputs.get('checkRows').length,1)
+assert.equal(outputs.get('checkRows')[0][0],'ZIP selected')
+el('checkExample').click()
+assert.match(el('checkStatus').textContent,/Sample only/)
+el('checkExample').click()
+assert.equal(outputs.get('checkRows').length,1)
+el('checkFlow').value='import';el('checkFlow').onchange()
 assert.equal(outputs.get('channels').length,2)
 assert.deepEqual(outputs.get('adLoads')[0].slice(1,4),[3,2,2])
 assert.equal(outputs.get('inviteQuality')[0][1],'Knockout')
@@ -107,5 +128,6 @@ assert.equal(el('reviewPlay').textContent,'Pause')
 el('reviewTime').oninput({target:{value:2500}})
 assert.equal(el('reviewPlay').textContent,'Play')
 assert.equal(outputs.get('channels').length,0)
-assert.equal(calls,6)
+assert.equal(calls,7)
+assert.equal(outputs.get('checkRows').length,0)
 console.log('PASS owner UI IDs, dated pagination, inert message contents, filters, cross-page event scrubbing, controls and route drawing, review reset')

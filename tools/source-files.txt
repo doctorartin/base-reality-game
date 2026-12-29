@@ -19,6 +19,7 @@ drizzle/0002_creator.sql
 drizzle/0003_play.sql
 drizzle/0005_city.sql
 drizzle/0006_insights.sql
+drizzle/0007_builder_checks.sql
 drizzle/meta/_journal.json
 package-lock.json
 package.json
@@ -78,6 +79,9 @@ src/creator/brief.js
 src/creator/buildings.js
 src/creator/centre-outline.js
 src/creator/chart.js
+src/creator/check-codes.js
+src/creator/check-file.js
+src/creator/checks.js
 src/creator/cities.gz
 src/creator/city-contract.js
 src/creator/city-index.js
@@ -548,6 +552,7 @@ tools/creator/bridge.mjs
 tools/creator/browser.py
 tools/creator/centre-test.mjs
 tools/creator/centres.py
+tools/creator/checks-browser.py
 tools/creator/city-index.mjs
 tools/creator/city-kit-test.mjs
 tools/creator/city-plan-test.mjs
@@ -567,6 +572,7 @@ tools/creator/portable.mjs
 tools/creator/street-test.mjs
 tools/creator/survey.mjs
 tools/creator/test-blocks.mjs
+tools/creator/test-checks.mjs
 tools/creator/test-cities.mjs
 tools/creator/test-kit.mjs
 tools/creator/test-map.mjs
@@ -696,6 +702,7 @@ web/admin.js
 web/index.html
 web/style.css
 worker/api.js
+worker/build-checks.js
 worker/cities.js
 worker/covers.js
 worker/creator.js

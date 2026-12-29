@@ -20,18 +20,30 @@ export const startup=query.get('create')
 export const route=(id,draft=false,extra='')=>'/?'+(draft?'draft=':'build=')+encodeURIComponent(id)+extra
 export const listPlaces=()=>api('creator/catalog')
 export const call=(name,body,id)=>api('creator/'+name+(id?'?id='+encodeURIComponent(id):''),body??undefined)
-export async function drafts(action='getAll',value){
+export async function drafts(action='getAll',value,replacePending){
   const db=await new Promise((resolve,reject)=>{
     const req=indexedDB.open('base-reality.creator',1)
     req.onupgradeneeded=()=>req.result.createObjectStore('builds',{keyPath:'id'})
-    req.onerror=()=>reject(req.error);req.onsuccess=()=>resolve(req.result)
+    let blocked=false
+    req.onblocked=()=>{blocked=true;reject(Error('Close other tabs using this map before retrying.'))}
+    req.onerror=()=>reject(req.error)
+    req.onsuccess=()=>{
+      if(blocked)return req.result.close()
+      req.result.onversionchange=()=>req.result.close()
+      resolve(req.result)
+    }
   })
   return new Promise((resolve,reject)=>{
     const tx=db.transaction('builds','readwrite'),store=tx.objectStore('builds')
     if(action==='batch'){
       tx.oncomplete=()=>{db.close();resolve()}
       tx.onabort=()=>{db.close();reject(tx.error||Error('Unable to save this draft.'))}
-      try{for(const entry of value)store.add(entry)}catch(e){tx.abort();reject(e)}
+      try{
+        for(const entry of value)store.add(entry)
+        // A Retry keeps the same bytes. Consume its pending copy only in
+        // the transaction that saves the complete replacement.
+        if(replacePending)store.delete(replacePending)
+      }catch(e){tx.abort();reject(e)}
       return
     }
     const r=value===undefined?store[action]():store[action](value)
@@ -40,11 +52,18 @@ export async function drafts(action='getAll',value){
   })
 }
 export async function readBuild(id,draft=false){
-  if(!safe(id))throw Error('Invalid build link.')
-  const [atlas,res]=await Promise.all([pack('registry'),draft?drafts('get',id):call('play',null,id)])
-  if(!res?.package)throw Error('This draft is on the device where you uploaded it.')
-  const site=siteFor(atlas,res.package.selection)
-  const checked=checkPackage(res.package,site,false)
+  const failure=(error,step)=>Object.assign(Error(error.message),{name:error.name,step})
+  if(!safe(id))throw failure(Error('Invalid build link.'),'preview.invalid')
+  const [atlas,res]=await Promise.all([
+    pack('registry').catch(e=>{throw failure(e,'preview.registry')}),
+    draft?drafts('get',id).catch(e=>{throw failure(e,'preview.storage')}):call('play',null,id)
+  ])
+  if(!res?.package)throw failure(Error('This draft is on the device where you uploaded it.'),'preview.missing')
+  let site,checked
+  try{
+    site=siteFor(atlas,res.package.selection)
+    checked=checkPackage(res.package,site,false)
+  }catch(e){throw failure(e,'preview.invalid')}
   const place=draft?{...res.place,name:checked.package.name,detail:checked.package.detail,credit:checked.package.credit,
     id,rev:res.revision,kind:site.kind,selection:site.selection,by:'Your draft',draft:true}:res.place
   return {site,pkg:checked.package,place,draft:draft?res:null}

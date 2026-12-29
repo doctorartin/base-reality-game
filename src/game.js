@@ -9,7 +9,7 @@ import {discovery} from './play/discovery.js'
 import {stores} from './play/stores.js'
 import {progression} from './play/progress.js'
 import {challenges} from './play/challenges.js'
-import {bindStudio,openStudio,identify,afterStart,studioOpen,canBuildInterior} from './creator/studio.js'
+import {bindStudio,openStudio,identify,afterStart,openedPreview,failedToPreview,studioOpen,canBuildInterior} from './creator/studio.js'
 import {sharedMap} from './creator/runtime.js'
 import {draftViews,inspectionTools} from './creator/views.js'
 import {requested,classic,pack} from './creator/store.js'
@@ -3501,10 +3501,11 @@ async function start() {
         await created.refresh()
       }
       arriveBuild(destination)
+      openedPreview(destination.draft)
       if(destination.draft?.repairs?.length)notify('Join fixed and checked · Review before publishing',4200)
       else if(destination.pkg.detail==='approximate')notify('Approximate layout · '+destination.place.by,3200)
-    }catch(error){notify(error.message,6200)}
-  }else if(destination?.error)notify(destination.error.message,5800)
+    }catch(error){failedToPreview(error);notify(error.message,6200)}
+  }else if(destination?.error){failedToPreview(destination.error);notify(destination.error.message,5800)}
   if(!destination?.pkg?.street)created.refresh()
   // A link supplies only an opaque result ID. The server and active package
   // must agree on the exact course before an arrival is offered.
@@ -3589,6 +3590,7 @@ async function start() {
       console.error('Game frame',phase,error)
       if(failures>=3){
         health.pause();sound.pause();finishLoading()
+        if(!rendered)failedToPreview()
         recoveryNotice('The scene stopped drawing. Reload the game to recover.')
       }
     }
@@ -4112,6 +4114,7 @@ async function start() {
 }
 start().catch((e) => {
   finishLoading()
+  failedToPreview(e)
   track('error',{stage:'load',reason:'failed'})
   visit.add(acquired ? 'startup_failed_scene' : 'startup_failed_webgl')
   el('toast').textContent = '3D unavailable. Enable WebGL 2 and reload. ' + e.message

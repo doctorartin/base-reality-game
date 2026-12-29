@@ -1,10 +1,16 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V58 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V59 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V58 · Controls and pursuit
+## Production V59 · Fix a build
+
+In [Map](https://playbasereality.com/?create=area), use the upload arrow beside **Find a place**. Choose the finished `.br.json` file. If a check fails, follow the repair message. For a package error, use **Copy repair prompt** and give it to the builder who has your kit. Choose **Upload repaired package** when the replacement is ready. Keep your original until the preview works.
+
+Build checks are off by default. You can send one error report or turn on **Share build checks** for this tab in Help. These reports group technical outcomes. They omit filenames, package contents and account identifiers. Your private draft stays in this browser until you choose to publish. Renewing a reservation is a separate action that sends a checkpoint for validation.
+
+## Controls and pursuit
 
 Drag with your right thumb to look around. When you first equip a weapon, the thumb hint returns. Turn until four corners frame the person you want to target, then tap **Fire** once.
 

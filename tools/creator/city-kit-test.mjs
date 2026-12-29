@@ -129,6 +129,11 @@ try{
   const district=await proposeCity(atlas,city,{scale:'district',district:'Kluuvi'})
   const districtData={...pkg,name:district.plan.name,plan:district.plan,chunks:pkg.chunks.slice(0,district.sites.length)}
   assert.equal(checkCityPackage(districtData,atlas).scale,'district')
+  // Only disposable, locally generated files for the real browser picker test.
+  if(process.env.BR_TEST_FIXTURES){
+    for(const [key,data] of Object.entries({centre:pkg,district:districtData,progress:read('progress.br.json')}))
+      save(join(process.env.BR_TEST_FIXTURES,key+'.br.json'),JSON.stringify(data))
+  }
   await status('publish-city',null,{package:pkg},401)
   const {ids}=await status('publish-city',owner,{package:pkg},200)
   assert.equal(ids.length,sites.length)
