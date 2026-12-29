@@ -59,11 +59,13 @@ export function along(x,z,a,b){
 // every step into a walk of the entire shoreline. Cache edges per scan band.
 export function collider(ring){
   const cell=v=>Math.floor(v/23)
-  if(ring.length<42)return (x,z,r)=>{
+  if(ring.length<42)return (x,z,r,lens=false)=>{
     if(inside(ring,x,z))return true
     if(r>0)for(let i=0,j=ring.length-1;i<ring.length;j=i++){
       const a=ring[j],b=ring[i]
-      if((a[1]-z)*(b[1]-z)>r*r||(a[0]-x)*(b[0]-x)>r*r)continue
+      // The usual endpoint product can reject a close corner when the
+      // opposite end is far away. Use true edge distances for the lens.
+      if(!lens&&((a[1]-z)*(b[1]-z)>r*r||(a[0]-x)*(b[0]-x)>r*r))continue
       if(along(x,z,a,b)<r*r)return true
     }
     return false
@@ -75,11 +77,11 @@ export function collider(ring){
       spans.get(i).push([a,b])
     }
   })
-  return (x,z,r)=>{
+  return (x,z,r,lens=false)=>{
     let hit=false
     for(const [a,b] of spans.get(cell(z))||[]){
       if((a[1]>z)!==(b[1]>z)&&x<a[0]+(z-a[1])*(b[0]-a[0])/(b[1]-a[1]))hit=!hit
-      if(r>0&&(a[0]-x)*(b[0]-x)<r*r&&along(x,z,a,b)<r*r)return true
+      if(r>0&&(lens||(a[0]-x)*(b[0]-x)<r*r)&&along(x,z,a,b)<r*r)return true
     }
     return hit
   }
@@ -216,12 +218,13 @@ export function navigation(data,observe){
     }
     return true
   }
-  function protect(px,py,pz,cam){
+  function protect(px,py,pz,cam,margin=.165){
     const x=px-S,z=pz-S,dx=cam.x-px,dy=cam.y-py,dz=cam.z-pz
     const n=Math.ceil(hypot(dx,dy,dz)/.21)
+    const spread=margin>.165?hypot(dx,dz)/1.55:0
     for(let j=1;j<=n;j++){
       const t=j/n,u=x+dx*t,v=z+dz*t,y=py+dy*t
-      let blocked=solid(u,v,y+.1,y-.16,.165)
+      let blocked=solid(u,v,y+.1,y-.16,.165+(margin-.165)*min(1,t*spread))
       if(u> -198&&u< -58&&v>1306&&v<1434&&y<roadY(u,v)+.14)blocked=true
       if(u>-116&&u<-30&&v>-24&&v<34){
         if(y>-.86 && py<-.92 && !inside(cut,u,v))blocked=true

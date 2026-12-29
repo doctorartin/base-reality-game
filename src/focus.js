@@ -34,6 +34,36 @@ export function chooseContact(people,player,previous,chasing,projection,focus,ra
   return best
 }
 
+// Frame only the actor already selected by gameplay. Project two points on
+// the rig, never traverse its animated meshes or raycast a second time.
+export function targetCorners(box){
+  const feet=new T.Vector4(),head=new T.Vector4()
+  let left,top,w,h
+  function hide(){if(!box.hidden)box.hidden=true}
+  return (actor,camera,width,height)=>{
+    if(!actor?.g.visible)return hide()
+    const {x,z,level=0}=actor
+    const scale=actor.body.scale
+    feet.set(x,level,z,1).applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix)
+    head.set(x,level+1.93*scale.y,z,1).applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix)
+    if(Math.min(head.w,feet.w)<=camera.near)return hide()
+    const px=width*.5,py=height*.5
+    const ax=(1+head.x/head.w)*px,bx=(1+feet.x/feet.w)*px
+    const ay=(1-head.y/head.w)*py,by=(1-feet.y/feet.w)*py
+    const radius=Math.max(14,.40*scale.x*px*camera.projectionMatrix.elements[0]/Math.min(head.w,feet.w)+4)
+    const l=Math.max(3,Math.round(Math.min(ax,bx)-radius)),r=Math.min(width-3,Math.round(Math.max(ax,bx)+radius))
+    const t=Math.max(3,Math.round(Math.min(ay,by)-6)),b=Math.min(height-3,Math.round(Math.max(ay,by)+6))
+    if(r-l<14||b-t<14)return hide()
+    if(left!==l||top!==t){
+      left=l;top=t
+      box.style.transform='translate3d('+l+'px,'+t+'px,0)'
+    }
+    if(w!==r-l){w=r-l;box.style.width=w+'px'}
+    if(h!==b-t){h=b-t;box.style.height=h+'px'}
+    if(box.hidden)box.hidden=false
+  }
+}
+
 // Stencil marks the visible target itself. Eight two-pixel offsets in a
 // single instanced draw per part give a contour even along flat car panels.
 // Keep scene depth testing, skip the vehicle's ground shadow and never copy rigs.

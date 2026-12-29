@@ -28,7 +28,7 @@ export function cityResponse(config){
   const traffic=outside.responseVehicles=[],units=[],reserves=[],traces=[]
   const boarding=new Map()
   let retry=0,serial=0,grace=0,hitLock=0,prior=0,searchTime=0,quiet=0,clock=0,scan=0
-  let image=0,nextSlot=0,recovery=0
+  let image=0,nextSlot=0,recovery=0,meter=0
   const v=new T.Vector3(),axis=new T.Vector3(0,1,0)
   function report(kind,subject){
     if(!ready())return false
@@ -207,15 +207,22 @@ export function cityResponse(config){
     display()
   }
   function display(){
-    const code=heat.stars+(heat.searching?10:0)
-    if(code===image)return
-    image=code
     const el=config.hud
     if(!el)return
-    el.hidden=!heat.stars
-    el.textContent='★'.repeat(heat.stars)+(heat.searching?'  Searching':'')
-    el.dataset.search=heat.searching?'yes':'no'
-    el.setAttribute('aria-label',heat.stars?'Wanted level '+heat.stars+' of 5'+(heat.searching?', searching':''):'Clear')
+    // Announce only a change of state. Update the bar at roughly one
+    // pixel per step, on the same paused game clock that removes stars.
+    const remaining=ceil(heat.cooldown*160),code=heat.stars+(remaining?10:0)
+    if(code!==image){
+      image=code
+      el.hidden=!heat.stars
+      el.textContent='★'.repeat(heat.stars)+(remaining?'  Escaping':'')
+      el.dataset.search=remaining?'yes':'no'
+      el.setAttribute('aria-label',heat.stars?'Wanted level '+heat.stars+' of 5'+(remaining?', out of sight, cooling down':''):'Clear')
+    }
+    if(remaining!==meter){
+      meter=remaining
+      el.style.setProperty('--cooldown',String(remaining/160))
+    }
   }
   function assign(){
     const need=orders[heat.stars].slice()
@@ -228,9 +235,16 @@ export function cityResponse(config){
     return need
   }
   function observe(u){
+    if(gone(u)||u.kind==='barrier'||u.retire||u.p&&busy(u.p))return false
+    // Use the officer's facing, the patrol's nose or the turret's actual
+    // bearing. Looking past a pursuer's back is different from being seen.
+    const distance=dist(u,player)
+    if(distance>=(u.p?39:65))return false
+    const heading=u.p?u.p.angle:PI/2+u.angle+(u.muzzle?u.bearing:0)
+    const ahead=(player.x-u.x)*sin(heading)+(player.z-u.z)*cos(heading)
+    if(ahead<distance*.2)return false
     const from=u.kind==='truck'?3.19:u.kind==='tank'?2.04:1.47
-    return !gone(u)&&u.kind!=='barrier'&&!u.retire&&(!u.p||!busy(u.p))&&dist(u,player)<(u.p?39:65)&&
-      road.sees(u,player,from,1.14,vehicle?.occupied)
+    return road.sees(u,player,from,1.14,vehicle?.occupied)
   }
   function soldier(u,goal,dt,visible){
     const p=u.p,arm=p.armed
@@ -375,7 +389,10 @@ export function cityResponse(config){
     }
     // The driver witnesses the takeover directly until handed to foot AI.
     const seen=!hidden&&(boarding.size>0||units.some(u=>u.sight&&!u.retire&&!gone(u)&&(!u.p||!busy(u.p))))
-    heat.update(dt,checking&&seen?player:null)
+    // Sight is sampled, not recomputed on every render frame. Retain the
+    // confirmed state until the next scan, including the last known point.
+    heat.update(dt,seen?(checking?player:heat.last):null)
+    if(prior&&!heat.stars)config.notify?.('Escaped',1300)
     if(!heat.stars)quiet+=dt
     else quiet=0
     searchTime=heat.searching?searchTime+dt:0

@@ -51,6 +51,7 @@ function el(id){
  if(els[id])return els[id]
  const chain=new Proxy(()=>{}, {get(_,k){if(k==='length')return 0;if(k===Symbol.iterator)return [][Symbol.iterator].bind([]);if(k===Symbol.toPrimitive)return ()=>0;return chain},apply(){return chain}})
  const canvas={id,inert:false,offsetHeight:290,append(...args){this.children.push(...args)},replaceChildren(...args){this.children=args},width:390,height:844,firstElementChild:chain,style:chain,children:[chain,chain,chain],textContent:'',value:'100',dataset:{},hidden:!['view'].includes(id),classList:chain,open:false,querySelector:s=>el(s.startsWith('#')?s.slice(1):s),querySelectorAll:()=>[],getBoundingClientRect:()=>({width:390,height:844,x:0,y:0,left:0,top:0}),click(){this.onclick?.({target:this,currentTarget:this,preventDefault(){}})},showModal(){this.open=true},close(){this.open=false}}
+ if(id==='targetCorners')canvas.style={}
  if(id==='edgeOffer')canvas.firstElementChild={textContent:''}
  if(id==='legend'){canvas.children=[{},{},{}];canvas.firstElementChild=canvas.children[0]}
  const node=new Proxy(canvas,{get:(o,k)=>k in o?o[k]:chain})
@@ -288,6 +289,8 @@ if(wallRun){
     let spin=false,smoke=0,sparks=0
     for(let i=0;i<64;i++){
       tick(1)
+      assert(!el('speed').hidden)
+      assert.equal(el('speed').textContent,Math.round(vehicle.groundSpeed*3.6)+' km/h')
       spin||=car.wheelSlip>2&&Math.abs(car.speed)<.05
       smoke=Math.max(smoke,vehicle.stats.smoke)
       sparks=Math.max(sparks,vehicle.stats.sparks)
@@ -524,9 +527,23 @@ if(chaseRun){
     Object.assign(u,{x:p.x,z:p.z,path:null,stuck:0,sight:true})
   }
   tick(2)
+  const frame=el('targetCorners')
+  const locked=p=>{
+    assert.equal(qa.interaction.target,p)
+    assert.equal(qa.interaction.primary.id,'attack')
+    assert.equal(el('primaryName').textContent,'Fire')
+    assert(!frame.hidden&&!el('primaryHint').hidden)
+    const [l,t]=frame.style.transform.match(/-?\d+(?=px)/g).map(Number)
+    const pt=camera.position.clone().set(p.x,p.level+1.2,p.z).project(camera)
+    const x=(1+pt.x)*innerWidth/2,y=(1-pt.y)*innerHeight/2
+    assert(l<x&&l+parseInt(frame.style.width)>x&&t<y&&t+parseInt(frame.style.height)>y,JSON.stringify({x,y,l,t,box:frame.style}))
+    return frame.style.transform
+  }
   assert(qa.near===a,'first pursuing officer is centred')
+  const firstFrame=locked(a)
   send('move',2,356,643);send('move',1,72.6,689.8);tick(2)
   assert(qa.near===b,'small camera adjustment picks the second officer')
+  assert.notEqual(locked(b),firstFrame)
   send('up',2,356,643);tick()
   assert(qa.interaction.target===b&&input.orbiting)
   const fireZ=player.z
@@ -535,8 +552,10 @@ if(chaseRun){
   assert(player.z<fireZ-.7&&player.pulse>0)
   send('up',1,72.6,689.8)
   for(const [i,p] of crossing.reverse())people.splice(i,0,p)
-  console.log('PASS run toward camera, refine pursuit target and fire while still running')
+  balance.reset();tick(2)
+  assert(frame.hidden&&!balance.equipped,'no target corners after putting the pistol away')
   reset()
+  console.log('PASS counter-steer, bracket the selected officer, switch and fire one shot while running')
   process.exit(0)
 }
 if(responseRun){

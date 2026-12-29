@@ -3,7 +3,7 @@
 // and offshoot is in the existing block batch. No tree-specific draw,
 // camera-facing update or additional depth map.
 import * as T from 'three'
-import {sample} from '../street.js'
+import {sample,foliageCamera,foliageShader} from '../street.js'
 import {random} from '../stockholm/surfaces.js'
 import {tint,from,bounds} from '../stockholm/geometry.js'
 import {inside,along} from '../stockholm/streets.js'
@@ -65,17 +65,9 @@ export function foliage(){
     map:sample(ctx),alphaTest:.395,side:T.DoubleSide,vertexColors:true,emissive:0x101607
   })
   m.map.anisotropy=1
-  // Clear a short corridor between lens and walker inside the existing
-  // cutout pass. Leaves behind the subject keep their ordinary opacity.
-  m.userData.walkDepth={value:0}
+  m.onBeforeRender=foliageCamera
   m.onBeforeCompile=shader=>{
-    shader.uniforms.walkDepth=m.userData.walkDepth
-    shader.fragmentShader='uniform float walkDepth;\n'+shader.fragmentShader.replace('#include <alphatest_fragment>',`
-      if (vViewPosition.z < walkDepth) {
-        float edge = dot(vViewPosition.xy, vViewPosition.xy);
-        diffuseColor.a *= smoothstep(.49, 1.65, edge + max(0., vViewPosition.z - walkDepth + .45) * 3.);
-      }
-      #include <alphatest_fragment>`)
+    foliageShader(shader)
     shader.vertexShader=shader.vertexShader.replace('#include <beginnormal_vertex>',
       'vec3 objectNormal=normalize(vec3(normal.x*.33,.78,normal.z*.33));')
     shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>',

@@ -1,7 +1,6 @@
 import {brakeEdge,reverseEdge} from './drive-feel.js'
 
-// White dial around the original thumb contact. The pointer tracks pedal
-// travel, while the small readout shows the resulting speed request.
+// The pointer shows only pedal travel. Actual speed lives in the driving HUD.
 function ticks(){
   let marks=''
   for(let i=0;i<=48;i++){
@@ -11,7 +10,7 @@ function ticks(){
   return marks
 }
 export function speedRuler($,prefs){
-  const scale=$('scale'),btn=$(prefs?'drivingDial':'ruler'),needle=$('needle'),target=$('target')
+  const scale=$('scale'),btn=$(prefs?'drivingDial':'ruler'),needle=$('needle')
   $('ticks').innerHTML=ticks()
   let visible=prefs?prefs.enabled:new URLSearchParams(location.search).get('ruler')==='1'
   function update(){
@@ -21,7 +20,7 @@ export function speedRuler($,prefs){
   }
   btn.onclick=()=>{visible=!visible;prefs?.save(visible);update()}
   update()
-  return {get visible(){return visible},draw(left,m,power,atRest=false){
+  return {get visible(){return visible},draw(left,m,atRest=false){
     scale.hidden=!visible||!(left||atRest)
     if(scale.hidden)return
     // At rest CSS anchors the dial to the home pad, including after a
@@ -29,7 +28,6 @@ export function speedRuler($,prefs){
     if(!left){
       scale.style.left=scale.style.top=scale.style.width=''
       needle.setAttribute('transform','rotate(-80.0)')
-      target.textContent=''
       return
     }
     const reach=m.tune.pedalReach,rev=reach*.65,up=left.sy-left.y
@@ -40,7 +38,5 @@ export function speedRuler($,prefs){
     scale.style.left=left.sx+'px'
     scale.style.top=left.sy+'px'
     needle.setAttribute('transform','rotate('+angle.toFixed(1)+')')
-    const requested=power*(power<0?m.spec.reverse:m.spec.top)*(1-(m.wear?.power||0))
-    target.textContent=m.totaled?'':!m.pedalHeld&&!power?'':Math.round(requested*3.6)+' km/h'
   }}
 }

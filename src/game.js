@@ -70,7 +70,7 @@ import { crashHealth } from './impact.js'
 import { ride } from './ride.js'
 import {boardName,districtFleet,startFleet,startPoint,swimPose} from './play/mobility.js'
 import {play} from './play-options.js'
-import {outline,chooseContact,focusAngle} from './focus.js'
+import {outline,chooseContact,focusAngle,targetCorners} from './focus.js'
 import { contributions } from './contributions.js'
 import { collisionBoxes, spawn } from './quay-profile.js'
 import { atQuayEdge, quay, inQuay } from './quay.js'
@@ -91,6 +91,7 @@ import {buildableAt,stationPaving} from './districts.js'
 import {nearEdge,installedStreet,streets,corridors,stationPart} from './areas.js'
 import {StreetRepair} from './street-repair.js'
 import { stageStreet } from './stage-street.js'
+import {foliageView} from './street.js'
 import { makeMap } from './map.js'
 import * as T from 'three'
 import { appendQuay, outdoors, shellPalette, waitingRoom } from './world.js'
@@ -536,8 +537,8 @@ async function start() {
   const compass=radar(map,player,outside.people)
   function receiveHit(attacker,bullet=false,arcade=false,ownTrace=false){
     if(hp<=0||dispatch.recovering)return null
-    if(attacker)compass.warn(attacker)
     if(bullet&&!dodge.fire(attacker,arcade,!!attacker?.armsDealer,ownTrace))return null
+    if(attacker)compass.warn(attacker)
     const loss=arcade?(bullet?10:5):20
     if(armor>0){
       armor=Math.max(0,armor-loss);hud();sound.play('armor')
@@ -1090,6 +1091,9 @@ async function start() {
     aim=p&&!lens&&!zoomed&&(!inside||created.current)&&!player.rooftop&&!vehicle.active?
       {x:2*p.x/innerWidth-1,y:1-2*p.y/innerHeight,until:p.mouse?Infinity:performance.now()+620}:null
     if(press){
+      // The tap probe may temporarily select another person or drop.
+      // A miss must retain the camera's tie-breaker, not the probe's.
+      const priorPerson=near,priorPickup=pickup
       // A deliberate tap high above a nearby entrance must not be pulled
       // down to the automatic Open action. Keep explicit door/prop hits.
       if(aim&&ranged(balance.equipped))aim.building=shotDirection(p)
@@ -1104,7 +1108,7 @@ async function start() {
       }
       targets(0)
       if(entry&&!pointed&&(touchedCar||p.x>=innerWidth*.5&&p.y>=innerHeight*.34)){
-        aim=null;targets(0)
+        aim=null;targets(0,priorPerson,priorPickup)
         if(board===entry){p.direct=touchedCar;return}
       }
       if(aim&&!(pointed&&(pickup||gearTarget))&&!balance.equipped&&!p.secondary&&!games.active&&!player.action&&!gesture.active){
@@ -1118,7 +1122,7 @@ async function start() {
         p.avatar=p.direct=true;aim=null;return
       }
       p.direct=!!(aim&&pointed&&interaction)
-      if(aim&&!aim.building&&!pointed&&!p.mouse){aim=null;targets(0)}
+      if(aim&&!aim.building&&!pointed&&!p.mouse){aim=null;targets(0,priorPerson,priorPickup)}
     }
   }
   function flick(x,y,axis){
@@ -1837,7 +1841,7 @@ async function start() {
     yaw = -0.57
     pitch = 0.074
     displayYaw = yaw
-    room?.tag?.reset();dodge.reset();armor=0
+    room?.tag?.reset();dodge.reset();compass.clear();armor=0
     if(dog){dog.rotation.z=dogDown=0;releaseLead(dogWalker,false)}
     hp = 100
     vendors.reset()
@@ -2874,8 +2878,9 @@ async function start() {
     return itemHits[0]?.distance??Infinity
   }
   const lastView=new T.Quaternion(),angles=new WeakMap()
+  const bracket=targetCorners(el('targetCorners'))
   let threatOutline
-  function targets(dt) {
+  function targets(dt,previous=near,lastPickup=pickup) {
     pointed=false
     if(aim&&(performance.now()>aim.until||lens||zoomed||(inside&&!created.current)||vehicle.active||input.looking||input.pinching))aim=null
     const { x, z } = player
@@ -2887,7 +2892,6 @@ async function start() {
     const ground=!aloft&&!roof.active&&!hall
     tourTarget=null;stallTarget=false;creatorTarget=null;gearTarget=null
     const choicePlace=created.current&&ground&&!vehicle.active&&!gesture.active&&!balance.equipped&&!trip&&!high&&!seat.active&&!zoomed&&!lens&&!chasing&&created.current.focus(player,camera,displayYaw,aim)
-    const previous=near,lastPickup=pickup
     const tracking=ranged(balance.equipped)&&!lens&&(input.orbiting||input.looking)
     const passing=player.pace>.71&&!aim&&!inspect&&!lens
     const turning=!aim&&1-Math.abs(lastView.dot(camera.quaternion))>1e-8
@@ -3087,7 +3091,7 @@ async function start() {
         if(car||enemy)pickup=pipe=pane=pet=playful=null
       }
     }else if(chasing&&available&&!zoomed&&!lens&&!order&&(ground||ranged(balance.equipped))){
-      const enemy=chooseContact(outside.people,player,previous,true,contactAngle,true,ranged(balance.equipped)?(balance.equipped==='puff'?actionRange():24):arcadeReach,tracking)
+      const enemy=chooseContact(outside.people,player,previous,true,contactAngle,true,balance.equipped==='puff'?actionRange():arcadeReach,tracking)
       if(enemy){
         near=enemy
         pickup=board=pipe=pane=pet=playful=null
@@ -3151,7 +3155,7 @@ async function start() {
       if(el('leaveName').textContent!==leave)el('leaveName').textContent=leave
       const device=controlsUsed.touch?'touch':'mouse'
       if(exitRide.dataset.input!==device)exitRide.dataset.input=device
-      const reading=Math.round((rail?.driving?rail.speed:vehicle.speed)*3.6)+' km/h'
+      const reading=Math.round((rail?.driving?rail.speed:vehicle.groundSpeed)*3.6)+' km/h'
       if(speed.textContent!==reading)speed.textContent=reading
     }
     let hint = ''
@@ -3321,6 +3325,9 @@ async function start() {
       (pickup?.searchMask&&pickup)||playful?.mesh||
       selectedProp)
     const active=(!lens||sightPickup||sightBoard)&&!trip&&!drains.moving&&!vault.active&&interaction
+    const locked=active&&near&&interaction.target===near&&ranged(balance.equipped)&&
+      (interaction.primary.id==='attack'||interaction.primary.id==='gear:start')
+    bracket(locked?near:null,camera,innerWidth,innerHeight)
     const hostile=active&&!sightPickup&&near?.angry&&interaction.target===near
     if(hostile&&!threatOutline&&play.outline)threatOutline=outline(outside.scene,renderer,true)
     // Detach the old contour before attaching another to the same rig.
@@ -3810,7 +3817,9 @@ async function start() {
       pitch = .4-vehicle.pitch
     }
     phase='camera'
-    const streetCamera=!!malmo&&!stockActive&&!inside&&!vehicle.active&&!roof.view&&!trip&&
+    // Share pedestrian obstruction recovery on both maps. Keep Stockholm's
+    // authored paired-interaction view and use its own elevated street mesh.
+    const streetCamera=(stockActive?!pair:!!malmo)&&!inside&&!vehicle.active&&!roof.view&&!trip&&
       !high&&!player.swimming&&(!gesture.active||!!gesture.frame)&&!overview
     const walkingView=streetCamera&&!lens&&!inspect&&!gesture.active&&!seat.active&&!vendors.current&&
       !cartView&&!gear.riding&&!rail?.active&&!homes.inside&&!player.rooftop
@@ -3947,10 +3956,11 @@ async function start() {
     const guard=!interiorView&&!inside&&!flat&&!trip&&!roof.view&&!player.swimming&&!vehicle.aboard&&
       !(vehicle.driving&&vehicle.blend===1&&!overview)
     if(guard)
-      (stockActive?north.city.nav:groundMesh).protect(x,(player.level||0)+(vehicle.bus?2.36:1.41),z,camera.position)
+      (stockActive?north.city.nav:groundMesh).protect(x,(player.level||0)+(vehicle.bus?2.36:1.41),z,camera.position,
+        stockActive&&walkingView ? .48 : undefined)
     const platformGuard=!stockActive&&guard&&!vehicle.active&&rail?.protect(camera.position)
     const setBack=!stockActive&&guard&&
-      malmo?.nav.protect(x,(player.level||0)+(vehicle.bus?2.36:1.41),z,camera.position,seat.furniture)
+      malmo?.nav.protect(x,(player.level||0)+(vehicle.bus?2.36:1.41),z,camera.position,seat.furniture,walkingView ? .48 : .13)
     if(created.current&&!interiorView&&!trip&&!roof.view&&!flat)created.current.protect(player,camera.position)
     // A clipped exterior boom must not switch to first person on a
     // balcony or the frame the climb hands off to the roof controller.
@@ -3963,14 +3973,16 @@ async function start() {
         const candidate=orbit(player,angle,pitch,false,boxes,camera.aspect>1,0,true)
         vehicle.marina.protect(candidate,null)
         probe.copy(candidate)
-        groundMesh.protect(x,player.level+1.41,z,probe)
-        rail?.protect(probe)
-        malmo.nav.protect(x,player.level+1.41,z,probe)
+        if(stockActive)north.city.nav.protect(x,player.level+1.41,z,probe,.48)
+        else{
+          groundMesh.protect(x,player.level+1.41,z,probe)
+          rail?.protect(probe)
+          malmo.nav.protect(x,player.level+1.41,z,probe,null,.48)
+        }
         created.current?.protect(player,probe)
       },manualView||!!interaction&&!pair)
     }else streetRigView.reset()
     const close=(camera.position.x-x)**2+(camera.position.z-z)**2
-    if(malmo)malmo.mats.leaf.userData.walkDepth.value=streetView?Math.sqrt(close+(camera.position.y-player.level-1.3)**2):0
     if(chase&&!buildingView&&(inside||climbing&&close<1.38**2)){
       const opaque=inside?(u,v,h,r)=>Math.abs(u)>3.74-r||Math.abs(v)>2.72-r||
         boxes.some(b=>!b.broken&&(b.h??1.4)>h-r&&Math.abs(u-b.x)<b.w*.5+r&&Math.abs(v-b.z)<b.d*.5+r)
@@ -3982,6 +3994,7 @@ async function start() {
     else if(!inside&&(trainView||stockActive||malmo)&&!vehicle.active&&Math.abs(camera.position.y-player.level-1.42)<.71&&
         close<(streetView ? .52 : (trainView||platformGuard||setBack||streetCamera&&!lens&&!inspect ? 1.31 : .56))**2)player.g.visible=false
     camera.updateMatrixWorld()
+    foliageView(camera,player,vehicle,!inside&&!interiorView&&!trip&&!roof.view&&!climbing&&!flat&&!overview&&!lens&&!inspect&&!player.swimming&&!inspection)
     dispatch.update(dt,{alive:hp>0,hidden:!!(inside||homes.inside||rail?.active||trip||player.swimming),paused:!!(opening||flat||inspection)})
     vendors.guard.alert(dt,camera,lens,!!(hp&&vendors.current&&!inspect&&!flat&&!opening))
     if(!inside)drawPeople.prepare()
@@ -4008,13 +4021,13 @@ async function start() {
       surface:roomFloor==='roof'?'roof':roomFloor==='stairs'?'stairs':roomFloor?'indoor':null,
       grounded:!dodge.rolling&&!seat.active&&!gear.riding&&!homes.inside?.falling&&!homes.inside?.live.car?.riding})
     markers.update(now,inspection||lens||overview>.44||!!inspect)
-    if(!inside)compass.update(now,displayYaw,vehicle.active,markers,vehicle.speed,dispatch)
+    compass.update(now,camera,vehicle.active,markers,vehicle.groundSpeed,dispatch,inside)
     phase='focus'
     targets(dt)
     const ready=!!hp&&!opening&&!gesture.active&&!player.action&&!trip&&!falling&&!balance.picking&&
       (!vehicle.active||vehicle.driving&&!vehicle.coasting)
     const gestureState=input.gesture
-    cue.frame(playTime,{drive:vehicle.driving||!!rail?.driving,car:vehicle.occupied,ready,zoom:canZoom()&&!lens,aim:canAim(),pinching:input.pinching,gesture:gestureState})
+    cue.frame(playTime,{drive:vehicle.driving||!!rail?.driving,car:vehicle.occupied,ready,zoom:canZoom()&&!lens,aim:canAim(),armed:ranged(balance.equipped),pinching:input.pinching,gesture:gestureState})
     if(playTime&&hp)observer.frame(playTime,player,cityKey(),vehicle,rail,inside||homes.inside,player.rooftop,
       gestureState,displayYaw,dispatch.heat.stars,hp,interaction,!!lens,zoomed,vault.active,!!games.active,!!vendors.current,
       Math.hypot(player.x-xBefore,player.z-zBefore),input.looking,balance.equipped,gear.firing,pitch)
@@ -4110,7 +4123,9 @@ start().catch((e) => {
 // The map pauses gameplay. Use one native activation for its controls. An
 // early synthetic tap on Build inside can replace the sheet before Chrome's
 // real click, causing it to expand Kit details under the same finger.
-const fastTouchButton = 'button:not(#openStats):not(#creatorMap button):not(#help):not(#guide button):not(#knockout button):not(#feedbackDialog button):not(#traceInvite button)'
+// Action rows already dispatch on pointerup, including second-thumb taps.
+// Calling click() here would repeat Fire (or the next action on that row).
+const fastTouchButton = 'button:not(#openStats):not(#actionHint button):not(#creatorMap button):not(#help):not(#guide button):not(#knockout button):not(#feedbackDialog button):not(#traceInvite button)'
 const presses = new Map()
 document.addEventListener('pointerdown', (e) => {
   const target = e.target.closest(fastTouchButton)

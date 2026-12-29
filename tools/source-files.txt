@@ -643,12 +643,14 @@ tools/stockholm.py
 tools/street-views.py
 tools/upgrade-kit.mjs
 tools/upgrade-kit.py
+tools/verify-camera.mjs
 tools/verify-car-pairs.mjs
 tools/verify-contact.mjs
 tools/verify-driving.mjs
 tools/verify-driving.py
 tools/verify-exclusions.mjs
 tools/verify-expansion.mjs
+tools/verify-facade-driving.mjs
 tools/verify-feedback.mjs
 tools/verify-feel.mjs
 tools/verify-game.mjs

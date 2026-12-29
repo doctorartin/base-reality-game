@@ -48,7 +48,10 @@ p.crouch=1
 assert.equal(footStep(homes,p,p.x,-.4),false,'even crouching cannot enter an intact wall')
 assert.equal(p.level,normal)
 p.crouch=0
-const hit=homes.hits.vehicle({x:0,z:.02,dx:0,dz:-1,y:1.15,closing:12,car:m})
+const contact={x:0,z:.02,dx:0,dz:-1,y:1.15,car:m}
+for(const closing of [0,4.6,7,8.99])assert(!homes.hits.vehicle({...contact,closing}))
+assert.equal(homes.step(p.x,-.35,p.level),false,'low-speed bumps leave the wall intact')
+const hit=homes.hits.vehicle({...contact,closing:12})
 assert(hit?.broken&&hit.open)
 update()
 assert.equal(homes.step(p.x,-.35,p.level),false,'standing body catches the actual rim')

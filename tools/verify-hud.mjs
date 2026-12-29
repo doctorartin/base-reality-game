@@ -29,7 +29,9 @@ assert.equal(initial.progress.walk,0)
 assert.equal(JSON.parse(stored).walk,0)
 
 {
-  const node=()=>({dataset:{},style:{setProperty(key,value){this[key]=value}}})
+  const style=()=>({setProperty(key,value){this[key]=value}})
+  const parentElement={style:style()}
+  const node=()=>({dataset:{},style:style(),parentElement})
   const left=node(),right=node(),motion={matches:false}
   globalThis.matchMedia=()=>motion
   const pads=drivingSticks(left,right)
@@ -37,98 +39,109 @@ assert.equal(JSON.parse(stored).walk,0)
   let snapshot
   const memory={getItem:()=>snapshot,setItem:(_,s)=>snapshot=s}
   let intro=lessons(memory)
-  const idle=Object.freeze({})
   const pose=pad=>pad.style['--pad-pose']
   const press=Object.freeze({sx:85,sy:450,x:85,y:426})
-  for(const drive of [false,true]){
-    const move=drive?'drive':'walk',turn=drive?'steer':'look'
-    function frame(dt,input=idle,ready=true){
-      const flags=intro.tick(dt,{...context,drive,ready,zoom:false,held:input!==idle,...input})
-      pads.show(input,drive?'drive':'walk',intro.preview)
-      assert(!(left.dataset.demo&&right.dataset.demo))
-      if(left.dataset.demo)assert(flags&1)
-      if(right.dataset.demo)assert(flags&2)
-      return flags
+  function frame(dt=0,input={}){
+    const flags=intro.tick(dt,{...context,zoom:false,held:!!(input.left||input.right),...input})
+    pads.show(input,input.drive?'drive':'walk',intro.preview)
+    if(left.dataset.demo)assert(flags&1)
+    if(right.dataset.demo){
+      assert(flags&2)
+      assert(pose(right).startsWith(parentElement.style['--thumb-shift']))
     }
-    assert.equal(frame(2),1)
-    assert.equal(left.dataset.demo,'solo')
-    assert.match(pose(left),/0px,-19px/)
-    assert.equal(frame(80,idle,false),0)
-    assert.equal(left.dataset.demo,'')
-    frame(0,{left:press})
-    assert.equal(left.dataset.demo,'')
-    assert.equal(left.style.left,'85px')
-    assert.match(pose(left),drive?/-7px/:/-14px/)
-    frame(4.75)
-    assert.equal(left.dataset.demo,'solo')
-    frame(.5)
-    assert.equal(intro.preview,null)
-    assert.equal(frame(3),3)
+    return flags
+  }
+  assert.equal(frame(2),1)
+  assert.equal(left.dataset.demo,'solo')
+  assert.match(pose(left),/0px,-19px/)
+  assert.equal(frame(80,{ready:false}),0)
+  assert.equal(left.dataset.demo,'')
+  frame(0,{left:press})
+  assert.equal(left.dataset.demo,'')
+  assert.equal(left.style.left,'85px')
+  assert.match(pose(left),/-14px/)
+  frame(4.75)
+  assert.equal(left.dataset.demo,'solo')
+  frame(.5)
+  assert.equal(intro.preview,null)
+  assert.equal(frame(1),3)
+  assert.equal(right.dataset.demo,'steer')
+  assert.match(pose(right),/-20px,-6px/)
+  frame(8)
+  assert.equal(left.dataset.demo,'solo') // Keep teaching walking if idle.
+  frame(1,{left:press,first:true})
+  assert.equal(right.dataset.demo,'steer')
+  assert.equal(left.dataset.demo,'')
+  frame(0)
+  assert.equal(left.dataset.demo,'solo') // Interrupted before first release.
+
+  intro.used('walk')
+  for(const mode of [{},{armed:true},{drive:true}]){
+    const lesson=mode.drive?'steer':mode.armed?'armed':'look'
+    const hand={...press,drive:!!mode.drive,practicing:true}
+    frame(1,mode)
     assert.equal(right.dataset.demo,'steer')
-    assert.match(pose(right),/-20px,0px/)
-    frame(25,{right:press})
-    assert.equal(right.dataset.demo,'')
-    assert.equal(right.style.top,'450px')
-    frame(4,{})
-    assert.equal(intro.preview,null) // Pinch has no exposed stick.
-    frame(3,{left:press,pinching:true})
-    assert.equal(intro.preview,null) // Right pinch while still moving.
-    frame(3)
-    assert.match(pose(right),/\(20px,0px/)
+    assert.match(pose(right),mode.drive?/-20px,0px/:/-20px,-6px/)
+    if(mode.drive){
+      assert.equal(left.dataset.demo,'solo')
+      assert.match(pose(left),/0px,-20px/)
+    }
+    frame(1.45,mode)
+    assert.match(pose(right),mode.drive?/\(20px,0px/:/\(20px,4px/)
     motion.matches=true
-    frame(0)
+    frame(0,mode)
     assert.match(pose(right),/\(0px,0px/)
     assert.equal(right.dataset.demo,'steer')
     motion.matches=false
-
-    // More than two minutes later both unfinished hands still take turns.
-    frame(132)
-    assert.equal(left.dataset.demo,'solo')
-    frame(8)
+    frame(180,{...mode,left:press})
     assert.equal(right.dataset.demo,'steer')
-    assert(frame(1,{right:press})&2) // Real contact keeps the untried cap past 120s.
-    assert.equal(right.dataset.demo,'')
-    assert.equal(intro.progress[move]+intro.progress[turn],0)
-    frame(24,{left:press,first:true})
     assert.equal(left.dataset.demo,'')
-    assert.equal(right.dataset.demo,'steer')
-    assert.equal(intro.progress[move],0)
-    frame(1)
-    assert.equal(left.dataset.demo,'solo') // Cancelled without a release.
-
-    // Each side retires separately, even across a reload or a mode change.
-    const [one,two]=drive?[turn,move]:[move,turn]
-    intro.used(one)
-    intro=lessons(memory)
-    for(let i=0;i<5;i++){
-      frame(i?8:2)
-      assert.equal(intro.preview.hand,drive?'solo':'steer')
-      assert.equal(intro.progress[one],1)
-      assert.equal(intro.progress[two],0)
+    assert.match(pose(left),mode.drive?/-7px/:/-14px/)
+    frame(5,{...mode,left:press,right:press})
+    assert.equal(right.dataset.demo,'')
+    assert.equal(right.style.top,'450px')
+    frame(5,{...mode,right:hand,pinching:true})
+    assert.equal(intro.preview,null)
+    frame(5,{...mode,right:hand,ready:false})
+    frame(1,{...mode,touch:false})
+    assert.equal(intro.preview,null)
+    for(let i=0;i<3;i++){
+      intro.used(mode.drive?'drive':'walk')
+      intro.used(mode.drive?'steer':'look')
+      intro.used(mode.drive?'drivePair':'walkPair')
     }
-    intro.used(two)
+    assert.equal(JSON.parse(snapshot).seconds[lesson],0)
+    frame(.71,{...mode,right:hand})
+    frame(0,mode)
+    assert.equal(right.dataset.demo,'steer')
     intro=lessons(memory)
-    for(let i=0;i<20;i++){
-      frame(1)
+    assert.equal(JSON.parse(snapshot).seconds[lesson],.71)
+    frame(1.28,{...mode,right:hand})
+    assert(frame(1,mode)&2)
+    assert.equal(right.dataset.demo,'steer') // 1.99 seconds, interrupted.
+    assert(frame(.01,{...mode,right:hand})&2)
+    assert(frame(.25,{...mode,right:{...hand,practicing:false}})&2)
+    assert.equal(JSON.parse(snapshot).seconds[lesson],2)
+    intro=lessons(memory)
+    for(let i=0;i<8;i++){
+      frame(1,mode)
       assert.equal(intro.preview,null)
     }
-    assert.equal(intro.progress.walk,1)
   }
+  assert.equal(frame(0,{drive:true,steerable:false})&2,0)
   intro.restore()
-  intro.tick(1,context)
+  assert.equal(frame(),1)
   assert.equal(intro.preview.hand,'solo')
-  intro.tick(3,{...context,held:true,left:true,first:true})
+  frame(0,{armed:true})
   assert.equal(intro.preview.hand,'steer')
-  intro.tick(0,{...context,drive:true,ready:false})
+  frame(0,{drive:true,ready:false})
   assert.equal(intro.preview,null)
-  intro.tick(1,{...context,drive:true})
-  assert.equal(intro.preview.hand,'solo')
-  intro.tick(3,{...context,touch:false})
-  assert.equal(intro.preview,null)
-  for(let i=0;i<3;i++)intro.used('walkPair')
-  intro.tick(5,context)
-  assert.equal(intro.preview,null)
-  console.log('PASS repeating thumb previews past 120s, per-hand completion, reload, pauses, takeover, reduced motion and restore')
+  assert.equal(frame(0,{drive:true,steerable:false}),1)
+  assert.equal(frame(0,{drive:true}),3)
+  assert.equal(intro.preview.hand,'steer')
+  assert.equal(left.dataset.demo,'solo')
+  assert.deepEqual(JSON.parse(snapshot).seconds,{walk:0,drive:0,look:0,armed:0,steer:0})
+  console.log('PASS independent look, equipped weapon and steering demos, active seconds, interruptions, 120s, reload and Help reset')
 }
 
 let clock=0,car=false,lens=0,overview=0,focus=null,actions=[]
@@ -155,13 +168,40 @@ function pair(){
   assert.equal(api.gesture.wheel,car)
   upR();upL()
 }
+function practiceRight(){
+  const key=car?'steer':'look'
+  assert.equal(guide.preview.hand,'steer')
+  right();step()
+  assert(!api.gesture.right.practicing) // A tap, despite simulated rotation.
+  finger('move',2,287,620);step()
+  assert(!api.gesture.right.practicing) // Dead zone.
+  steer();step(.22,0)
+  assert(!api.gesture.right.practicing) // Blocked rotation.
+  step(car?0:.22)
+  assert(!api.gesture.right.practicing) // Stationary wheel or motionless camera contact.
+  for(let i=0;i<40;i++){
+    if(i===20){
+      upR();see()
+      assert.equal(guide.preview.hand,'steer')
+      right();steer()
+    }
+    if(!car)finger('move',2,i%2?325:302,620)
+    step()
+    assert(api.gesture.right.practicing)
+    see(.05,api.gesture)
+  }
+  upR();see()
+  assert.equal(JSON.parse(stored).seconds[key],2)
+  assert.equal(guide.preview,null)
+}
 
+const prior=guide.preview.hand
 left();finger('move',1,68,617);step();finger('up',1,68,617)
 left();go();step(0);upL()
 left();go();step();see(.05,api.gesture);finger('cancel',1,65,577)
 assert.equal(guide.progress.walk,0)
 see(.05,api.gesture)
-assert.equal(guide.preview.hand,'solo')
+assert.equal(guide.preview.hand,prior)
 left();go()
 for(let i=0;i<80;i++)step()
 assert.equal(guide.progress.walk,0)
@@ -177,17 +217,19 @@ assert.equal(lessons(storage).tick(0,context),3)
 for(let i=0;i<3;i++)pair()
 assert.equal(guide.progress.walkPair,3)
 assert.equal(see(),3)
+practiceRight()
 assert.equal(see(90,{ready:false}),0)
-assert.equal(see(73,{zoom:false}),3)
+assert.equal(see(71,{zoom:false}),3)
 assert.equal(see(1,{held:true,zoom:false}),3)
 assert.equal(see(0,{zoom:false}),0)
 car=context.drive=true
 context.zoom=false
-assert.equal(see(),1)
+assert.equal(see(),3)
 left();go();step();upL();assert.equal(see(),3)
 for(let i=0;i<3;i++)pair()
 assert.equal(guide.progress.drivePair,3)
-assert.equal(see(35),3)
+practiceRight()
+assert.equal(see(33),3)
 assert.equal(lessons(storage).tick(84,context),3)
 assert.equal(see(85),0)
 const returning=lessons(storage)

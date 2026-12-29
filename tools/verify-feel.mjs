@@ -10,34 +10,33 @@ import {readFileSync} from 'node:fs'
   const node=id=>elements[id]??={style:{},setAttribute(key,value){this[key]=value}}
   let pref=true
   const dial=speedRuler(node,{enabled:pref,save:value=>pref=value})
-  const {scale,target,needle,ticks,drivingDial}=elements
+  const {scale,needle,ticks,drivingDial}=elements
   const m={tune:tuneFor('sport'),spec:{top:50,reverse:10},pedalHeld:true}
   assert.equal(ticks.innerHTML.match(/<path/g).length,49)
   // The game's SVG icon rule used to collapse the dial to a 24 px strip.
   const css=readFileSync(new URL('../web/style.css',import.meta.url),'utf8')
   assert.match(css,/#scale svg\{[^}]*width:100%;height:auto/)
-  dial.draw(null,m,0,true)
+  dial.draw(null,m,true)
   assert(!scale.hidden&&drivingDial.checked)
-  assert.equal(target.textContent,'')
+  assert(!('target' in elements))
+  assert(!readFileSync(new URL('../web/index.html',import.meta.url),'utf8').includes('id="target"'))
   const point={sx:90,sy:640,y:580}
-  dial.draw(point,m,1)
+  dial.draw(point,m)
   assert.equal(scale.style.left,'90px')
   assert.equal(scale.style.top,'640px')
   assert(parseFloat(scale.style.width)>150)
   assert.equal(needle.transform,'rotate(120.0)')
-  assert.equal(target.textContent,'180 km/h')
-  dial.draw({...point,y:680},m,-1)
+  dial.draw({...point,y:680},m)
   assert.equal(needle.transform,'rotate(-120.0)')
-  assert.equal(target.textContent,'-36 km/h')
-  dial.draw(null,m,0,true)
-  assert.equal(scale.style.left+scale.style.top+scale.style.width+target.textContent,'')
+  dial.draw(null,m,true)
+  assert.equal(scale.style.left+scale.style.top+scale.style.width,'')
   assert.equal(needle.transform,'rotate(-80.0)')
-  dial.draw(null,m,0)
+  dial.draw(null,m)
   assert(scale.hidden)
   drivingDial.onclick()
-  dial.draw(point,m,1)
+  dial.draw(point,m)
   assert(scale.hidden&&!pref&&!drivingDial.checked)
-  console.log('PASS full-size dial, idle home, contact anchor, forward and reverse requests and Help preference')
+  console.log('PASS pedal-only dial, idle home, contact anchor, forward and reverse travel and Help preference')
 }
 
 globalThis.innerWidth=390

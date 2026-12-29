@@ -1,10 +1,16 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V57 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V58 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V57 · Feedback and respawning
+## Production V58 · Controls and pursuit
+
+Drag with your right thumb to look around. When you first equip a weapon, the thumb hint returns. Turn until four corners frame the person you want to target, then tap **Fire** once.
+
+In a car, you can steer with one thumb or use your left for speed and your right for turns. The speed readout measures how fast the car is moving. A red arc points toward the source of damage.
+
+## Feedback and respawning
 
 Open **?** and choose **Give feedback** or **Request a feature**. Both options are also on the knockout screen. After a fall, choose **Respawn** to return, **Respawn in a different city** to open the map, or **Send this map to a friend**.
 
@@ -24,7 +30,7 @@ Hold the accelerator at a wall to turn into a slide if there is room. For a quic
 
 Approach a car door and tap Enter car even with a weapon equipped. While aiming, Fire stays primary. Ease into the throttle, let go to coast and hold back to brake before reversing. A shallow scrape throws sparks and lets you keep moving.
 
-At one star, stop peacefully for a warning. A patrol follows at two stars, armed reinforcements at three and roadblocks at four. Sustained serious damage can bring a military response at five. Break sight and leave the search area to lose stars.
+At one star, stop peacefully for a warning. A patrol follows at two stars, armed reinforcements at three and roadblocks at four. Sustained serious damage can bring a military response at five. Get out of view, for example by turning a corner. The **Escaping** bar under your stats drains while you stay unseen. Each empty bar clears one star. If police see you again, progress toward the next star resets.
 
 ## Walking and looking around
 

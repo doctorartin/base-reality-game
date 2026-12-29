@@ -3,6 +3,7 @@ import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {seeded,sign} from './snapperupsgatan-art.js'
 import {streetCarLook} from './street-car-look.js'
+import {foliageCamera,foliageShader} from './street.js'
 
 function foliage(c,r){
   // Irregular sprays with space between leaves let the distant sky through.
@@ -73,6 +74,8 @@ export function park({world,texture,face,scene,block,hedgeLine,quad,localFleet})
     const crown=face('leaf sprays',[pt(-1,-1),pt(1,-1),pt(1,1),pt(-1,1)],
       leaves,quad,[0,1,0])
     crown.material.alphaTest=.42
+    crown.material.onBeforeRender=foliageCamera
+    crown.material.onBeforeCompile=foliageShader
     crown.castShadow=false
     return crown.geometry
   }

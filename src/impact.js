@@ -1,6 +1,9 @@
 // Normal points from the approaching body into the obstacle. Solve in the
 // ground plane, then use the lost normal velocity to excite suspension/roll.
 const {abs,min,max,cos,sin,sign,PI,exp,hypot}=Math
+// Speed into the surface, in m/s. Lower-speed contacts can still
+// dent the bodywork without opening a wall or launching a recovery.
+export const hardImpactSpeed=9
 const clip=(x,l)=>max(-l,min(l,x))
 const projection=(c,s,h,d,x,z)=>abs(c*x-s*z)*h+abs(s*x+c*z)*d
 // A bus, open frame or hull can lose control and bend without spawning
@@ -97,14 +100,16 @@ export function wallImpact(m,q,motion=approach(m,null,q)){
   const {closing,tangent}=motion
   if(closing<=.002)return null
   const along=abs(tangent),glide=wallGlide(motion)
-  const soft=closing<max(2.6,min(7.5,along*.37))
+  // Shallow contact stays a rub even at top speed. A fixed cap on
+  // closing speed turned a fast pass into repeated suspension kicks.
+  const soft=closing<max(2.6,along*.37)
   const kind=glide?(soft?along>=3?'scrape':'brush':'angled'):closing<1.6?'brush':'direct'
   const total=kind==='direct'&&closing>=27
   // Redirect some of the speed lost to compression along the wall.
   // Fade this out for a gentle rub and just before a square stop.
   const blend=min(1,max(0,along/max(.01,closing)-.125)*13)
   const redirect=soft||closing<6?0:(hypot(closing,tangent)-along)*.56*blend
-  const carry=glide?sign(tangent)*(along-min(.045*along,closing*(soft?.012:.035))+redirect):0
+  const carry=glide?sign(tangent)*(along-min(.045*along,closing*(soft?.10:.035))+redirect):0
   m.vx=-q.nz*carry;m.vz=q.nx*carry
   m.turn=m.hitYaw=m.yawRate=m.slip=m.brakeSlide=m.skid=0
   m.slide=false
@@ -119,7 +124,7 @@ export function wallImpact(m,q,motion=approach(m,null,q)){
   if(!glide)m.wallEase=0
   m.wallSlide=m.skate=glide?(m.wallEase?m.wallNormal?m.wallEase:.20:.12):0
   if(!soft){
-    m.rate=-min(1.38,closing*.066)
+    m.rate=-(q.nx*cos(m.angle)-q.nz*sin(m.angle))*min(1.38,closing*.066)
     m.bank=(q.nx*sin(m.angle)+q.nz*cos(m.angle))*min(1.2,closing*.065)
   }
   return {wall:true,glide,closing,tangent,kind,total,

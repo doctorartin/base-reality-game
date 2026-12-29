@@ -6,7 +6,7 @@ function axis(delta,reach) {
 
 function pad(node) {
   const {style}=node,data=node.dataset??={}
-  let previous=''
+  let previous='',thumb=''
   return (point,x,y,mode,demo)=>{
     const left=point?point.sx+'px':'',top=point?point.sy+'px':''
     if(style.left!==left||style.top!==top){
@@ -29,13 +29,21 @@ function pad(node) {
       style.setProperty?.('--pad-pose',pose)
       previous=pose
     }
+    // Keep the teaching hand in the HUD's own opacity layer, aligned with
+    // the cap but free of its 3D tilt. The actual sticks stay translucent.
+    if(demo==='steer'&&shift!==thumb){
+      node.parentElement?.style.setProperty('--thumb-shift',shift)
+      thumb=shift
+    }
   }
 }
 
 // Normalized cap movements. Pause briefly at contact, demonstrate a straight
 // push, then arc gently to both sides while maintaining forward pressure.
 const solo=[[0,0,0],[.45,0,0],[1.22,0,-.92],[1.55,0,-.92],[2.25,.58,-.8],[3.36,-.58,-.8],[4,0,-.9],[4.62,0,0]]
+const pedal=[[0,0,0],[.7,0,-.95],[2.65,0,-.95],[3.38,0,0]]
 const steering=[[0,0,0],[.32,0,0],[1,-.95,0],[1.25,-.95,0],[2.46,.95,0],[2.71,.95,0],[3.38,0,0]]
+const look=[[0,0,0],[.25,0,0],[.95,-.95,-.27],[1.2,-.95,-.27],[2.45,.95,.18],[2.7,.95,.18],[3.38,0,0]]
 function sample(path,preview) {
   // The game stretches each full path over its lesson. The standalone
   // practice track still passes its original time in seconds.
@@ -66,16 +74,16 @@ export function drivingSticks(leftElement,rightElement) {
   function show(gesture,mode,preview,pedalReach=60){
     const {left,right,wheel}=gesture
     const walking=mode==='walk'
-    const push=preview?.hand==='solo'&&!left&&!right
+    const push=(preview?.hand==='solo'||preview?.pedal)&&!left&&!right
     const turn=preview?.hand==='steer'&&!right
     // Walking uses the original .58 px per pixel, capped at 21 px.
     const walk=p=>[(p.x-p.sx)*.58/21,(p.y-p.sy)*.58/21]
     const [x,y]=left
       ? walking?walk(left):[mode==='split'?0:axis(left.x-(left.steerX??left.sx),44),axis(left.y-left.sy,pedalReach)]
-      : push&&!reduced?.matches?sample(solo,preview):[0,0]
+      : push&&!reduced?.matches?sample(preview.pedal?pedal:solo,preview):[0,0]
     const [u,v]=right
       ? walking?walk(right):[wheel?clamp(axis(right.x-right.sx,44)):0,0]
-      : turn&&!reduced?.matches?sample(steering,preview):[0,0]
+      : turn&&!reduced?.matches?sample(walking?look:steering,preview):[0,0]
     primary(left,x,y,mode,push?'solo':'')
     secondary(right,u,v,mode,turn?'steer':'')
   }

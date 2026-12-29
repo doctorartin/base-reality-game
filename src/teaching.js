@@ -5,14 +5,16 @@ const skills = ['walk','look','walkPair','drive','steer','drivePair','zoom','aim
 const fresh = () => Object.fromEntries(skills.map(k=>[k,0]))
 const complete = 3
 const learningTime = 120
-const pass = 8 // Seven seconds of demonstration and one second at rest.
+const lessonTime = 2
+const clocks = () => ({walk:0,drive:0,look:0,armed:0,steer:0})
+const pass = 8 // First show how to walk, then invite the second thumb.
 
 export function lessons(storage) {
-  let uses=fresh(),seconds={walk:0,drive:0},keep=false
+  let uses=fresh(),seconds=clocks(),keep=false
   try {
     const saved=JSON.parse(storage?.getItem(lessonKey))
-    for(const k of ['walk','drive'])if(Number.isFinite(saved?.seconds?.[k]))
-      seconds[k]=Math.max(0,Math.min(learningTime,saved.seconds[k]))
+    for(const k of Object.keys(seconds))if(Number.isFinite(saved?.seconds?.[k]))
+      seconds[k]=Math.max(0,Math.min(k==='walk'||k==='drive'?learningTime:lessonTime,saved.seconds[k]))
     for(const key of skills)if(Number.isInteger(saved?.[key]))uses[key]=Math.max(0,Math.min(complete,saved[key]))
   } catch {} // Private mode and disabled storage still get the current visit.
   function save() {
@@ -20,8 +22,7 @@ export function lessons(storage) {
   }
 
   let time=0,mode='',until=0,next=0,reminder='',eligibleSince=0
-  const demos={walk:{},drive:{}}
-  let preview=null
+  let preview=null,demo='',elapsed=0,waiting=0,practicing=false
   let zoomDue=60,aimDue=60,lastPinch=0,invited=false
   const side=()=>mode==='drive'?'steer':'look'
   function showSticks(duration) {
@@ -31,6 +32,9 @@ export function lessons(storage) {
   }
   function enter(nextMode) {
     mode=nextMode
+    demo=''
+    elapsed=0
+    waiting=0
     keep=seconds[mode]<learningTime
     invited=false
     eligibleSince=time
@@ -39,10 +43,10 @@ export function lessons(storage) {
   }
   function restore(){
     preview=null
-    demos.walk={}
-    demos.drive={}
+    demo=''
+    practicing=false
     uses=fresh()
-    seconds={walk:0,drive:0}
+    seconds=clocks()
     save()
     mode=''
     zoomDue=aimDue=Math.max(time+8,60)
@@ -68,28 +72,38 @@ export function lessons(storage) {
     }
   }
 
-  // Only a successful release retires that hand. Keep the animation clock
-  // separate from the capped practice timers so it can run past two minutes.
-  function demonstrate(dt,{held,left,right,pinching}) {
-    if(pinching||right||held&&!left)return
-    // A sustained left drag leaves the right hand free to try the other
-    // control. Cancellation restores the left preview without earning credit.
-    const wanted=(!held&&!uses[mode]?1:0)|(!uses[side()]?2:0)
-    if(!wanted||wanted===2&&seconds[mode]<3)return
-    const demo=demos[mode]
-    if(demo.wanted!==wanted){
-      demo.wanted=wanted
-      demo.elapsed=0
+  // Keep the 120 s practice window and release counts independent from
+  // the right-thumb lessons. Three quick swipes can't retire a lesson.
+  function practice(dt,lesson,contact){
+    const before=seconds[lesson]
+    if(contact?.practicing&&dt>0&&before<lessonTime){
+      const after=before+dt
+      seconds[lesson]=after>=lessonTime-1e-8?lessonTime:after
+      if(Math.floor(before*4)!==Math.floor(seconds[lesson]*4))save()
+      practicing=true
+    }else if(practicing&&!contact){
+      practicing=false
+      save()
     }
-    demo.elapsed=(demo.elapsed+dt)%(2*pass)
-    const phase=demo.elapsed%pass
-    if(phase>=pass-1)return
-    const solo=wanted===1||wanted===3&&demo.elapsed<pass
-    preview={hand:solo?'solo':'steer',fraction:phase/(pass-1)}
+    // Keep the floating cap under a real thumb through release even
+    // when it finishes this lesson after the practice window expired.
+    return seconds[lesson]<lessonTime||practicing
+  }
+
+  function demonstrate(dt,lesson,solo){
+    if(lesson!==demo){demo=lesson;elapsed=0}
+    elapsed+=dt
+    if(lesson){
+      // Repeat a clear, brisk sweep without a blank interval. When the
+      // accelerator is still new show the vertical push alongside it.
+      preview={hand:'steer',fraction:elapsed%3.2/3.2,pedal:solo&&mode==='drive'}
+    }else if(solo&&elapsed%pass<pass-1){
+      preview={hand:'solo',fraction:elapsed%pass/(pass-1)}
+    }
   }
 
   function tick(dt,context) {
-    const {drive,touch,ready,held,left,right}=context
+    const {drive,touch,ready,held,left,right,armed,pinching}=context
     const zoom=context.zoom&&uses.zoom<complete
     const aim=context.aim&&uses.aim<complete
     preview=null
@@ -109,8 +123,13 @@ export function lessons(storage) {
     const leftEligible=keep||!mastered&&uses[mode]<complete
     const first=context.first&&uses[mode]===0
     const moving=uses[mode]>0||first
-    const introduced=seconds[mode]>=pass&&(keep||right)
-    const rightEligible=(keep||!mastered&&uses[side()]<complete)&&(moving||invited||introduced)
+    const lesson=drive?'steer':armed?'armed':'look'
+    const available=!drive||context.steerable!==false
+    const contact=available&&ready&&!pinching&&!!right?.drive===!!drive?right:null
+    const pending=practice(dt,lesson,contact)
+    const introduced=drive||armed||moving||invited||seconds[mode]>=pass
+    const teaching=available&&pending&&(introduced||right)
+    const rightEligible=available&&(keep||!mastered&&uses[side()]<complete)&&introduced
     if(!ready&&!held)return 0
     // Do not rotate or time out a visual lesson under a finger.
     if(!held){
@@ -126,11 +145,19 @@ export function lessons(storage) {
         }else if(time>=next&&(leftEligible||rightEligible))showSticks(5)
       }
     }
-    if(ready&&!mastered&&(time>=until||reminder!=='aim'&&reminder!=='zoom'))demonstrate(dt,context)
+    if(ready&&!pinching&&!right&&(!held||left)){
+      const solo=!held&&!mastered&&!uses[mode]
+      // Until the player first tries walking, keep alternating the hands.
+      // Equipping a weapon or moving deliberately invites look immediately.
+      const waitingToWalk=solo&&!armed&&!drive&&!invited
+      if(waitingToWalk)waiting+=dt
+      const showRight=teaching&&(!waitingToWalk||waiting%(2*pass)>=pass)
+      if(showRight||reminder!=='aim'&&reminder!=='zoom')demonstrate(dt,showRight?lesson:'',solo)
+    }
     const prompt=keep||reminder==='sticks'
-    return (preview?.hand==='solo'||leftEligible&&(prompt||left)?1:0) |
-      (preview?.hand==='steer'||rightEligible&&(prompt||first||right)?2:0) |
+    return (preview?.hand==='solo'||preview?.pedal||leftEligible&&(prompt||left)?1:0) |
+      (teaching||rightEligible&&(prompt||first||right)?2:0) |
       (zoom&&reminder==='zoom'?4:0) | (aim&&reminder==='aim'?8:0)
   }
-  return {activate,used,restore,tick,save,get turnReady(){return seconds.drive>=3},get preview(){return preview},get progress(){return uses},get seconds(){return time}}
+  return {activate,used,restore,tick,save,get preview(){return preview},get progress(){return uses},get seconds(){return time}}
 }

@@ -32,14 +32,14 @@ export function navigation(data){
     if(h.pass)for(const piece of h.pass.walls)insert(piece,h.base-.06,floor,'arcade',h)
   }
   for(const p of data.ground.closed)insert(p,-6,.68,'bank')
-  function test(e,s,top=1.77,base=.07,radius=.29,ignore=null,original=false){
+  function test(e,s,top=1.77,base=.07,radius=.29,ignore=null,original=false,lens=false){
     const set=cells.get(key(cell(e),cell(s)))
     if(!set)return
     for(const item of set){
       const {l,t,r,b,low,high,house,poly,hit}=item
       if(e<l-radius||s<t-radius||e>r+radius||s>b+radius||top<low||base>high||!original&&(house?.covered||item.prop?.covered||item.prop?.broken))continue
       if(ignore&&(item.prop===ignore||!original&&(house===ignore||item.entryHouse===ignore)))continue
-      if(!hit(e,s,radius))continue
+      if(!hit(e,s,radius,lens))continue
       let open=false
       for(let j=1;j<poly.length;j++){
         const inner=poly[j]
@@ -72,16 +72,20 @@ export function navigation(data){
   }
   // Test in world space, just as Stockholm's orbit guard does. Low
   // furniture mustn't compress the player's camera at head height.
-  function protect(px,py,pz,cam,occupied=null){
+  function protect(px,py,pz,cam,occupied=null,margin=.13){
     // A bus shelter uses one solid walking envelope. When the character
     // is sitting inside it, start the camera ray through that envelope.
     // Continue to collide with adjacent railings, trees, buildings etc.
     const ignore=occupied?.kind==='bus_stop'?occupied:null
     const dx=cam.x-px,dy=cam.y-py,dz=cam.z-pz
     const n=Math.ceil(hypot(dx,dy,dz)/.21)
+    // The building footprint stops at the wall. Cover projecting trim
+    // toward the lens, without widening the shoulder at the player's feet.
+    const spread=margin>.13?hypot(dx,dz)/1.55:0
     for(let i=1;i<=n;i++){
       const t=i/n,h=py+dy*t
       const x=px+dx*t,z=pz+dz*t
+      const radius=.13+(margin-.13)*min(1,t*spread)
       // Do not bury the camera in the stair or clip it against the
       // canal exclusion below the quay. The camera can look back
       // from above the water without making the water walkable.
@@ -89,7 +93,7 @@ export function navigation(data){
       if(grade!=null){
         const hit=test(...es(x,z),h+.1,h-.14,.13,ignore)
         if(h>=grade+.137&&(!hit||hit.type==='bank'))continue
-      }else if(!solid(x,z,h+.1,h-.14,.13,ignore))continue
+      }else if(!test(...es(x,z),h+.1,h-.14,radius,ignore,false,margin>.13))continue
       const k=max(.005,(i-1)/n)
       cam.set(px+dx*k,py+dy*k,pz+dz*k)
       return true

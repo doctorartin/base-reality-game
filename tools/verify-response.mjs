@@ -14,8 +14,9 @@ const origin={x:0,z:0,level:0,angle:Math.PI,pace:0}
   assert(w.report('punch',origin,{},true))
   assert.equal(w.stars,1)
   w.update(4,null)
-  assert(w.searching)
+  assert(w.searching&&w.cooldown>0&&w.cooldown<1)
   w.update(1,{x:14,z:20})
+  assert.equal(w.cooldown,0)
   assert(!w.searching&&w.last.x===14&&w.last.z===20)
   w.update(10,null)
   assert.equal(w.stars,0)
@@ -47,17 +48,91 @@ const origin={x:0,z:0,level:0,angle:Math.PI,pace:0}
   console.log('PASS witness rules, grouped impacts, sustained damage requirement and search decay')
 }
 
-function fixture(){
+for(const hz of [30,60,120]){
+  const w=wanted()
+  w.stage(5,origin)
+  let frames=0
+  for(let level=5;level>0;level--){
+    const duration=4.5+level*1.35+(level===5?3.25:0)
+    let remaining=1
+    for(let i=1;i<=Math.round(duration*hz);i++){
+      frames++
+      w.update(1/hz,null)
+      if(w.stars!==level){
+        assert(i>=duration*hz-1)
+        break
+      }
+      assert(w.cooldown>0&&w.cooldown<remaining)
+      remaining=w.cooldown
+    }
+    if(w.stars===level){w.update(1/hz,null);frames++}
+    assert.equal(w.stars,level-1)
+    assert(level===1?w.cooldown===0:w.cooldown>.98)
+  }
+  assert.equal(frames,hz*46)
+}
+console.log('PASS five countdowns at 30, 60 and 120 Hz, one star per drain')
+
+function fixture(notify){
   const scene=new T.Scene(),player={...origin},camera=new T.PerspectiveCamera(88,.48,.045,180)
   camera.position.set(0,3.8,5);camera.lookAt(0,1.52,0);camera.updateMatrixWorld()
   const outside={scene,people:[],boxes:[],fleet:[]}
-  const barriers=[outside.boxes,[],[]],hits=[],hud={dataset:{},setAttribute(){}}
+  const barriers=[outside.boxes,[],[]],hits=[],hud={dataset:{},style:{setProperty(k,v){this[k]=v}},setAttribute(){}}
   let hidden=false,clear=true
-  const d=cityResponse({outside,player,camera,hud,vehicle:{active:false,speed:0},barriers,
+  const d=cityResponse({outside,player,camera,hud,notify,vehicle:{active:false,speed:0},barriers,
     ground:()=>0,clear:()=>clear,sight:()=>!hidden,street:()=>null,
     hurt:(u,bullet)=>{hits.push([u,bullet]);return false}})
   const tick=(n=1,flags={})=>{for(let i=0;i<n;i++)d.update(1/30,flags)}
   return {d,scene,camera,player,outside,hud,tick,barriers,hits,cover(b=true){hidden=b},allowed(b){clear=b}}
+}
+{
+  const notes=[]
+  const {d,hud,tick,allowed}=fixture(label=>notes.push(label))
+  allowed(false)
+  d.stage(2)
+  const bar=()=>Number(hud.style['--cooldown'])
+  tick(5,{hidden:true})
+  assert(!d.heat.searching&&bar()>.97&&hud.dataset.search==='yes')
+  tick(298,{hidden:true})
+  assert.equal(d.heat.stars,2)
+  assert(bar()>0&&bar()<.05)
+  tick(16,{hidden:true})
+  assert.equal(d.heat.stars,1)
+  assert(bar()>.94&&bar()<=1)
+  tick(192,{hidden:true})
+  assert(hud.hidden&&bar()===0&&!d.heat.stars)
+  d.stage(3);d.reset()
+  assert.deepEqual(notes,['Escaped'],'only natural evasion announces escape')
+  console.log('PASS meter resets per star, final escape, no fake escape on Reset')
+}
+{
+  const {d,hud,tick,cover}=fixture()
+  d.stage(1)
+  tick()
+  const u=d.units[0]
+  function watch(facing,n){
+    for(let i=0;i<n;i++){
+      Object.assign(u,{x:0,z:8})
+      Object.assign(u.p,{x:0,z:8,angle:facing?Math.PI:0})
+      tick()
+    }
+  }
+  watch(true,8)
+  for(let i=0;i<24;i++){
+    watch(true,1)
+    assert.equal(d.heat.cooldown,0,'no countdown between sight scans')
+  }
+  watch(false,24)
+  assert(d.heat.cooldown>0&&hud.dataset.search==='yes','out of the field of view at the same distance')
+  watch(true,8)
+  assert.equal(d.heat.cooldown,0)
+  cover();watch(true,120)
+  assert(d.heat.cooldown>0&&d.heat.searching)
+  cover(false);watch(true,8)
+  assert.equal(hud.dataset.search,'no')
+  assert.equal(hud.textContent,'★')
+  assert(!d.heat.cooldown&&d.heat.stars===1)
+  console.log('PASS police gaze, broken sight, unchanged distance, reacquisition and stable HUD between scans')
 }
 {
   const {d,scene,camera,player,outside,hud,tick,barriers,hits,cover,allowed}=fixture()
@@ -71,6 +146,14 @@ function fixture(){
   tick(20)
   assert.equal(d.units.length,1)
   assert.equal(d.units[0].kind,'police')
+  const officer=d.units[0]
+  assert(!('range' in hud.dataset))
+  const rings=[]
+  const ctx={beginPath(){},fill(){},stroke(){},arc(x,z,r){rings.push([x,z,r])}}
+  d.paint(ctx,20)
+  assert(!rings.length,'no forced edge markers')
+  d.paint(ctx,1)
+  assert.deepEqual(rings,[[officer.x,officer.z,4.7]],'normal minimap dot only')
   assert(!hits.length)
   d.reset()
   outside.people.pop()
@@ -112,11 +195,16 @@ function fixture(){
   cover();player.x=11
   tick(132)
   assert.equal(hits.length,count)
-  assert(d.heat.searching&&hud.textContent.endsWith('Searching'))
+  assert(d.heat.searching&&hud.textContent.endsWith('Escaping'))
+  assert(!('range' in hud.dataset))
+  const progress=Number(hud.style['--cooldown'])
+  assert(progress>.67&&progress<.73)
   assert.equal(d.heat.last.x,0)
   tick(90,{paused:true})
+  assert.equal(Number(hud.style['--cooldown']),progress)
   assert.equal(d.heat.stars,5)
   cover(false);tick(12)
+  assert.equal(Number(hud.style['--cooldown']),0)
   assert(!d.heat.searching&&d.heat.last.x===11)
   truck.take('puff');assert(!truck.wrecked)
   truck.take('puff');assert(truck.wrecked&&!tank.wrecked)
@@ -152,13 +240,29 @@ function fixture(){
 }
 {
   const prior=document.getElementById
-  document.getElementById=()=>document.createElement('canvas')
+  const arc={style:{}},camera=new T.PerspectiveCamera()
+  document.getElementById=id=>id==='fireArc'?arc:document.createElement('canvas')
   const scales=[],zoom=radar({terrain(){}},origin,[])
   const markers={paint(ctx,k){scales.push(k)}}
-  zoom.update(0,0,false,markers)
-  for(let t=70;t<3000;t+=70)zoom.update(t,0,true,markers,32)
+  zoom.update(0,camera,false,markers)
+  for(let t=70;t<3000;t+=70)zoom.update(t,camera,true,markers,32)
   assert(scales[0]>2&&scales.at(-1)<.68)
   assert(scales.every((v,i)=>!i||v<=scales[i-1]&&v>scales[i-1]-.2))
+  // A hit from the right should move to the front of the screen
+  // as the camera turns, even if the player is still running away.
+  const start=performance.now()
+  zoom.warn({x:4,z:0})
+  zoom.update(start,camera,false,markers)
+  const angle=()=>parseFloat(arc.style.transform.slice(7))
+  assert(Math.abs(angle()-Math.PI/2)<.01&&arc.style.opacity===1)
+  camera.rotation.y=-Math.PI/2;camera.updateMatrixWorld()
+  zoom.update(start+30,camera,false,markers)
+  assert(Math.abs(angle())<.01)
+  zoom.update(start+1000,camera,false,markers)
+  assert(arc.style.opacity>0&&arc.style.opacity<1)
+  zoom.update(start+1600,camera,false,markers)
+  assert.equal(arc.style.opacity,0)
+  console.log('PASS hit direction follows the rendered camera and clears')
   document.getElementById=prior
   console.log('PASS minimap progressively widens with speed')
 }

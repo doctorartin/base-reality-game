@@ -305,6 +305,40 @@ export function wornPaint(arrow = false) {
   return new T.MeshLambertMaterial({ map: sample(c), transparent: true, opacity: 0.92, depthWrite: false })
 }
 
+// One sight line for every tree batch, including the original junction,
+// Stockholm and streamed streets. Keep the shadow pass and other cameras
+// (e.g. creator thumbnails) independent of the current player's view.
+let playCamera
+const focus=new T.Vector4(),clear=new T.Vector4(0,0,0,0),leafFocus={value:clear}
+export function foliageView(camera,player,ride,active){
+  playCamera=active?camera:null
+  if(!active)return
+  const driving=ride.occupied?ride.blend:0
+  const lift=driving*((ride.bus?2.16:1.04)+ride.level-1.08)
+  // Match Lambert's vViewPosition, including an off-axis shoulder or
+  // paired action. Only leaves between the subject and lens can fade.
+  focus.set(player.x,player.level+1.08+lift,player.z,1)
+    .applyMatrix4(camera.matrixWorldInverse).multiplyScalar(-1)
+  focus.w=1/(1.52+driving*(ride.bus?1.67:ride.bike?.22:1.02))**2
+}
+export function foliageCamera(renderer,scene,camera){
+  leafFocus.value=camera===playCamera?focus:clear
+}
+export function foliageShader(shader){
+  shader.uniforms.leafFocus=leafFocus
+  shader.fragmentShader='uniform vec4 leafFocus;\n'+shader.fragmentShader.replace('#include <alphatest_fragment>',`
+    #include <alphatest_fragment>
+    if (vViewPosition.z < leafFocus.z) {
+      vec2 offset = vViewPosition.xy - leafFocus.xy * (vViewPosition.z / leafFocus.z);
+      float fade = 1. - smoothstep(.40, 1., dot(offset,offset) * leafFocus.w);
+      fade *= smoothstep(0., .32, leafFocus.z - vViewPosition.z);
+      // Feather the opening using stable screen coverage in the existing
+      // opaque pass. No sorting, material cloning or per-tree traversal.
+      float grain = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711,.005837))));
+      if (grain < fade) discard;
+    }`)
+}
+
 // Branches made from individually varied clusters. Alpha-tested cards cast into the
 // static sun map, so the broken shadow has exactly the same outline as the tree.
 export function foliage() {
@@ -340,7 +374,9 @@ export function foliage() {
     emissive: 0x101708,
   })
   material.map.anisotropy = 1
+  material.onBeforeRender = foliageCamera
   material.onBeforeCompile = (shader) => {
+    foliageShader(shader)
     shader.vertexShader = shader.vertexShader.replace(
       '#include <beginnormal_vertex>',
       'vec3 objectNormal=normalize(vec3(normal.x*.36,.87,normal.z*.36));',

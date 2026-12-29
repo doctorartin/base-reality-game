@@ -15,6 +15,7 @@ function canopy(mats){
     // Share foliage alpha, normals and mipmaps. Recolour the sunlit
     // clusters while retaining the dark branches between blossoms.
     mats.blossom=mats.leaves.clone()
+    mats.blossom.onBeforeRender=mats.leaves.onBeforeRender
     mats.blossom.onBeforeCompile=shader=>{
       mats.leaves.onBeforeCompile(shader)
       shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>

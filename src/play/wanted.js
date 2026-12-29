@@ -2,15 +2,21 @@
 // accepted events from gameplay reach this ledger. All times are play seconds.
 const points={noise:2,punch:1,damage:1,theft:2,collision:2,shot:4,person:5,blast:4,wreck:4,officer:6}
 const thresholds=[0,1,6,16,34,72]
+const searchDelay=3.25
+const loseStarTime=level=>level*1.35+4.5
 const observable=new Set(['punch','damage','theft','collision'])
 const refill={noise:2,punch:1,damage:2,theft:6,collision:3,shot:1,person:2,blast:.6,wreck:8,officer:1}
 
 export function wanted(){
   const last={x:0,z:0,level:0}
   let clock,score,serious,episodes,first,window,charged,heavy,unseen,stars,history,recent
+  // The initial search delay counts toward the first star only. Show that
+  // time immediately without changing when patrols start searching.
+  let delay
   function reset(){
     clock=score=serious=episodes=charged=unseen=stars=0
     first=window=-Infinity
+    delay=searchDelay
     heavy=false
     history=new WeakMap()
     recent={}
@@ -18,6 +24,7 @@ export function wanted(){
   reset()
   function spot(at){
     last.x=at.x;last.z=at.z;last.level=at.level||0
+    delay=searchDelay
     unseen=0
   }
   function report(kind,at,subject,witnessed=false){
@@ -50,7 +57,8 @@ export function wanted(){
     if(!stars)return
     if(seen){spot(seen);return}
     unseen+=dt
-    if(unseen<3.25+stars*1.35+4.5)return
+    const duration=delay+loseStarTime(stars)
+    if(unseen+1e-8<duration)return
     // Fresh contact stops the search. Evasion costs dispatch real progress
     // so a trivial later offence cannot restore a previous military pursuit.
     stars--
@@ -59,7 +67,8 @@ export function wanted(){
     score=Math.max(score,thresholds[stars])
     serious=Math.min(serious,score)
     episodes=Math.min(episodes,stars*2)
-    unseen=3.25
+    delay=0
+    unseen=Math.max(0,unseen-duration)
   }
   // The caller limits this to a private, unscored practice start.
   function stage(level,at){
@@ -69,6 +78,9 @@ export function wanted(){
     spot(at)
   }
   return {report,update,reset,stage,last,
-    get stars(){return stars},get searching(){return stars>0&&unseen>=3.25},
+    get stars(){return stars},get searching(){return stars>0&&unseen>=delay},
+    get cooldown(){
+      return stars&&(unseen>0||delay===0)?Math.max(0,1-unseen/(delay+loseStarTime(stars))):0
+    },
     get score(){return score},get episodes(){return episodes}}
 }

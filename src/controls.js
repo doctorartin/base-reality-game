@@ -134,6 +134,14 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
   // thumb held against a wall or a wheel turned at rest earns nothing.
   function applied(distance,rotation) {
     if(!cue||pinch)return
+    // Sample the result of this frame, before the next gesture can start.
+    // A held steering deflection can keep turning a moving car. A held
+    // camera contact only counts while a fresh drag changes the view.
+    if(right){
+      right.practicing=!!(sampleRight&&!right.mouse&&!lens&&rotation>0&&
+        (right.drive?right.wheel&&distance>0:right.panned))
+      right.panned=false
+    }
     if(sampleLeft&&left&&!left.up&&!left.roll&&left.travel>=12){
       left.effect+=distance
       if(left.effect>=.16)left.skill=left.drive?'drive':'walk'
@@ -389,10 +397,14 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
         look(p.x - p.sx, p.y - p.sy)
       } else if (p.drag) look(dx, dy)
     } else {
+      const {yaw,pitch}=driver
       driver.move(p.id, p.x, p.y, e.timeStamp)
-      if (p === right && driver.right && !p.drag) {
-        p.drag = true
-        cancelTap()
+      if (p === right && driver.right) {
+        if(driver.yaw!==yaw||driver.pitch!==pitch)p.panned=true
+        if(!p.drag){
+          p.drag = true
+          cancelTap()
+        }
       }
     }
   }
@@ -418,6 +430,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
         right.t = e.timeStamp
         right.sx=right.x;right.sy=right.y
         right.travel=right.effect=0
+        right.panned=right.practicing=false
         right.afterPinch=true
         right.skill=right.pair=null
         press(right)

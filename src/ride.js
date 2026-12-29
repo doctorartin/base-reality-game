@@ -453,13 +453,13 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
     doorway?.close()
     doorway=boarding=null
   }
-  let accumulator=0
+  let accumulator=0,groundSpeed=0
   function reset(){
     shut();roadUsers.reset();port.reset()
     for(const m of patrolCars)remove(m)
     outside.malmo?.items?.recall?.()
     outside.malmo?.items?.reset()
-    shell.reset();accumulator=impactView=offenceTime=rubTime=rubSound=0
+    shell.reset();accumulator=groundSpeed=impactView=offenceTime=rubTime=rubSound=0
     foot=braced=support=0;portal=null
     glass.reset()
     for(const stop of stops)if(stop.down){
@@ -826,19 +826,28 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
       if(!solid(u,w,r))continue
       // Refine both ends of a continuous solid arc. A fixed direction
       // grid makes a long slanted wall feel like a row of little steps.
-      const sample=f=>solid(u+.39*cos(f),w+.39*sin(f),r)
+      let reach=.39
+      const sample=f=>solid(u+reach*cos(f),w+reach*sin(f),r)
       const sector=PI/4
-      let nx=0,nz=0,first,last,enter,leave,changes=0
-      for(let j=0;j<=8;j++){
-        const f=j*sector,inside=j===8?first:sample(f)
-        if(!j)first=inside
-        else if(inside!==last){
-          changes++
-          if(inside)enter=f-sector
-          else leave=f-sector
+      let nx,nz,first,last,enter,leave,changes
+      // In an alley the far wall can enter the fan too. Two separate
+      // arcs can cancel or point along the street. Resolve the nearer
+      // face with a smaller probe only when the first fan is ambiguous.
+      for(let pass=0;pass<2;pass++){
+        nx=nz=changes=0
+        for(let j=0;j<=8;j++){
+          const f=j*sector,inside=j===8?first:sample(f)
+          if(!j)first=inside
+          else if(inside!==last){
+            changes++
+            if(inside)enter=f-sector
+            else leave=f-sector
+          }
+          if(inside&&j<8){nx+=cos(f);nz+=sin(f)}
+          last=inside
         }
-        if(inside&&j<8){nx+=cos(f);nz+=sin(f)}
-        last=inside
+        if(changes===2)break
+        reach=.09
       }
       if(changes===2){
         const edge=(start,state)=>{
@@ -898,8 +907,8 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
     const point=facadePoint(m,hit,q)
     if(!point)return
     const {x,z}=point,{nx:dx,nz:dz}=q,asset=m.place
-    // Both components come from the pre-response velocity of the car
-    // relative to this fixed solid. Recoil has already changed m.vx/vz.
+    // Both components come from the pre-response velocity relative to
+    // the wall. A successful Roadster escape resets the whole chassis.
     const event={x,y:ground(m,x,z)+1.15,z,dx,dz,speed:hypot(closing,tangent),closing,car:m,asset}
     if(outside.buildingImpact(event))reportCollision(m,event)
   }
@@ -986,14 +995,23 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
     const motion=approach(m,other||unit,q)
     const {closing,tangent}=motion
     const controlled=m===v&&mode==='driving'
-    const wall=controlled&&m.tune&&rigid&&hit&&!other&&!unit&&!openFrame(m)&&!m.tumble&&!m.inverted&&!m.wrecked
-    // Yielding props and people have already cleared in collision().
-    // Make the last-resort flight decision before transferring momentum.
-    if(v?.tesla&&mode==='driving'&&(controlled||other===v)){
-      if(v.stunt)return
-      if(rigid&&!m.bike&&!other?.bike&&(!wall||!wallGlide(motion))&&seriousImpact(motion)&&boost(v.steering||1,closing))
-        return {boosted:true}
-    }
+    const wall=controlled&&(m.tune||m.tesla)&&rigid&&hit&&!other&&!unit&&!openFrame(m)&&!m.tumble&&!m.inverted&&!m.wrecked
+    const roadster=v?.tesla&&mode==='driving'&&(controlled||other===v)
+    if(roadster&&v.stunt)return
+    const fresh=(!m.contactTime||pair&&m.lastPeer!==peer)&&!m.tumble
+    const square=!wallGlide(motion)
+    // Let the wall take the strike even if the car can immediately
+    // escape. A serious bumper hit within ~15° can break a local bay.
+    // Keep the tighter square-stop angle for a rocket recovery.
+    const bumper=roadster&&seriousImpact(motion)&&abs(cos(v.angle)*q.nx-sin(v.angle)*q.nz)>.8
+    // A prior car contact can still be cooling down when the bumper
+    // strikes a different surface. Keep the shared offence cooldown.
+    const newSurface=fresh||wall&&bumper&&m.lastPeer
+    if(newSurface&&!other&&hit&&!m.bike&&!unit&&
+       (m.tesla?bumper&&abs(tangent)<=closing*.28:square&&closing>=4.5))
+      buildingImpact(m,hit,q,closing,tangent)
+    if(bumper&&rigid&&!m.bike&&!other?.bike&&(wall?square:abs(tangent)<=closing)&&boost(v.steering||1,closing))
+      return {boosted:true}
     const into=m.vx*q.nx+m.vz*q.nz
     const force=wall?wallImpact(m,q,motion):resolveImpact(m,peer,q,rigid,motion)
     if(!force)return
@@ -1017,11 +1035,8 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
       else if(other&&other===v)scrape(other,{...q,nx:-q.nx,nz:-q.nz},tangent)
       return force
     }
-    const fresh=(!m.contactTime||pair&&m.lastPeer!==peer)&&!m.tumble
     const hard=total||closing>=3.2
     if(fresh&&hard&&controlled&&unit&&!patrol)unit.impact?.(closing)
-    if(fresh&&!other&&hit&&!m.bike&&!unit&&!wallGlide(motion)&&closing>=4.5)
-      buildingImpact(m,hit,q,closing,tangent)
     if(fresh&&closing>.72){
       if(hard)stats.impacts++
       sound.play(hard?'crash':'metal',m,min(1,.17+closing*.037),max(.71,1.19-closing*.014))
@@ -1657,15 +1672,22 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
       foldStop(stop,min(1,stop.time/.47))
       if(stop.time>=.47)refreshShadow()
     }
+    // Sample the path after contact resolution, including motion driven
+    // by a booster or spin. Use simulated time even on sub-step frames.
+    let travelled=0
     for(let i=0;i<n;i++){
       let fastest=0
       for(const m of fleet)if(m.vx||m.vz)fastest=max(fastest,abs(m.vx),abs(m.vz))
       const pieces=min(5,1+Math.floor(fastest/24))
       for(let j=0;j<pieces;j++){
-        if(mode==='driving')step(h/pieces,clamp(steer),clamp(throttle))
+        const car=mode==='driving'?v:null,x=car?.x,z=car?.z
+        if(car)step(h/pieces,clamp(steer),clamp(throttle))
         secondary(h/pieces)
+        if(car)travelled+=hypot(car.x-x,car.z-z)
       }
     }
+    if(mode!=='driving')groundSpeed=0
+    else if(n)groundSpeed=travelled/(n*h)
     if(mode==='diving'){
       elapsed+=dt
       const t=min(1,elapsed/.91),k=min(1,t*1.64)
@@ -1939,6 +1961,7 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
     get bus(){return !!v?.bus},get foot(){return foot},get planted(){return support},
     get active(){return mode!=='foot'},get driving(){return mode==='driving'},
     get speed(){return v?hypot(v.vx,v.vz):0},
+    get groundSpeed(){return groundSpeed},
     get impact(){return impactView},
     get coasting(){return !!(v?.tumble||v?.totaled||v?.inverted||v?.stunt||v?.spinout)},
     get level(){return mode==='water'?v.lift:v?.alt||0},get phase(){return mode},get riderFall(){return mode==='tumble'?elapsed/1.32:null},get bike(){return v?.bike},get blend(){return blend},

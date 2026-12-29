@@ -2,6 +2,7 @@
 // existing collision. Everything else can still lose its outer surface.
 // No builder, location or specific weapon needs to provide a mesh list.
 import {Group,Vector3,Raycaster} from 'three'
+import {hardImpactSpeed} from '../impact.js'
 import {blastRadius,roofHeight,struckStoreys} from './slab-breaks.js'
 import {viewPlan,shellView} from './shell-view.js'
 import {contains,edges,facade} from './facade.js'
@@ -413,6 +414,7 @@ export function contacts(outside,player,cuts,active,bank,compute,assetAt,refresh
     if(best)return effect(best,'puff',{splash:1-.63*(best.distance/2.45)**2})
   }
   function vehicle({x,y,z,dx,dz,asset,car,closing}){
+    if(!(closing>=hardImpactSpeed))return
     direction.set(dx,0,dz).normalize()
     origin.set(x,y,z).addScaledVector(direction,-1.15)
     const h=trace(origin,direction,4.27)

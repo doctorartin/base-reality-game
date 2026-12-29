@@ -32,14 +32,20 @@ export function radar(map,player,people){
   }
   for(const s of streets)if(s.loaded&&s.corners?.length>2&&(!remote||s.city===local.city))region([s.corners],true)
  }
- function update(now,yaw,driving,markers,speed=0,response){
+ function clear(){hazard=null;arc.style.opacity=0}
+ function bearing(now,camera){
+  if(!hazard)return
+  if(now>=hazard.until)return clear()
+  // Project against the actual horizontal camera axes. The chase camera
+  // can turn independently of both the car and the requested orbit yaw.
+  const dx=hazard.x-player.x,dz=hazard.z-player.z,e=camera.matrixWorld.elements
+  arc.style.transform='rotate('+Math.atan2(dx*e[0]+dz*e[2],dx*e[2]-dz*e[0])+'rad)'
+  arc.style.opacity=Math.min(1,(hazard.until-now)/490)
+ }
+ function update(now,camera,driving,markers,speed=0,response,indoors=false){
+  bearing(now,camera)
+  if(indoors)return
   const {x,z,angle}=player
-  if(hazard){
-   const dx=hazard.x-x,dz=hazard.z-z
-   arc.style.transform='rotate('+Math.atan2(dx*Math.cos(yaw)-dz*Math.sin(yaw),-dx*Math.sin(yaw)-dz*Math.cos(yaw))+'rad)'
-   arc.style.opacity=Math.max(0,Math.min(1,(hazard.until-now)/500))
-   if(now>=hazard.until)hazard=null
-  }
   if(now-at<66)return
   const dt=now-at
   at=now
@@ -74,5 +80,5 @@ export function radar(map,player,people){
   ctx.lineWidth=7;ctx.strokeStyle='#082c42';ctx.stroke()
   ctx.fillStyle='#1da0ff';ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='#fff';ctx.stroke()
  }
- return {update,warn(p){hazard={x:p.x,z:p.z,until:performance.now()+1120}}}
+ return {update,clear,warn(p){hazard={x:p.x,z:p.z,until:performance.now()+1230}}}
 }

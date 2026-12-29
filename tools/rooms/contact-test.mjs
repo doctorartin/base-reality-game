@@ -77,9 +77,11 @@ function world(){
   assert(a.pulse(V(0,0,1))?.glass)
   assert(scene.getObjectByName('Rooms · fragments').count<=24)
   reset()
-  const c=a.vehicle({x:0,z:0,y:1.15,dx:0,dz:-1})
+  const hit={x:0,z:0,y:1.15,dx:0,dz:-1}
+  assert(!a.vehicle(hit)&&!a.vehicle({...hit,closing:4}),'unmeasured and parking contacts leave the pane intact')
+  const c=a.vehicle({...hit,closing:12})
   assert(c?.glass&&c.broken&&!c.open)
-  assert(!a.vehicle({x:0,z:5,y:1.15,dx:0,dz:-1}))
+  assert(!a.vehicle({...hit,z:5,closing:12}))
   cuts.dispose()
   console.log('PASS glass boundaries, upper-storey marks, ranged inputs, closed backs, car, fragments, revisit and Reset')
 }
@@ -185,7 +187,7 @@ function wide(kind,speed=11,offset=0){
   return {limit,u:d.u,rim:d.rim}
 }
 {
-  const pulse=wide('puff'),car=wide('car'),slow=wide('car',4),offset=wide('car',11,-.52)
+  const pulse=wide('puff'),car=wide('car'),slow=wide('car',9),offset=wide('car',11,-.52)
   assert(pulse.rim.length>=12)
   const radii=pulse.rim.filter(q=>q[1]>.025).map(([u,v])=>Math.hypot(u-pulse.u,v-1.16))
   assert(Math.min(...radii)>1.48&&Math.max(...radii)<2.16)

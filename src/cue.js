@@ -1,5 +1,4 @@
 import { controlsUsed, event, journey } from './community.js'
-import { pedalPosition } from './drive-feel.js'
 import { speedRuler } from './drive-ruler.js'
 import { drivingSticks } from './drive-sticks.js'
 import { lessons } from './teaching.js'
@@ -56,7 +55,7 @@ export function restore(){
 }
 export function frame(dt,context) {
   const touch=controlsUsed.touch
-  const {drive,zoom,aim,ready,gesture}=context
+  const {drive,car,armed,zoom,aim,ready,gesture}=context
   const {left,right,held,first,wheel}=gesture
   if(walkHint.hidden!==!!(walked||touch||drive))walkHint.hidden=walked||touch||drive
   const mode=drive?(wheel||left?.throttleOnly?'split':'drive'):'walk'
@@ -68,20 +67,16 @@ export function frame(dt,context) {
   // A removed weapon or a car transition must not advertise a stale action.
   if(cues[3].hidden===aim)cues[3].hidden=!aim
   if(cues[2].hidden===zoom)cues[2].hidden=!zoom
-  let flags=coach.tick(dt,{drive,touch,ready,held,left:left?.moved,right:!!right,pinching:context.pinching,first,zoom,aim})
-  const car=context.car
+  let flags=coach.tick(dt,{drive,steerable:!!car,armed,touch,ready,held,left,right,pinching:context.pinching,first,zoom,aim})
   const road=drive&&touch&&ready&&car?.tune
-  const demand=road&&left&&car.pedalHeld?pedalPosition(left.sy-left.y,road.pedalReach):0
   if(drive&&touch){
-    // Keep the delayed steering invitation and allow either real thumb
-    // immediately, even after the 120-second guide has retired.
-    if(!coach.progress.steer&&!wheel&&!right&&!coach.turnReady)flags&=~2
+    // Keep real inputs visible even after practice. Rail has no steering.
     if(left)flags|=1
-    if(right)flags|=2
+    if(right&&car)flags|=2
   }
   if(touch)pads.show(gesture,mode,coach.preview,car?.tune?.pedalReach)
   else if(visible>0)pads.reset()
-  dial.draw(road?left:null,car,demand,!!(road&&(flags&1)))
+  dial.draw(road?left:null,car,!!(road&&(flags&1)))
   if(flags!==visible){
     visible=flags
     for(let i=0;i<cues.length;i++)cues[i].classList.toggle('shown',!!(flags&(1<<i)))

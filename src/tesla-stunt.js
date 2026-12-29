@@ -1,11 +1,11 @@
 // The Roadster lifts clear before translating. Plan without modifying the
 // chassis so a trapped car still reaches the ordinary impact solver at speed.
 import {startMotion} from './chassis.js'
+import {hardImpactSpeed as minImpact} from './impact.js'
 const {abs,cos,sin,PI,min,max,sign,hypot}=Math
 const ease=t=>t*t*(3-2*t)
 const duration=1.86
 const stride=.25
-const minImpact=9
 // Use the closing component, never the speedometer reading. Crossing a
 // wall obliquely needs more energy than striking it square-on.
 export const seriousImpact=({kind,closing})=>

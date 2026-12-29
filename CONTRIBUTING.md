@@ -1,10 +1,12 @@
 # Contribute to Base Reality
 
-[Play](https://playbasereality.com/) · [V57 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+[Play](https://playbasereality.com/) · [V58 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
 
 For changes to feedback, respawning or activity reports, run `npm run test:insights`. Use a local test database and synthetic messages and visits. Check that declining detailed reporting still allows play and that two browsers on the same network can make independent choices. Keep real messages, player activity and account settings out of issues and commits.
 
-For driving or pursuit changes run `npm run test:handling`, `npm run test:response` and `npm run test:play`. Check armed boarding, shallow wall scrapes, offscreen reinforcement arrivals and loss of sight in both cities.
+For driving or pursuit changes run `npm run test:handling`, `npm run test:response` and `npm run test:play`. Check armed boarding and offscreen reinforcement arrivals in both cities. Compare a shallow scrape with a direct wall impact at low and high speed. Measure speed against distance travelled. Check the escape meter with an officer facing the player, facing away at the same distance and behind cover. Reacquiring sight must interrupt the countdown. Staying hidden should clear one star at a time.
+
+On touch screens, try turning and firing while running. Confirm the four corners follow the selected target and one tap fires once. Check that camera, first-weapon and steering hints each need two cumulative seconds of active input. Test one-thumb steering after releasing the right stick. Walk and drive behind foliage and past walls to check camera clearance and smooth recovery.
 
 For pickup changes run `VERIFY_OPENING=1 node tools/verify-game.mjs` and `node tools/verify-gear.mjs`. Check the camera handoff between a pedestrian and a wallet, plus automatic collection with empty and full slots.
 

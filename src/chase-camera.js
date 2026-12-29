@@ -7,13 +7,20 @@ const {abs,min,max,sin,cos,hypot,exp,atan2}=Math
 export function boomRange(x,y,z,s,c,slope,range,boxes,vehicle){
   const u=1/(s||1e-8),w=1/(c||1e-8)
   for(const b of boxes){
-    if(b.broken||b.channel||b.vehicle===vehicle||(b.floor||0)+b.h<y-.13)continue
+    if(b.broken||b.channel||vehicle&&b.vehicle===vehicle)continue
     const dx=b.x-x,dz=b.z-z,a=b.w*.5+.2,d=b.d*.5+.2
     if(abs(dx)>range+a||abs(dz)>range+d)continue
     const left=(dx-a)*u,right=(dx+a)*u,near=(dz-d)*w,far=(dz+d)*w
-    const t=max(0,min(left,right),min(near,far))
-    if(t>=range||t>min(max(left,right),max(near,far))||(b.floor||0)+b.h<y+slope*t-.13)continue
-    range=max(.08,t-.08)
+    let t=max(0,min(left,right),min(near,far))
+    const end=min(range,max(left,right),max(near,far))
+    if(t>=range||t>end)continue
+    // A rising boom can enter a suspended obstruction from below, and a
+    // lowered one can hit a low barrier after clearing its front edge.
+    const bottom=(b.floor??0)-.13,top=(b.floor??0)+(b.h??Infinity)+.13
+    if(slope>0)t=max(t,(bottom-y)/slope)
+    if(slope<0)t=max(t,(top-y)/slope)
+    if(t>end||y+slope*t<bottom-1e-6||y+slope*t>top+1e-6)continue
+    range=max(.001,t-.08)
   }
   return range
 }
@@ -63,36 +70,40 @@ export function chase(){
     }
     side+=(shift-side)*(1-exp(-dt*(shift?14:4.7)))
     const swivel=atan2(side,range),sn=sin(angle+swivel),cs=cos(angle+swivel)
-    const clearance=(endY)=>{
-      const slope=(endY-origin)/range
-      let length=car.boat?range:boomRange(x,origin,z,sn,cs,slope,range,boxes,car)
+    const clearance=(endY,span=range)=>{
+      const slope=(endY-origin)/max(.001,span)
+      let length=car.boat?span:boomRange(x,origin,z,sn,cs,slope,span,boxes,car)
       if(!water){
         probe.set(x+sn*length,origin+slope*length,z+cs*length)
-        mesh.protect(x,origin,z,probe)
-        nav?.protect(x,origin,z,probe)
+        mesh.protect(x,origin,z,probe,stock?.83:undefined)
+        nav?.protect(x,origin,z,probe,null,.83)
         length=min(length,hypot(probe.x-x,probe.z-z))
       }
       return length
     }
-    let clear=clearance(height)
+    let clear=clearance(height),checkedHeight=height
     // Try looking over a sign or low wall before pulling in tight. Filter
     // the return. A tall obstruction still shortens the boom immediately.
+    over*=exp(-dt*6.8)
     if(!water&&clear<range-.2){
       const high=clearance(height+1.35)
-      if(high>clear+1){clear=high;over=1.35}
-    }else over*=exp(-dt*5.2)
-    if(clear>arm)arm+=(clear-arm)*(1-exp(-dt*5.8))
+      if(high>clear+1){clear=high;over=1.35;checkedHeight+=over}
+    }
+    if(clear>arm+.002)arm+=(clear-arm)*(1-exp(-dt*8))
     else arm=clear
     let rise=height+over+max(0,(ride.bus?11:3.7)-arm)*.39
-    if(!water&&(arm<range-.2||over>.05)){
-      // The final lifted angle differs from the original sweep. Check
-      // this actual endpoint too, including when leaving a tight corner.
-      probe.set(x+sn*arm,rise,z+cs*arm)
-      mesh.protect(x,origin,z,probe)
-      nav?.protect(x,origin,z,probe)
-      if(hypot(probe.x-x,probe.z-z)<arm-.001){
-        arm=hypot(probe.x-x,probe.z-z);rise=probe.y
+    if(!water&&(arm<range-.001||over>.001)){
+      // When pushed over the rear axle, keep the roof smaller than a
+      // portrait viewport even with the look stick pitching down the lens.
+      if(!ride.bike){
+        const rear=max(0,arm-(car.length||4.5)*.5)
+        const roof=floor+flight+(car.height||car.wall?.h||1.7)
+        rise=max(rise,roof+1.48*(car.width||1.93)-.58*rear*rear)
       }
+      // Sweep the actual lifted angle, including boxes. If a ceiling
+      // blocks the lift, preserve the clear segment under it instead of
+      // driving the camera down into the vehicle's roof.
+      if(clearance(rise,arm)<arm-.001)rise=origin+(checkedHeight-origin)*arm/range
     }
     cam.driveYaw=swivel*k
     cam.x+=(x+sn*arm-cam.x)*k
@@ -156,7 +167,7 @@ export function streetRig(){
       camera.rotation.y=yaw+turn
     }
     const reach=length(pos)
-    arm=reach<=arm?reach:arm+(reach-arm)*(1-exp(-dt*8))
+    arm=reach<=arm?reach:arm+(reach-arm)*(1-exp(-dt*10))
     if(arm<reach-.002){
       const k=arm/reach
       pos.set(x+(pos.x-x)*k,origin+(pos.y-origin)*k,z+(pos.z-z)*k)
