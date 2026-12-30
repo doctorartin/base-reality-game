@@ -2,7 +2,7 @@
 
 [Play](https://playbasereality.com/) · [V60 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
 
-For V60 replay changes, use synthetic data in a local test database. Run `npm run test:replay` with Python, Playwright and Chromium available. For the in-game path, run `python3 -B tools/replay/entry-test.py --decline --owner` after the build. Verify a fresh decline, a separate opt-in and deletion. Test recovery after a missing chunk. Keep private samples and deletion receipts out of commits. Public clones do not grant access to the hosted owner viewer.
+For V60 replay changes, use synthetic data in a local test database. Run `npm run test:replay` with Python, Playwright and Chromium available. For the in-game path, build a local preview with `BR_CREATOR_PREVIEW=1 npm run build`, then run `python3 -B tools/replay/entry-test.py --decline --owner`. The test uses an isolated site and a fixture owner. A normal production bundle keeps the invitation off on local test domains. Run `npm run build` again for the standard build. Verify a fresh decline, a separate opt-in and deletion. Test recovery after a missing chunk. Keep private samples and deletion receipts out of commits. Public clones do not grant access to the hosted owner viewer.
 
 For changes to feedback, respawning or activity reports, run `npm run test:insights`. Use a local test database and synthetic messages and visits. Check that declining detailed reporting still allows play and that two browsers on the same network can make independent choices. Keep real messages, player activity and account settings out of issues and commits.
 
