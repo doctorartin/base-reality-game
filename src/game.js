@@ -13,7 +13,8 @@ import {challenges} from './play/challenges.js'
 import {bindStudio,openStudio,identify,afterStart,openedPreview,failedToPreview,studioOpen,canBuildInterior} from './creator/studio.js'
 import {sharedMap} from './creator/runtime.js'
 import {draftViews,inspectionTools} from './creator/views.js'
-import {requested,classic,pack} from './creator/store.js'
+import {requested,classic,pack,draftId} from './creator/store.js'
+import {previewName} from './creator/build-path.js'
 import {fieldPose} from './central/field-motion.js'
 import {crowdPass} from './central/crowd-pass.js'
 import {travellerPose} from './central/avatar.js'
@@ -1497,6 +1498,7 @@ async function start() {
   })
   hints.connect(input)
   guardNavigation(el('globe'),input)
+  guardNavigation(el('buildMode'),input)
   guardNavigation(interiorButton,input,()=>interiorDoor)
   // Embedded WebKit can invoke selection or the system callout on
   // gameplay. Leave map navigation, editable fields and dialogs alone.
@@ -1885,7 +1887,7 @@ async function start() {
     notify('')
   }
   reset()
-  bindStudio(release,playMap({vendors,games,activity,created,visitGame}))
+  bindStudio(release,playMap({vendors,games,activity,created,visitGame}),privatePlan)
   if(!classic)el('globe').setAttribute('aria-controls','creatorMap')
   el('reset').onclick = ()=>{track('reset');reset();if(created.primary)arriveBuild(created.primary);observer.spawn(cityKey())}
   el('loadPhase').textContent='Connecting shared streets…'
@@ -2055,21 +2057,37 @@ async function start() {
   window.onblur = release
   document.addEventListener('visibilitychange', release)
   window.addEventListener('resize', release)
-  el('globe').onclick = () => {
-    if (!hp || paused() || inside || input.pinching) return
+  const openPlayerMap = build => {
+    if (!hp || paused() || input.pinching) return
+    if(draftId)return openStudio()
+    if(inside)return
     if(rail?.active)return notify('Leave the train to open Map',1350)
     release()
     if(!classic)visit.add('atlas_opened')
-    if(created.remote){
+    if(build&&!classic)openStudio({mode:'resume'})
+    else if(created.remote){
       const {site,place}=created.current
-      openStudio(place.draft||place.study?{ll:site.mark,existing:{selection:site.selection,name:place.name}}:{})
+      openStudio(place.study?{ll:site.mark,existing:{selection:site.selection,name:place.name}}:{})
     }
     else if(!classic)openStudio({city:stockActive?'stockholm':'malmo'})
     else {track('map');map.open(player.x, player.z, true)}
     event('map')
     health.discover('map')
   }
-  if(location.hash?.startsWith('#return/'))map.open(player.x,player.z,true)
+  el('globe').onclick=()=>openPlayerMap(false)
+  el('buildMode').onclick=()=>openPlayerMap(true)
+  el('buildMode').hidden=classic||!!draftId
+  if(draftId){
+    const mapButton=el('globe'),help=el('guideMap').querySelector('span')
+    mapButton.setAttribute('aria-label','Preview map')
+    mapButton.setAttribute('aria-controls','previewMap')
+    mapButton.title='Preview map'
+    el('knockoutShare').lastChild.textContent='Send the game to a friend'
+    help.firstChild.textContent='Preview map'
+    help.querySelector('small').textContent='Spawn in your area or return to the game'
+    el('knockoutCity').lastChild.textContent='Choose where to respawn'
+  }
+  if(!draftId&&location.hash?.startsWith('#return/'))map.open(player.x,player.z,true)
   const useDistricts=corridors.length>0&&streets.some(r=>r.cityReach)&&!corridors.some(r=>r.catalog)
   let lastEdge
   function nearbyExpansion(x,z){
@@ -2153,7 +2171,8 @@ async function start() {
     release()
     sharingLoop.describe()
     showControls(controlsUsed.touch)
-    el('guideMap').hidden=inside
+    el('guideMap').hidden=inside&&!draftId
+    if(draftId)el('guideMoment').textContent='Share the game · Your draft stays private'
     guide.showModal()
     track.review?.()
     guide.scrollTop=0
@@ -2206,6 +2225,37 @@ async function start() {
     if(hug||!ranged(balance.equipped))release()
   }
   const kit=interiorKit(editor,preview)
+  function privatePlan(){
+    const plan=created.previewPlan()
+    if(!plan)return
+    const here=inside&&!plan.room?returnPose:player
+    return {...plan,place:created.primary.place,
+      here:here&&(plan.room?inside:plan.parts.some(p=>p.site.kind==='area')||created.current?.place?.draft)?
+        [here.x,here.z]:null,
+      free(x,z){
+        if(plan.room)return !inside||!boxes.some(b=>Math.abs(x-b.x)<b.w/2+.34&&Math.abs(z-b.z)<b.d/2+.34)
+        const site=created.primary.site
+        if(site.kind==='infill'&&!(stockActive?north?.safe(x,z,0):malmo?.nav.safe(x,z,0)))return false
+        if(outside.people.some(m=>Math.hypot(m.x-x,m.z-z)<.85))return false
+        for(const v of outside.fleet){
+          if(v.retired||!Number.isFinite(v.x+v.z))continue
+          const a=v.angle||0,c=Math.cos(a),s=Math.sin(a),dx=x-v.x,dz=z-v.z
+          if(Math.abs(dx*c-dz*s)<(v.bus?6.6:2.9)&&Math.abs(dx*s+dz*c)<(v.bus?1.9:1.55))return false
+        }
+        return true
+      },
+      spawn(x,z,m){
+        // Use the normal respawn cleanup for a vehicle, knockout, room or
+        // rooftop. Cancellation never touches the player or the draft.
+        reset()
+        if(plan.room)arriveBuild(created.primary)
+        else {displayYaw=yaw=m.startYaw;pitch=.118}
+        Object.assign(player,{x,z,level:0,angle:yaw+Math.PI,pace:0})
+        created.tick(0,inside);map.invalidate();hud()
+        observer.spawn(cityKey())
+        return true
+      }}
+  }
   function arriveBuild(res){
     const site=res.site
     if(site.city==='stockholm'&&!stockActive)throw Error('Stockholm did not load. Reload to try this street.')
@@ -2802,7 +2852,7 @@ async function start() {
       created.added?created.current.distance(x,z,displayYaw):stockActive?edgeDistance(x-S,z-S):malmoEdge(x,z)
     limitNotice.hidden=!!(inside||!hp||player.swimming||seat.active||d>(vehicle.active?24:11)||d<-.01||!vehicle.active&&!created.added&&created.nearMouth(x,z))
     if(limitNotice.hidden)return
-    const city=created.remote?created.current.pkg.name:stockActive?'Stockholm':'Malmö'
+    const city=created.remote?(draftId?previewName(created.current.place):created.current.pkg.name):stockActive?'Stockholm':'Malmö'
     const distance=Math.max(0,Math.floor(vehicle.occupied?(vehicle.occupied.place?gap:vehicleMargin(vehicle.occupied)):d-.28))
     const msg=city+' · '+(distance>0?'Play area ends in '+distance+' m':'Edge of the play area')
     if(limitNotice.lastElementChild.textContent!==msg)limitNotice.lastElementChild.textContent=msg
@@ -3361,10 +3411,10 @@ async function start() {
     hint=actionLabel(hint,controlsUsed.touch)
     if(el('hint').textContent!==hint)el('hint').textContent=hint
     el('hint').hidden=!hint
-    el('globe').hidden = inside
+    el('globe').hidden = inside&&!draftId
     showLimit(x,z)
     const edge=nearbyExpansion(x,z)
-    const offer = ground && (!doorway||unbuilt) && !inside && hp && !seat.active && !player.swimming && !chasing && (edge||(!installed&&atQuayEdge(x, z)))
+    const offer = !draftId && ground && (!doorway||unbuilt) && !inside && hp && !seat.active && !player.swimming && !chasing && (edge||(!installed&&atQuayEdge(x, z)))
     if(offer){
       const title=el('edgeOffer').firstElementChild, name=edge?.label||'Börshuset Quay A'
       const action=el('edgeBuild')
@@ -3374,11 +3424,11 @@ async function start() {
     }
     el('edgeOffer').hidden = !offer
     if(useDistricts&&unbuilt)el('here').textContent='Build this part of the map'
-    el('here').hidden = !!doorway || vehicle.active || offer || !unbuilt || inside || !hp
+    el('here').hidden = !!draftId || !!doorway || vehicle.active || offer || !unbuilt || inside || !hp
     const atBuild=!!installed && !inside && inQuay(x,z)
     const surface=!inside&&installedStreet(x,z)
     const sharedHere=created.current?.place
-    const label = rail?.active?'Malmö C · Train':sharedHere?.name || (stockActive?north.city.map.street(x-S,z-S,player.level):surface?surface.label:atBuild?'Börshuset quay':inside
+    const label = rail?.active?'Malmö C · Train':sharedHere?.draft?previewName(sharedHere):sharedHere?.name || (stockActive?north.city.map.street(x-S,z-S,player.level):surface?surface.label:atBuild?'Börshuset quay':inside
       ? editing.label
       : unbuilt
         ? 'Malmö'
@@ -3397,7 +3447,7 @@ async function start() {
       title.classList.add('arrive')
       author.textContent = sharedHere?sharedHere.by:stockActive?'':surface?(contributor?.handle?'@'+contributor.handle:surface.by?'@'+surface.by:''):atBuild ? (installed.contributorDisplayName?'@'+installed.contributorDisplayName:'') : inside || unbuilt || !onBlock(x,z) ? '' : credit(inJunction(x, z) ? junction : station)
     }
-    const caption = sharedHere?(sharedHere.draft?'Private preview':'Shared place')+(sharedHere.detail==='approximate'?' · Approximate layout':''):stockActive?'Stockholm':contributor?(contributor.status==='verified'?'Verified area':'Community · Unverified'):surface?(surface.bundled?'Snapperupsgatan':surface.catalog?'Street fixture':surface.world?surface.city:surface.shellScope||surface.cityReach?'Local area':'Surface test'):atBuild ? 'Quay A · Test' : inside ? 'Private preview' : unbuilt ? map.nearest : !onBlock(x,z)&&!stationGround(x,z)?'Malmö':'Malmö Central'
+    const caption = sharedHere?.draft?'Private preview':sharedHere?'Shared place'+(sharedHere.detail==='approximate'?' · Approximate layout':''):stockActive?'Stockholm':contributor?(contributor.status==='verified'?'Verified area':'Community · Unverified'):surface?(surface.bundled?'Snapperupsgatan':surface.catalog?'Street fixture':surface.world?surface.city:surface.shellScope||surface.cityReach?'Local area':'Surface test'):atBuild ? 'Quay A · Test' : inside ? 'Private preview' : unbuilt ? map.nearest : !onBlock(x,z)&&!stationGround(x,z)?'Malmö':'Malmö Central'
     if (el('city').textContent !== caption) el('city').textContent = caption
   }
   let last = performance.now(),
@@ -3525,7 +3575,7 @@ async function start() {
       arriveBuild(destination)
       openedPreview(destination.draft)
       if(destination.draft?.repairs?.length)notify('Join fixed and checked · Review before publishing',4200)
-      else if(destination.pkg.detail==='approximate')notify('Approximate layout · '+destination.place.by,3200)
+      else if(!draftId&&destination.pkg.detail==='approximate')notify('Approximate layout · '+destination.place.by,3200)
     }catch(error){failedToPreview(error);notify(error.message,6200)}
   }else if(destination?.error){failedToPreview(destination.error);notify(destination.error.message,5800)}
   if(!destination?.pkg?.street)created.refresh()
@@ -4172,12 +4222,13 @@ start().catch((e) => {
 
 // A second thumb can release over a button without Chrome emitting a click.
 // Treat a stationary, uncancelled release as activation and suppress its echo.
-// The map pauses gameplay. Use one native activation for its controls. An
-// early synthetic tap on Build inside can replace the sheet before Chrome's
-// real click, causing it to expand Kit details under the same finger.
+// Map, builder dialogs and their launchers use one native activation.
+// A synthetic pointer-up click can replace the HUD before the browser
+// targets its native click. On phones that tap also focused the newly
+// exposed search field or activated a control on the next sheet.
 // Action rows already dispatch on pointerup, including second-thumb taps.
 // Calling click() here would repeat Fire (or the next action on that row).
-const fastTouchButton = 'button:not(#openStats):not(#actionHint button):not(#creatorMap button):not(#help):not(#guide button):not(#knockout button):not(#feedbackDialog button):not(#traceInvite button)'
+const fastTouchButton = 'button:not(#openStats):not(#actionHint button):not(#globe):not(#buildMode):not(#trueInterior):not(#buildBadge):not(#creatorMap button):not(#previewMap button):not(#buildPanel button):not(#help):not(#guide button):not(#knockout button):not(#feedbackDialog button):not(#traceInvite button)'
 if(!replayStage)bindFastTouch()
 function bindFastTouch(){
   const presses = new Map()

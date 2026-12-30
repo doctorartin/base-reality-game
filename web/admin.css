@@ -140,3 +140,13 @@
   .rd-run button{font-size:.85rem;padding:.65rem .45rem}
   #rdFindings li small{width:100%;margin-left:1.3rem}
 }
+
+#linkedChecks{border-top:1px solid var(--line);margin-top:1.2rem}
+#linkedChecks h3{margin:0}
+#linkedChecks h4{margin:1rem 0 .45rem}
+#linkedChecks .checkBar,#linkFunnel,#linkedChecks .table{margin-bottom:.75rem}
+#linkFunnel{max-width:48rem}
+#linkProblems article{border:1px solid var(--line);border-radius:12px;padding:.8rem;background:#10262d;margin:.45rem 0}
+#linkProblems p{margin:.22rem 0}
+#linkProblems code{color:#bcd0cb;font-size:.8rem}
+#linkedChecks [hidden]{display:none}

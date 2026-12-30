@@ -21,7 +21,13 @@ function table(host,labels,rows){
 const format=t=>Number.isFinite(t)?(t/1000).toFixed(1)+' s':'—'
 const kb=x=>Math.round(x/1000)+' kB'
 const mb=x=>Number.isFinite(x)?(x/1e6).toFixed(1)+' MB':'unknown'
-const campaign=r=>[r.source,r.campaign,r.creative].filter(Boolean).join(' / ')
+const tests=new URLSearchParams(location.search).get('builder_test')==='1'
+if(tests){
+  el('Title').textContent='My builder tests'
+  el('Audience').textContent='Back to player replays'
+  el('Audience').href='/admin#replays'
+}
+const campaign=r=>tests?'Owner test':[r.source,r.campaign,r.creative].filter(Boolean).join(' / ')
 const date=t=>new Date(t).toISOString().slice(5,19).replace('T',' ')
 const ratio=(n,d)=>d?n+' / '+d:'—'
 const value=n=>n||'—'
@@ -161,7 +167,7 @@ function show(){
     const group=list.filter(s=>s.platform===p)
     if(group.length)byDevice[p]=performanceFor(group)
   }
-  const denominator=channel||release||partial?null:platform==='unknown'?coverage.runs-coverage.mobile-coverage.desktop:
+  const denominator=tests||channel||release||partial?null:platform==='unknown'?coverage.runs-coverage.mobile-coverage.desktop:
     platform?coverage[platform]:coverage.runs
   const lost=list.filter(s=>s.lost||s.summary.gaps).length
   const storageText=mb(storage.used)+' of '+mb(storage.cap)+' reserved for replays. Database allocation '+mb(storage.dbBytes)+
@@ -175,7 +181,8 @@ function show(){
   card('Partial visits',capture.partial,lost+' with gaps · '+(list.length-capture.exit)+' without a recorded exit')
   el('Status').textContent=(partial?'Latest '+sessions.length+' only. Narrow the dates for full coverage. ':'')+
     (list.length?'UTC · '+capture.hidden+' last seen in background. An open visit may still be playing. Missing results are unknown.':'No replays for this selection. Missing evidence does not show why someone stopped.')
-  el('Coverage').textContent='Across all devices and releases in the last 7 days within these dates, '+sessions.length+
+  el('Coverage').textContent=tests?'Only your explicitly shared tests. Excluded from player journeys, campaign counts and build reports. Private scenes stay hidden.':
+    'Across all devices and releases in the last 7 days within these dates, '+sessions.length+
     ' retained permissions and '+coverage.runs+' journey starts. A recorded visit may be partial. A player may start several visits. A permission without any delivered frames or events is excluded from outcome counts.'
   el('Storage').textContent=storageText
   const picker=el('Visit')
@@ -225,7 +232,7 @@ function show(){
   const snapshot=model
   el('Save').onclick=async()=>{
     if(!await currentReport(snapshot))return
-    const summary={schema:'br-evidence-1',from:coverage.from,to:coverage.to,platform,channel,release,partial,
+    const summary={schema:'br-evidence-1',from:coverage.from,to:coverage.to,platform,channel,release,partial,...(tests?{audience:'owner_qa'}:{}),
       granted:grants.length,emptyGrants:grants.filter(s=>!s.part).length,
       allVisitDenominator:denominator,withCamera,reportedLoss:lost,byDevice,...report}
     const a=document.createElement('a')
@@ -242,7 +249,7 @@ async function load(from,to){
     let before=null,coverage,storage,release,access,until=Infinity
     do{
       const sent=performance.now()
-      const page=await read({mode:'sessions',from,to,...(before?{before}:{})},signal)
+      const page=await read({mode:'sessions',from,to,...(tests?{audience:'builder_test'}:{}),...(before?{before}:{})},signal)
       if(n!==ticket)return
       if(!before)({coverage,storage,release}=page)
       if(page.sessions.length){
@@ -259,7 +266,7 @@ async function load(from,to){
       expiry=setTimeout(()=>{if(ticket===n)discard()},until-performance.now())
       checking=setInterval(()=>{if(!document.hidden&&ticket===n)currentReport(model)},30000)
     }
-    bindChoices(el('Campaign'),'All traffic',sessions.map(campaign))
+    bindChoices(el('Campaign'),tests?'Only my tests':'All traffic',sessions.map(campaign))
     bindChoices(el('Release'),'All releases',sessions.map(s=>s.release))
     show()
   }catch{

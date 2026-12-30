@@ -1,7 +1,7 @@
 // In-game replay 1. A new schema always needs a new consent decision.
 // No arbitrary objects, strings, text nodes, DOM paths or browser events.
 import {encode,decode,seq,age,scales} from '../play-events.js'
-import {validCheck} from '../creator/check-codes.js'
+import {validCheck,linkPermission,replayStage} from '../creator/check-codes.js'
 import {validScene} from './scene-wire.js'
 
 export const version=1,maxTime=1_800_000,maxParts=48,maxFrames=240,maxEvents=960
@@ -15,6 +15,8 @@ const extra=Object.assign(Object.create(null),{
     zoom:range(0,22),scale:x=>x==='none'||scales(x)},
   label:{playable:range(0,1)},
   surface:{surface:words('wall window door slab'),source:words('hand car puff vista pop burst minigun shotgun bow brick bat crowbar other'),broken:range(0,1)},
+  // A separately permissioned extension, never part of V60's check allowlist.
+  builder:{permission:v=>v===linkPermission,step:()=>true,flow:()=>true,scope:()=>true},
   check:{step:()=>true,flow:()=>true,scope:()=>true,file:()=>true,size:()=>true,version:()=>true},
   feature:{feature:x=>features.has(x),stage:words('eligible shown attempt success failure exit'),
     reason:words('none blocked missed unavailable conflict invalid cancelled offline denied failed interrupted ended unsupported changed locked held')},
@@ -40,7 +42,7 @@ export function encodeEvent(n,t,kind,fields){
     if(!check(value))return
     row.push(value)
   }
-  if(kind==='check'&&!decodeEvent(row))return
+  if((kind==='check'||kind==='builder')&&!decodeEvent(row))return
   return row
 }
 export function decodeEvent(row){
@@ -62,6 +64,7 @@ export function decodeEvent(row){
     fields[key]=value
   }
   if(kind==='check'&&!validCheck(fields))return
+  if(kind==='builder'&&!replayStage(fields.step,fields.flow,fields.scope))return
   return {n,t,kind,...fields}
 }
 

@@ -1,7 +1,8 @@
 // One map for play, building selection, street extensions and kit handoff.
+import {previewName} from './build-path.js'
 import {density} from './city-index.js'
 import {playSymbols} from '../play/symbols.js'
-import {blockHandles,cityHandle} from './area-controls.js'
+import {blockHandles,cityHandle,cityArea} from './area-controls.js'
 import {streetTiles} from './street-tiles.js'
 import {regionalScene,regionAt,regionalMatches,exactCoordinates} from './reference.js'
 import {regionalLayer} from '../map-layers.js'
@@ -117,7 +118,7 @@ export function placeLabel(model,ll){
   if(!label)for(const [name,path] of ctx.streets||[])scan(name,path)
   return label
 }
-function country(c,earth,v){
+function country(c,earth,v,labels=true){
   c.fillStyle='#c2dfeb';c.fillRect(0,0,v.w,v.h)
   const scale=v.metres
   for(const [,a,b,path] of earth.regions){
@@ -127,6 +128,9 @@ function country(c,earth,v){
       shape(c,path.map(([u,z])=>v.project([u+shift,z],false)),'#f2f1e8','#c0cbc1',1)
     }
   }
+  // During building, the tappable city labels replace duplicate names
+  // printed on the fallback basemap. Query and small-town selection stay available.
+  if(!labels)return
   const drawn=[]
   for(const [name,x,y,rank] of earth.places){
     if(drawn.length>48||scale>16000&&rank>2.8||scale>1800&&rank>5.2)continue
@@ -211,10 +215,10 @@ function streets(c,ctx,v,frame){
 // Its boundary must never decide which tiles are requested or where a
 // player can build. Never turn a nearby installed city into a basemap.
 const raster=streetTiles()
-function fallback(c,v,{earth}){
+function fallback(c,v,{earth,building,cityLabels}){
   const {w,h}=v
   if(v.metres>=72&&earth.regions.length){
-    country(c,earth,v)
+    country(c,earth,v,!(building&&cityLabels?.length))
     return 'Natural Earth'
   }
   grid(c,v)
@@ -373,6 +377,13 @@ export function chart(canvas,model,pick){
     }else{v.x=end.x;v.y=end.y;v.scale=end.scale}
     invalidate()
   }
+  function buildOverview(smooth=true){
+    // Leave room for both Malmö and a yellow city, even on a short phone.
+    // City anchors and geography are untouched. Only the viewport changes.
+    const {h}=layout()
+    const scale=Math.min(2450,Math.max(470,245000/Math.max(110,h-105)))
+    go([12.93,56.67],scale,smooth)
+  }
   function fit(city,animate=true){
     const a=model.atlas.cities[city]
     if(!a)return go(cityCentre[city],6,animate)
@@ -403,7 +414,7 @@ export function chart(canvas,model,pick){
   }
   function invalidate(){if(!frame)frame=requestAnimationFrame(()=>paint())}
   function setMarkers(area){
-    const {w,h}=v,drawn=new Set(),occupied=[]
+    const {w,h}=v,drawn=new Set(),occupied=[],localCities=new Set()
     const put=(id,kind,ll,label,action,text='',force=false)=>{
       const [x,y]=v.project(ll),wide=kind==='label'?Math.min(112,16+text.length*3.4):21
       const labelMark=kind==='label'
@@ -414,17 +425,19 @@ export function chart(canvas,model,pick){
         const [u,s]=v.project(row.ll)
         return s>25&&s<y-28&&s>y-68&&Math.abs(u-x-shift)<wide+23
       })
-      const cy=labelMark?y+(below?17:-17):y
+      const cy=labelMark?y+(below?22:-22):y
       if(!force){
         if(!inside(x,y,w,area.h,-9)||!labelMark&&(x<wide||x>w-wide)||y<(labelMark?44:14)||y>area.h-25||
           area.left>0&&x<area.left+wide&&y>h-sheet.offsetHeight-60||x>w-65&&y>area.h-190)return false
-        if(occupied.some(([u,s,g,tag])=>Math.abs(u-x-shift)<wide+g+4&&Math.abs(s-cy)<(tag&&labelMark?41:44)))return false
+        if(occupied.some(([u,s,g,tag])=>Math.abs(u-x-shift)<wide+g+4&&
+          Math.abs(s-cy)<(tag&&labelMark?41:44)))return false
       }
       occupied.push([x+shift,cy,wide,labelMark])
       let button=buttons.get(id)
       if(!button){button=mapButton(kind);marks.append(button);buttons.set(id,button)}
       if(kind==='label'&&button.firstChild.textContent!==text)button.firstChild.textContent=text
       if(action.globalCity)button.dataset.status=action.globalCity.status
+      if(action.localDraft)button.dataset.status=action.localDraft.kit?'Started':'Private'
       if(kind==='door'){
         if(id==='door')button.setAttribute('aria-current','location')
         button.lastChild.hidden=!text
@@ -442,6 +455,36 @@ export function chart(canvas,model,pick){
       return true
     }
     if(!model.drag&&!model.busy){
+      // A saved area wins over its own yellow city suggestion. Match the
+      // verified city ID, never a translated name or a guessed distance.
+      if(model.stage==='browse'&&!model.spawn&&model.local){
+        for(const row of model.local.pins){
+          const id=(row.cityPlan||row.expectedPlan)?.cityId
+          if(id&&localCities.has(id)&&v.metres>55)continue
+          if(v.metres>=3000&&(!id||!model.cityLabels?.some(c=>c.id===id&&density(c,v.metres))))continue
+          const text=previewName(row)
+          if(put('private-'+row.id,'label',row.pin,text+(row.kit?' · Saved kit':' · Private preview'),
+            {localDraft:row},text+(row.kit?' · Kit':' · Preview'))&&id)localCities.add(id)
+        }
+      }
+      if(model.buildArea?.ring?.length){
+        const id='saved-area',box=model.buildArea
+        const [l,t,r,b]=bounds2(box.ring.map(ll=>v.project(ll)))
+        const x=(l+r)/2,y=(t+b)/2
+        if(inside(x,y,w,area.h,-9)&&x>area.left&&Math.max(b-t,r-l)>35){
+          let label=buttons.get(id)
+          if(!label){
+            label=document.createElement('output')
+            label.className='saved-area'
+            marks.append(label);buttons.set(id,label)
+          }
+          label.dataset.stage=model.stage
+          label.style.left=x+'px';label.style.top=y+'px'
+          const output=cityArea(box.area)
+          if(label.textContent!==output)label.textContent=output
+          drawn.add(id)
+        }
+      }
       if(model.stage==='city'&&model.cityStep==='preview'){
         cityHandle(area,v,model,marks,buttons,drawn,pick)
       }else if(model.stage==='build'&&model.areaPlan?.directional){
@@ -454,8 +497,10 @@ export function chart(canvas,model,pick){
         if(!model.cityLabels?.length){
           for(const [city,a] of Object.entries(model.atlas.cities))put(city,'label',a.geo[0],cityNames[city],{city},cityNames[city])
         }else for(const globalCity of model.cityLabels){
+          if(model.spawn&&!globalCity.founder)continue
           if(globalCity.status==='Unfounded'&&!density(globalCity,v.metres))continue
           const {name,country,id,ll,status}=globalCity
+          if(!globalCity.founder&&localCities.has(id))continue
           const action=globalCity.founder?'Play':globalCity.built.length?'Play or build':'Build'
           put('city-'+id,'label',ll,name+', '+country+' · '+action,{globalCity},name)
         }
@@ -473,7 +518,7 @@ export function chart(canvas,model,pick){
         }
         let plus=0
         for(const row of model.marks?.extension||[]){
-          if(plus>=5)break
+          if(model.spawn||plus>=5)break
           const c=model.atlas.cities[row.selection.city],{o,right}=c.extensions[row.selection.key]
           // Keep the tap target on the exterior, and the actual surveyed
           // mouth unchanged. Never cover another live footprint with a +.
@@ -522,7 +567,8 @@ export function chart(canvas,model,pick){
     if(get('atlasCoverage').textContent!==sourceLabel)get('atlasCoverage').textContent=sourceLabel
     const warning=unavailable||source.startsWith('Partial')||status.startsWith('Showing saved')||status.startsWith('Retrying')
     get('atlasFallback').hidden=!warning||!status
-    if(get('atlasStatus').textContent!==status)get('atlasStatus').textContent=status
+    const message=unavailable&&(model.buildArea||model.proposal||model.site)?'Street tiles unavailable':status
+    if(get('atlasStatus').textContent!==message)get('atlasStatus').textContent=message
     get('tileRetry').hidden=!failed
     const city=v.metres>55?'world':Object.keys(atlas.cities).find(k=>mDist(v.center,atlas.cities[k].geo[0])<6000)||'world'
     model.viewRegion=city
@@ -553,7 +599,20 @@ export function chart(canvas,model,pick){
       for(const site of model.proposal.sites)border(c,site.ring,v,'#ffcb264a',null,0)
       if(model.proposal.ring?.length)border(c,model.proposal.ring,v,null,'#e1a100',2.6)
     }
-    const point=model.proposal||model.cityStep==='custom'?null:model.drag||model.point
+    if(stage==='browse'&&!model.spawn&&model.local&&v.metres<55){
+      // Labels test playable first. Paint in reverse so a coincident old
+      // receipt can't turn a private preview yellow.
+      for(let i=model.local.pins.length-1;i>=0;i--){
+        const row=model.local.pins[i]
+        if(!row.ring?.length||mDist(v.center,row.pin)>2000+v.metres*Math.hypot(w,h))continue
+        border(c,row.ring,v,row.kit?'#ffcb264a':'#5ee3a966',row.kit?'#dca000':'#006547',2.4)
+      }
+    }
+    if(model.buildArea?.ring?.length){
+      const kit=stage==='downloaded'
+      border(c,model.buildArea.ring,v,kit?'#ffcb264a':'#5ee3a966',kit?'#dca000':'#006547',2.8)
+    }
+    const point=model.buildArea||model.proposal||model.cityStep==='custom'?null:model.drag||model.point
     if(point&&(!model.site?.entry&&!model.room||model.published)){
       const [x,y]=v.project(point)
       if(inside(x,y,w,h,50))locationPin(c,x,y,model.drag||stage==='pending'?'#485a55':stage==='play'?'#006a50':'#e6b000')
@@ -673,7 +732,7 @@ export function chart(canvas,model,pick){
   const resize=new ResizeObserver(()=>{if(modal.open)size()})
   resize.observe(canvas);resize.observe(sheet)
   get('tileRetry').onclick=raster.retry
-  return {mount,unmount,size,fit,showWorld,go,invalidate,frameSite,zoom,
+  return {mount,unmount,size,fit,showWorld,buildOverview,go,invalidate,frameSite,zoom,
     save:()=>[v.center,v.metres],reset:([p,m])=>go(p,m,true,false),
     get center(){return v.center},get metres(){return v.metres}}
 }

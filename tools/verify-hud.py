@@ -392,7 +392,9 @@ def verify(s):
   drag((box['x']+32,box['y']+32),-24,0)
   assert not s.at('#creatorMap[open]').count()
   s.click('#globe')
-  assert s.at('#creatorMap[open]').is_visible() and s.at('#uploadBuild').is_visible()
+  assert s.at('#creatorMap[open]').is_visible() and s.at('#modeBuild').is_visible()
+  s.click('#modeBuild')
+  assert s.at('#uploadBuild').is_visible()
   assert s.at('#atlasCredits a[href*="openstreetmap"]').is_visible()
   h.log('PASS smallest portrait, short landscape, minimap opens map')
  if 'chase' in groups:

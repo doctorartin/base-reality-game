@@ -5,12 +5,13 @@ import './test-blocks.mjs'
 import Pbf from 'pbf'
 import {pinRing,pinChoices,buildingOf,opportunities,availableMarks,visitAt} from '../../src/creator/picker.js'
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {readFileSync as file,mkdtempSync,writeFileSync,rmSync} from 'node:fs'
 import {gunzipSync as unpack} from 'node:zlib'
 import {execFileSync as run} from 'node:child_process'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {makeKit,engines,collectMap} from '../../src/creator/kit.js'
+import {makeKit,engines,collectMap,viewerSnapshot} from '../../src/creator/kit.js'
 import {siteFor} from '../../src/creator/site.js'
 import {checkPackage} from '../../src/creator/contract.js'
 import {sampleSelections} from '../../src/creator/examples.js'
@@ -25,6 +26,54 @@ const previous=globalThis.fetch
 globalThis.fetch=()=>{throw Error('offline test')}
 const cwd=mkdtempSync(join(tmpdir(),'br-kit-'))
 try{
+  // The Sites preview checks the session before the game Worker runs.
+  // Model that gate and a public guest with no browser session, offline.
+  const hash=s=>createHash('sha256').update(s).digest('hex')
+  const files={'index.html':['<html>'],'style.css':['body{}'],'game.js':['start','()'],'registry':['{}']}
+  const release={basis:{host:'restricted'},parts:{},sizes:{},hashes:{}},parts=new Map()
+  for(const [name,chunks] of Object.entries(files)){
+    const data=chunks.join('')
+    release.sizes[name]=data.length
+    release.hashes[name]=hash(data)
+    let offset=0
+    release.parts[name]=chunks.map((chunk,i)=>{
+      const digest=hash(chunk)
+      parts.set('/api/creator/bytes/'+digest+'/'+name+'/'+i,chunk)
+      return [offset,offset+=chunk.length,chunk.length,digest]
+    })
+  }
+  for(const status of [401,403]){
+    let calls=0
+    globalThis.fetch=async()=>{calls++;return new Response('private sign-in details',{status})}
+    await assert.rejects(viewerSnapshot(release),e=>e.status===status&&/another tab.*sign in.*retry/i.test(e.message)&&!e.message.includes('private sign-in details'))
+    assert.equal(calls,1)
+  }
+  const retries=[]
+  globalThis.fetch=async(path,opts)=>{retries.push(opts.cache);return new Response('<htmX>')}
+  await assert.rejects(viewerSnapshot(release),/index.html.*did not match/)
+  assert.deepEqual(retries,['default','reload'])
+  for(const host of ['restricted','public']){
+    const requests=[]
+    globalThis.fetch=async(path,opts)=>{
+      const req=new Request(new URL(path,'https://'+host+'.invalid'),opts)
+      requests.push(req)
+      if(host==='restricted'&&req.credentials!=='same-origin')return new Response(null,{status:401})
+      return new Response(parts.get(path))
+    }
+    const snapshot=await viewerSnapshot({...release,basis:{host}})
+    assert.deepEqual(requests.map(r=>r.url),[...parts.keys()].map(path=>'https://'+host+'.invalid'+path))
+    for(const req of requests){
+      assert.equal(req.credentials,'same-origin')
+      assert.equal(req.mode,'same-origin')
+      assert.equal(req.redirect,'error')
+      assert.equal(req.referrerPolicy,'no-referrer')
+      assert(!req.headers.has('authorization')&&!req.headers.has('cookie'))
+    }
+    for(const [name,chunks] of Object.entries(files))
+      assert.equal(unpack(snapshot['viewer/'+name+'.gz']).toString(),chunks.join(''))
+  }
+  globalThis.fetch=()=>{throw Error('offline test')}
+  console.log('PASS restricted preview and public guest viewer bytes, sign-in recovery and integrity failures')
   const fallback=JSON.parse(unpack(file('src/city-maps.gz')))
   const [,,,lon,lat]=fallback.NYC.row
   const area=siteFor(atlas,{kind:'area',lon,lat,size:60})
@@ -145,7 +194,7 @@ try{
     writeFileSync(join(cwd,'kit.zip'),bytes)
     run('python3',['-m','zipfile','-e','kit.zip','.'],{cwd})
     const instructions=file(join(cwd,'START.md'),'utf8')
-    assert(instructions.includes('Astra 6.3 Persistent')&&instructions.includes('22 Dec 2026 18:00'))
+    assert(instructions.includes('GPT-6.3 Astra')&&instructions.includes('22 Dec 2026 18:00'))
     assert.equal(file(join(cwd,'contract.mjs'),'utf8'),core.source)
     for(const id of ['street','interactive','interior','animation','play','work']){
       const p=id==='work'?['work.json']:['examples/'+id+'.json','examples/'+id+'.site.json']
@@ -170,7 +219,7 @@ try{
       const out=JSON.parse(file(join(cwd,'place.br.json')))
       assert.deepEqual(out,{...original,update:{id:edit.id,revision:9}})
       assert.throws(()=>checkPackage(original,JSON.parse(file(join(cwd,'site.json')))),/base revision/)
-      assert(file(join(cwd,'START.md'),'utf8').includes('Fable 5.2'))
+      assert(file(join(cwd,'START.md'),'utf8').includes('Claude Opus 5.6'))
       console.log('PASS offline portable update and alternate assistant option')
     }
     console.log('PASS',name,'standalone kit and 5 examples',bytes.length,'bytes')

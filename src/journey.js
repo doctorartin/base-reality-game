@@ -1,4 +1,4 @@
-import {connectReplay} from './replay/sharing.js'
+import {builderReview,connectReplay} from './replay/sharing.js'
 import {keepaliveFetch} from './keepalive.js'
 import {schema,limits,scales,campaign,encode,progress,mark,milestones} from './play-events.js'
 
@@ -166,6 +166,18 @@ function testingOnly(testing){
 export function startJourney({active,query,run,platform,city,previous,headers,testing}){
   if(testing?.active){
     const check=testingOnly(testing)
+    const review=builderReview(query,testing)
+    if(review){
+      // This separate, owner-authenticated exercise has no journeyLog.
+      // No normal counters, trace packets, build aliases or ad tags.
+      const track=(kind,fields)=>track.replay?.event(kind,fields)
+      Object.assign(track,{ownerReview:true,progress:progress(),changed(){},flush(){},
+        enabled:()=>!!track.replay?.enabled(),lifecycle:track})
+      const replay=connectReplay({track,run,query,testing,review,
+        headers:{...headers,'X-BR-Test':'1','X-BR-Owner-Replay':platform}})
+      bindJourney(track,replay)
+      return track
+    }
     // The test preference never opts the owner into capture. If this browser
     // has old receipts, withdrawal is still available here.
     try{if(localStorage.getItem('br.replay.erase.1'))connectReplay({run,query,headers,testing,testingOnly:true})}catch{}
@@ -190,6 +202,10 @@ export function startJourney({active,query,run,platform,city,previous,headers,te
     el('testLabel').textContent='Test mode · Your visits are excluded. Reload to check events locally.'
     el('testUndo').hidden=el('localCheck').hidden=true
   }
+  bindJourney(track,replay)
+  return track
+}
+function bindJourney(track,replay){
   const view=()=>{if(track.enabled())track('view',{ratio:Math.round(1000*innerWidth/innerHeight)})}
   if(globalThis.performance?.getEntriesByType?.('navigation')[0]?.type==='reload')track('refresh')
   addEventListener('resize',view)
@@ -214,5 +230,4 @@ export function startJourney({active,query,run,platform,city,previous,headers,te
     defer(()=>track.flush())
     replay.ready()
   }
-  return track
 }

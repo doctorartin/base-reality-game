@@ -18,8 +18,11 @@ export function report(input,{now=Date.now(),release,platform,source,examples=0}
   const ids=new Set(),bySource=new Map(),history=[],visits=[],pagesInScope=[]
   let grants=0,emptyGrants=0,skipped=0,short=0,duplicates=0,lost=0,unreadable=0
   for(const row of selected){
+    // Test pages never contribute even as prior pages or duplicate counts.
+    const ownerTest=row?.source==='owner_qa'
+    if(ownerTest!==(source==='owner_qa'))continue
     if(!row||row.v!==1||!Number.isSafeInteger(row.started)||row.started<=now-live||row.started>now||
-       typeof row.release!=='string'||!/^[a-f0-9]{12}$/.test(row.release)||!platforms(row.platform)||!campaigns(row.source)||
+       typeof row.release!=='string'||!/^[a-f0-9]{12}$/.test(row.release)||!platforms(row.platform)||(!ownerTest&&!campaigns(row.source))||
        !/^[a-f0-9]{32}$/.test(row.id)||!Number.isSafeInteger(row.part)||row.part<0||row.part>48){skipped++;continue}
     if((release&&row.release!==release)||(platform&&row.platform!==platform))continue
     const matches=!source||row.source===source
@@ -77,8 +80,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   try{
     const options={}
     for(const arg of process.argv.slice(2)){
-      const match=/^--(examples|release|platform|source)=([a-z0-9]+)$/.exec(arg)
-      if(!match)throw Error()
+      const match=/^--(examples|release|platform|source)=([a-z0-9]+|owner_qa)$/.exec(arg)
+      if(!match||(match[2]==='owner_qa'&&match[1]!=='source'))throw Error()
       options[match[1]]=match[1]==='examples'?Number(match[2]):match[2]
     }
     const buffers=[]

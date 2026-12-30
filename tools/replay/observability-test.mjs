@@ -297,6 +297,11 @@ for(const key of featureNames){
     assert.equal(fullRow[name],shortRow[name],key+' '+name)
 }
 const typed=report(runs,{source:'x',examples:3})
+const ownerFixture={...runs[0],source:'owner_qa'}
+assert.deepEqual(report([ownerFixture,...runs],{source:'x',examples:3}),typed)
+assert.deepEqual(report([ownerFixture,...runs]),report(runs))
+assert.equal(report([ownerFixture,...runs],{source:'owner_qa'}).visits,1)
+assert.equal(report(runs,{source:'owner_qa'}).visits,0)
 assert.equal(typed.rows.find(f=>f.key==='upload').waitMs,400)
 assert.equal(typed.short,0)
 assert.equal(typed.sample.length,3)

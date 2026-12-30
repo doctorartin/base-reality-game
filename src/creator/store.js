@@ -1,3 +1,5 @@
+import {drafts} from './build-saves.js'
+export {drafts}
 import {handoff} from '../moments.js'
 import {api,track,event,journey} from '../community.js'
 import {checkPackage} from './contract.js'
@@ -20,37 +22,6 @@ export const startup=query.get('create')
 export const route=(id,draft=false,extra='')=>'/?'+(draft?'draft=':'build=')+encodeURIComponent(id)+extra
 export const listPlaces=()=>api('creator/catalog')
 export const call=(name,body,id)=>api('creator/'+name+(id?'?id='+encodeURIComponent(id):''),body??undefined)
-export async function drafts(action='getAll',value,replacePending){
-  const db=await new Promise((resolve,reject)=>{
-    const req=indexedDB.open('base-reality.creator',1)
-    req.onupgradeneeded=()=>req.result.createObjectStore('builds',{keyPath:'id'})
-    let blocked=false
-    req.onblocked=()=>{blocked=true;reject(Error('Close other tabs using this map before retrying.'))}
-    req.onerror=()=>reject(req.error)
-    req.onsuccess=()=>{
-      if(blocked)return req.result.close()
-      req.result.onversionchange=()=>req.result.close()
-      resolve(req.result)
-    }
-  })
-  return new Promise((resolve,reject)=>{
-    const tx=db.transaction('builds','readwrite'),store=tx.objectStore('builds')
-    if(action==='batch'){
-      tx.oncomplete=()=>{db.close();resolve()}
-      tx.onabort=()=>{db.close();reject(tx.error||Error('Unable to save this draft.'))}
-      try{
-        for(const entry of value)store.add(entry)
-        // A Retry keeps the same bytes. Consume its pending copy only in
-        // the transaction that saves the complete replacement.
-        if(replacePending)store.delete(replacePending)
-      }catch(e){tx.abort();reject(e)}
-      return
-    }
-    const r=value===undefined?store[action]():store[action](value)
-    tx.oncomplete=()=>{db.close();resolve(r.result)}
-    tx.onabort=()=>{db.close();reject(tx.error)}
-  })
-}
 export async function readBuild(id,draft=false){
   const failure=(error,step)=>Object.assign(Error(error.message),{name:error.name,step})
   if(!safe(id))throw failure(Error('Invalid build link.'),'preview.invalid')

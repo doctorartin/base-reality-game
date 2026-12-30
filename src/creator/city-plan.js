@@ -262,11 +262,15 @@ function proposal(atlas,city,scale,chunks,source,named){
   const area=Math.round(sites.reduce((n,s)=>n+areaOf(s.outline),0))
   const hours=max(scale==='centre'?10:2,Math.ceil(area/(source.guide?24000:42000)+houses.size/42))
   const stats={area,streets:names.size,buildings:houses.size,hours}
+  const ring=cityFootprint(sites)
+  return {plan,sites,maps,stats,districts,ring,custom,source}
+}
+// Keep resumed and imported outlines identical to the kit the builder saw.
+export function cityFootprint(sites){
   const origin=sites[0].geo
   const outlines=sites.map(site=>site.ring.map(p=>local(origin,p)))
   const merged=buffer(buffer(outlines,.22),-.22)
-  const ring=merged[0]?coords(origin,merged[0]):sites[0].ring
-  return {plan,sites,maps,stats,districts,ring,custom,source}
+  return merged[0]?coords(origin,merged[0]):sites[0].ring
 }
 
 // Keep an extract only for the current edit. Adjustments need exactly the

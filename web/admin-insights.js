@@ -152,6 +152,9 @@ function ownerInsights({el,add,call,table}){
     size:step.startsWith('chooser.')||step.startsWith('preview.')?'unknown':'to16m'}))
   const sizeLabel={empty:'Empty',to96k:'≤96 KiB',to1m:'96 KiB–1 MiB',to16m:'1–16 MiB',over16m:'>16 MiB',unknown:'—'}
   function nextAction(step,repair){
+    if(step==='kit.storage_failed')return 'Check browser quota and storage permissions. Confirm the ZIP download can continue without a local copy.'
+    if(step==='kit.prepare_failed')return 'Check the kit assets and the map registry, then prepare a kit at this scale.'
+    if(step==='kit.download_failed')return 'Try the ZIP button in this browser and verify it starts a download in the original tab.'
     if(['file.zip','file.extension','package.contract'].includes(step))return 'Check the attachment handoff first. Verify the assistant returns only the finished .br.json.'
     if(['file.empty','file.read','json.invalid'].includes(step))return 'Test download and reopening on the affected platform. Check for an empty, truncated or text-only return.'
     if(step.startsWith('file.'))return 'Check the output size in the kit before delivery. Review the largest geometry budgets.'
@@ -165,10 +168,87 @@ function ownerInsights({el,add,call,table}){
     if(step==='publish.network')return 'Check server health and whether an interrupted publication was committed before advising a retry.'
     return repair
   }
+  const stageNames={open:'Build → area',area:'Area → request',kit:'Request → trigger',
+    prepare:'Request → ZIP ready',kitSave:'ZIP ready → saved',trigger:'ZIP ready → trigger',again:'Download again → trigger',
+    picker:'Picker → file',validation:'File → valid',save:'Valid → saved',confirm:'Saved → preview requested',
+    preview:'Preview → playable',loaded:'Preview → loaded',playable:'Loaded → playable',
+    recovery:'Reopened → playable',publish:'Publish tap → confirmed',submission:'Submitted → confirmed'}
+  const timingNames={under1s:'<1s','1to5s':'1–5s','5to30s':'5–30s','30to120s':'30–120s',over120s:'2 min+',unknown:'—'}
+  const gaps={under5m:'<5 min','5to60m':'5–59 min','1to24h':'1–23 h',over24h:'24 h+',unknown:'Unknown'}
+  const total=(rows,test=()=>true)=>rows.reduce((n,r)=>n+(test(r)?r.hits:0),0)
+  function showLinked({platform,scale,release}){
+    el('linkedChecks').hidden=example
+    if(example)return
+    const report=checks.evidence,button=el('saveEvidence'),status=el('linkStatus')
+    button.disabled=true
+    el('linkBody').hidden=true
+    if(!report){
+      status.textContent='Linked steps unavailable. The original check counts are separate.'
+      return
+    }
+    const browser=el('linkBrowser').value,resumed=el('linkReturn').value
+    const accept=r=>(!platform||platform===r.platform)&&(!scale||scale===r.scope)&&(!release||release===r.release)&&
+      (!browser||browser===r.browser)&&(!resumed||resumed===String(r.resumed))
+    const attempts=report.attempts.filter(accept),kits=report.kits.filter(accept)
+    const stages=report.stages.filter(accept),outcomes=report.outcomes.filter(accept)
+    const reasons=(checks.reasons||[]).filter(r=>!release||release===r.release)
+    const n=total(attempts),nk=total(kits),labels=report.labels
+    const unit=nk===1?'kit':'kits'
+    const label=step=>labels[step]||checks.outcomes[step]?.[0]||step
+    status.textContent=(report.partial?'Partial report. Narrow the date range. ':'')+
+      (report.fullDays.length?'Daily limit reached on '+report.fullDays.join(', ')+'. ':'')+
+      (n?n+' voluntary '+(n===1?'attempt':'attempts')+' · '+nk+' '+unit+' with a ZIP trigger · '+total(kits,r=>r.mature)+' triggered at least 24 h ago.':
+        'No linked attempts observed with these filters.')
+    el('linkBody').hidden=!n
+    const funnel=el('linkFunnel')
+    funnel.replaceChildren()
+    const sample=!!(report.partial||report.fullDays.length)
+    if(!nk)add(funnel,'p','No ZIP triggers in this sample. Uploads can still appear in the attempt counts.')
+    else for(const [field,title] of [['resumedLater','Reopened saved kit'],['chooser','Opened picker'],['chosen','Selected a file'],
+      ['matched','Matched saved kit'],['playable','Playable preview'],['published','Publication confirmed']]){
+      const count=total(kits,r=>r[field])
+      if(sample)add(funnel,'p',title+' · '+count+' of '+nk+' recorded '+unit)
+      else bar(funnel,title,count,nk,' of '+nk+' '+unit)
+    }
+    table('linkTimes',['Time gap','ZIP → picker','ZIP → file','ZIP → playable','File → playable','Playable → published'],
+      Object.entries(gaps).map(([key,title])=>[title,...['toPicker','toFile','toPlayable','fileToPlay','playToPublish']
+        .map(field=>total(kits,r=>r[field]===key))]))
+    const results=[]
+    for(const [key,name] of Object.entries(stageNames)){
+      const rows=outcomes.filter(r=>r.stage===key),entered=total(rows)
+      if(!entered)continue
+      const values=['success','failed','canceled','interrupted','abandoned','unknown'].map(k=>{
+        const count=total(rows,r=>r.result===k)
+        return count&&!sample?count+' · '+rate(count,entered):count
+      })
+      results.push([name,entered,...values])
+    }
+    table('linkOutcomes',['Stage','Entered','Success','Failed','Canceled','Interrupted','Abandoned','Unknown'],results)
+    const problems=el('linkProblems')
+    problems.replaceChildren()
+    const failures=new Map()
+    for(const {step,error,hits} of stages)if(error)failures.set(step,(failures.get(step)||0)+hits)
+    if(!failures.size)add(problems,'p','No confirmed failure codes reported.')
+    for(const [step,count] of [...failures].sort((a,b)=>b[1]-a[1])){
+      const card=add(problems,'article')
+      add(card,'strong',count+' × '+label(step))
+      add(card,'p',nextAction(step,checks.outcomes[step]?.[1]))
+      add(card,'code',step)
+    }
+    table('linkRows',['Step','Attempts','Since prior step','Flow','Work','Scale','Platform','Browser','File','Size','Schema','Release'],
+      stages.map(r=>[label(r.step),r.hits,timingNames[r.latency],r.flow,r.resumed?'Resumed':'First',r.scope,r.platform,r.browser,
+        r.file==='br_json'?'.br.json':r.file,sizeLabel[r.size],r.version,r.release]))
+    table('linkReasons',['Builder’s answer','Linked attempts','One-off answers'],
+      Object.keys(labels).filter(k=>k.startsWith('help.')).map(k=>[label(k),total(stages,r=>r.step===k),total(reasons,r=>r.step===k)]))
+    button.disabled=!n&&!reasons.length
+    button.onclick=()=>save('builder-evidence',{...report,attempts,kits,stages,outcomes,reasons,
+      filters:{platform,scale,release,browser,resumed},note:'Voluntary counts only. Rates are unknown where outcomes are missing. One-off answers use date and release only.'})
+  }
   function renderChecks(){
     if(!checks)return
     const flow=el('checkFlow').value||'import',scale=el('checkScale').value,release=el('checkRelease').value
     const platform=el('segment').value
+    showLinked({platform,scale,release})
     const filtered=checks.rows.filter(r=>(!scale||scale===r.scope)&&(!release||release===r.release)&&(!platform||platform===r.platform))
     const shown=example?examples:filtered.filter(r=>flow==='once'?r.mode==='once':r.mode==='optin'&&r.flow===flow)
     const status=el('checkStatus'),totals=el('checkTotals'),problems=el('checkProblems')
@@ -217,10 +297,13 @@ function ownerInsights({el,add,call,table}){
       checks.outcomes[r.step]?.[0]||r.step,r.hits,r.scope,r.flow,r.platform,r.file==='br_json'?'.br.json':r.file,
       sizeLabel[r.size],r.version,r.release]))
   }
-  for(const id of ['checkFlow','checkScale','checkRelease'])el(id).onchange=renderChecks
+  for(const id of ['checkFlow','checkScale','checkRelease','linkBrowser','linkReturn'])el(id).onchange=renderChecks
   el('checkExample').onclick=()=>{example=!example;renderChecks()}
   async function loadChecks(from,to,ticket){
     checks=null
+    el('linkedChecks').hidden=true
+    el('saveEvidence').onclick=null
+    for(const id of ['linkOutcomes','linkRows','linkReasons','linkFunnel','linkTimes','linkProblems'])el(id).replaceChildren()
     el('checkStatus').textContent='Loading checks…'
     for(const id of ['checkRows','checkProblems','checkTotals'])el(id).replaceChildren()
     el('checkExample').disabled=true
@@ -228,7 +311,8 @@ function ownerInsights({el,add,call,table}){
       const result=await call('build-checks?from='+from+'&to='+to)
       if(ticket!==request)return
       checks=result
-      select(el('checkRelease'),[['','All releases'],...Array.from(new Set(checks.rows.map(r=>r.release)),v=>[v,v])],el('checkRelease').value)
+      const releases=new Set([...checks.rows,...(checks.evidence?.attempts||[]),...(checks.reasons||[])].map(r=>r.release))
+      select(el('checkRelease'),[['','All releases'],...Array.from(releases,v=>[v,v])],el('checkRelease').value)
       el('checkExample').disabled=false
       const reveal=['#checks','#check-sample'].includes(checkRequested)
       if(reveal){

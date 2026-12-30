@@ -145,6 +145,7 @@ async function read(request,ctx){
     return json({id,release:live.release,chunks,after:last&&last<live.part?last:null,access:await revision(stamp)})
   }
   if(arg('mode')!=='sessions')return bad('Unknown report.',404)
+  const ownerTests=arg('audience')==='builder_test'
   const before=arg('before')??String(Number.MAX_SAFE_INTEGER),release=arg('release')||''
   const from=arg('from')?Math.max(cut+1,utc(arg('from'))):cut+1
   const to=arg('to')?Math.min(now+1,utc(arg('to'))+day):now+1
@@ -153,7 +154,7 @@ async function read(request,ctx){
   if(!arg('before'))await replaySweep(db,now)
   // Journey rows have no release. Do not present a release-specific rate
   // or imply that every recorded journey was offered optional sharing.
-  const coverage=arg('before')?undefined:{from,to,allReleases:true,...await q(`SELECT count(*) runs,
+  const coverage=arg('before')?undefined:ownerTests?{from,to,ownerTests:true}:{from,to,allReleases:true,...await q(`SELECT count(*) runs,
     count(CASE WHEN platform='mobile' THEN 1 END) mobile,
     count(CASE WHEN platform='desktop' THEN 1 END) desktop
     FROM journey_runs WHERE started>=? AND started<?`,from,to).first()}
@@ -167,8 +168,9 @@ async function read(request,ctx){
     json_extract(j.progress,'$.active') AS active,json_extract(j.progress,'$.fpsSamples') AS fpsSamples,
     json_extract(j.progress,'$.fpsSum') AS fpsSum,json_extract(j.progress,'$.slow') AS slow
     FROM replay_sessions s JOIN replay_permits p ON p.session=s.id
-    JOIN journey_runs j ON j.id=s.id LEFT JOIN replay_sessions prev ON prev.id=s.prior AND prev.started>=?
+    ${ownerTests?'LEFT ':''}JOIN journey_runs j ON j.id=s.id LEFT JOIN replay_sessions prev ON prev.id=s.prior AND prev.started>=?
     WHERE s.started>=? AND s.started<? AND s.cursor<?
+    AND ${ownerTests?"j.id IS NULL AND s.source='owner_qa'":"s.source<>'owner_qa'"}
     AND (?='' OR s.release=?) ORDER BY s.cursor DESC LIMIT 51`,from,from,to,+before,release,release)
   const next=sessions.length>50?sessions[49].cursor:null
   if(next)sessions.pop()
@@ -187,9 +189,16 @@ async function read(request,ctx){
   return json({sessions,before:next,now,release:releaseId(source),coverage,storage:meter,access})
 }
 
+// A test gets no journey, visitor row, marketing attribution or builder
+// counter. Separate the IDs too, so no handoff can cross those streams.
+async function replayId(ctx,run){
+  if(!ctx.visitor||!visit(ctx.device))return null
+  const prefix=ctx.ownerTest?'owner-builder-test:':'session:'
+  return (await ctx.digest(prefix+ctx.visitor+':'+run)).slice(0,32)
+}
 async function control(ctx,op,run,key,previous,via){
   const {visitor,device,digest,q,now,json,bad,batch,source}=ctx
-  const id=visitor&&visit(device)?(await digest('session:'+visitor+':'+run)).slice(0,32):null
+  const id=await replayId(ctx,run)
   const code=await digest('replay-page-1:'+run),proof=await digest('replay-proof-1:'+run+':'+key)
   const current=await q(`SELECT p.session,p.proof,s.release,s.started,
     EXISTS(SELECT 1 FROM replay_meter WHERE id=1) AS metered FROM replay_permits p
@@ -238,11 +247,15 @@ async function control(ctx,op,run,key,previous,via){
     await generation(ctx)
     return json({ok:true,release})
   }
-  const journey=await q('SELECT started FROM journey_runs WHERE id=?',id).first()
+  // Only an authenticated, explicitly opted-in owner test can use this
+  // single virtual row. It still goes through every permit and quota gate.
+  const origin=ctx.ownerTest?"(SELECT ? AS id,? AS started,? AS platform,'world' AS city,'owner_qa' AS source)":'journey_runs'
+  const params=ctx.ownerTest?[id,now,ctx.ownerTest]:[]
+  const journey=await q(`SELECT started FROM ${origin} WHERE id=?`,...params,id).first()
   if(!journey)return bad('Journey not ready.',409)
   if(journey.started<=now-windowMs||journey.started>now)return bad('Sharing unavailable for this page.',403)
   const {status,trim,evict}=await room(ctx,32768,20,`NOT EXISTS(SELECT 1 FROM replay_permits WHERE code=?)
-    AND EXISTS(SELECT 1 FROM journey_runs WHERE id=? AND started>?)`,code,id,now-windowMs)
+    AND EXISTS(SELECT 1 FROM ${origin} WHERE id=? AND started>?)`,code,...params,id,now-windowMs)
   if(status)return bad('Replay budget unavailable.',status)
   const expected=await generation(ctx,true)
   // A player can request deletion after early eviction. Keep the evicted
@@ -251,19 +264,19 @@ async function control(ctx,op,run,key,previous,via){
   // Re-derive the *other page's* ephemeral journey ID with this same
   // browser's existing salt. Never accept an arbitrary owner-visible ID.
   // A missing, revoked, competing or older page just means no link.
-  const prior=previous? (await digest('session:'+visitor+':'+previous)).slice(0,32):null
+  const prior=previous?await replayId(ctx,previous):null
   await batch([...trim,
     q(`INSERT INTO replay_permits(code,issued,session,proof)
-      SELECT ?,?,?,? FROM journey_runs WHERE id=? AND started>? AND ${fits}
-      ON CONFLICT(code) DO NOTHING`,code,now,id,proof,id,now-windowMs,...budget(now,32768,20)),
+      SELECT ?,?,?,? FROM ${origin} WHERE id=? AND started>? AND ${fits}
+      ON CONFLICT(code) DO NOTHING`,code,now,id,proof,...params,id,now-windowMs,...budget(now,32768,20)),
     q(`INSERT INTO replay_sessions(id,v,release,platform,city,source,started,updated,prior,via)
       SELECT j.id,1,?,j.platform,j.city,j.source,j.started,?,prev.id,CASE WHEN prev.id IS NOT NULL THEN ? END
-      FROM journey_runs j JOIN replay_permits p ON p.session=j.id
+      FROM ${origin} j JOIN replay_permits p ON p.session=j.id
       LEFT JOIN replay_sessions prev ON prev.id=? AND prev.v=1 AND prev.release=? AND prev.started>?
         AND prev.started<=j.started AND prev.id<>j.id
         AND NOT EXISTS(SELECT 1 FROM replay_sessions next WHERE next.prior=prev.id)
       WHERE j.id=? AND p.code=? AND p.proof=?
-      ON CONFLICT(id) DO NOTHING`,release,now,via??null,prior,release,now-windowMs,id,code,proof)
+      ON CONFLICT(id) DO NOTHING`,release,now,via??null,...params,prior,release,now-windowMs,id,code,proof)
   ])
   if(evict)await verifyErasure(ctx)
   const saved=await q(`SELECT s.release FROM replay_sessions s JOIN replay_permits p ON s.id=p.session
@@ -278,7 +291,7 @@ async function append(request,ctx){
   if(!release||h.get('x-br-release')!==release||!visitor||!visit(device)||!token(run)||!token(key))
     return bad('Missing current replay grant.',403)
   if(!decimal(index)||!integer(+index,1,maxPart))return bad('Invalid part.')
-  const id=(await digest('session:'+visitor+':'+run)).slice(0,32),part=+index
+  const id=await replayId(ctx,run),part=+index
   const proof=await digest('replay-proof-1:'+run+':'+key)
   const prior=await q(`SELECT s.part,s.bytes,s.end,s.summary FROM replay_sessions s
     JOIN replay_permits p ON p.session=s.id WHERE s.id=? AND p.proof=?
@@ -343,7 +356,13 @@ export async function replayApi(request,ctx){
     if(flush!==null&&(!binary||flush!=='1')||h.has('content-encoding')||
       length!==null&&(!decimal(length)||!integer(+length,1,flush?exitBytes:binary?compressed:512)))
       return bad('Invalid replay request.')
-    const excluded=admin||testing||h.get('dnt')==='1'||h.get('sec-gpc')==='1'
+    const channel=h.get('x-br-owner-replay')
+    if(channel!==null){
+      if(!admin||!testing||h.get('x-br-test')!=='1'||!['mobile','desktop','unknown'].includes(channel))
+        return bad('Owner test access required.',403)
+      ctx={...ctx,ownerTest:channel}
+    }
+    const excluded=(admin||testing)&&!ctx.ownerTest||h.get('dnt')==='1'||h.get('sec-gpc')==='1'
     if(binary)return excluded?json({ok:true,excluded:true}):await append(request,ctx)
     if(!/^application\/json(?:;|$)/i.test(type||'')||
       ['x-br-run','x-br-key','x-br-part','x-br-release'].some(k=>h.has(k)))return bad('Invalid replay request.')

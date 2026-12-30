@@ -75,7 +75,17 @@ export default {
      if(env.DB&&ctx?.waitUntil)ctx.waitUntil(replaySweep(env.DB,Date.now()).catch(()=>{}))
      // Decide before counting a tagged request or honoring an ETag. Never
      // cache an owner's exclusion flag in an ordinary visitor's response.
-     const test=testRequest(request,await ownerAccess(request,owner))
+     const admin=await ownerAccess(request,owner)
+     // This link is an invitation for the owner, never a grant or traffic
+     // source. Authenticate before serving any game or counting a landing.
+     if(new URL(request.url).searchParams.get('qa')==='builder-replay'&&!admin){
+       const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex'}
+       if(!request.headers.get('oai-authenticated-user-id'))
+         return new Response(null,{status:302,headers:{...headers,Location:'/signin-with-chatgpt?return_to=%2F%3Fqa%3Dbuilder-replay'}})
+       return new Response('Owner access required. Open this link in the browser signed in to the game owner account. No recording started.',
+         {status:403,headers:{...headers,'Content-Type':'text/plain; charset=utf-8'}})
+     }
+     const test=testRequest(request,admin)
      if(test){
        const [type,body]=assets[key]
        const html=body.replace('<body','<body data-test-mode="'+test+'"')
@@ -87,7 +97,8 @@ export default {
    const restricted=key.startsWith('/admin')
    if(restricted&&!await ownerAccess(request,owner)){
      const redirect=key==='/admin.html'&&!request.headers.get('oai-authenticated-user-id')
-     return redirect?new Response(null,{status:302,headers:{Location:'/signin-with-chatgpt?return_to=%2Fadmin','Cache-Control':'private, no-store'}}):
+     const back=new URL(request.url).searchParams.get('builder_test')==='1'?'%2Fadmin%3Fbuilder_test%3D1':'%2Fadmin'
+     return redirect?new Response(null,{status:302,headers:{Location:'/signin-with-chatgpt?return_to='+back,'Cache-Control':'private, no-store'}}):
        new Response('Owner access required',{status:403,headers:{'Cache-Control':'private, no-store'}})
    }
    if(key==='/admin-stage'){

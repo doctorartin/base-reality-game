@@ -13,7 +13,9 @@ def run(s,route):
   rawfile=Path(os.environ.get('ROOM_PACKAGE',''))
   assert rawfile.is_file(), 'Set ROOM_PACKAGE to the practice return from occupancy-test.mjs'
   h.enterMap(s)
+  s.click('#modeBuild')
   s.file('#uploadBuild',rawfile.read_bytes(),'Connected entrances · practice 3D package.br.json')
+  h.confirm(s)
   s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=190000)
   s.ready()
   assert q('G.created.current.pkg')==json.loads(rawfile.read_bytes())

@@ -1,15 +1,15 @@
-# Base Reality V60
+# Base Reality V61
 
 [Play Base Reality](https://playbasereality.com/) · [Production source ZIP](https://playbasereality.com/source.zip) · [Release record](PUBLIC-RELEASE.json) · [Contribute](CONTRIBUTING.md)
 
-Released 30 December 2026. This is the reviewed source snapshot of the public game. The V60 release number comes from the hosting service. The package version in `package.json` has a different purpose.
+Released 30 December 2026. This is the reviewed source snapshot of the public game. The V61 release number comes from the hosting service. The package version in `package.json` has a different purpose.
 
 | Record | Value |
 | --- | --- |
-| Deployed source commit | `84188af1ea24b4fc262fe8315705b53b3f55fd78` |
-| V60 source ZIP SHA-256 | `ff1c6d7b062c344b8d157da233fe7580f1a64b1c95be73c7935ea0449ef02e3c` |
-| Unpacked source | 744 files under `malmo-junction/` |
-| Production game.js SHA-256 | `69ca8ec095cc04ae0c6a323cd8e6cfb453046b4cf03068ab63b1ba14b8b488fc` |
+| Deployed source commit | `9b8903b84dbd9c5ae54acf4d76edef18375312aa` |
+| V61 source ZIP SHA-256 | `410603384580a04cbb3d313db92808fabab66b054ef0da30bdff684e516bf180` |
+| Unpacked source | 757 files under `malmo-junction/` |
+| Production game.js SHA-256 | `880a9254e5e8354fa1202e16eb18e21dce989fc23e4def41351c1589b1c20e32` |
 
 ## Changes since the V42 snapshot
 
@@ -29,10 +29,11 @@ Released 30 December 2026. This is the reviewed source snapshot of the public ga
 - **V58** adds animated guidance for looking, aiming and steering. Four corners mark the selected target. The camera moves past obstructions and fades intervening leaves. The speed readout follows actual travel. Cars scrape along flat walls and can break through eligible walls in a fast, head-on impact. A red arc points toward incoming damage. Staying out of police sight drains the meter below the stats and clears one star at a time.
 - **V59** explains why a build failed and how to repair it. A combined centre or district is checked before its parts are saved together on your device. Builders can choose to share a single error report or enable build checks for a tab. These choices are separate from sharing gameplay details.
 - **V60** adds voluntary replay for this tab. The owner can review reconstructed views and safe actions for up to seven days. A new opt-in is required. Help allows players to stop and delete. The game keeps its separate milestone and build-check reporting. Replay has a 100 MB storage budget and skips recording when storage checks fail.
+- **V61** separates Play and Build, saves kits and draft revisions in this browser, checks the package location before preview and keeps a connected area playable from one private map. Builder checks distinguish a cancelled upload, a rejected file and a playable preview. Consented owner rehearsals stay separate from campaign metrics.
 
 ## What matches the release
 
-The game, assets, build inputs, server code, package contracts, migrations and tests match the V60 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
+The game, assets, build inputs, server code, package contracts, migrations and tests match the V61 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
 
 For a clean comparison, open the repository at the desired commit, run the [local checks](CONTRIBUTING.md#local-checks) and compare the compiled client with the hash above. The worker can differ because it embeds the source download and local builds have no production account bindings or hosted assets. GitHub changes do not deploy the game.
 

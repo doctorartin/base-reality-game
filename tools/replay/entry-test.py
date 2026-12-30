@@ -2,7 +2,7 @@
 Run from repo root after the private build, optionally with --kit to build
 a real block ZIP or --decline to exercise revocation and re-entry.
 """
-import sys, os, json, base64, gzip, shutil, subprocess, time, tempfile
+import sys, os, re, json, base64, gzip, shutil, subprocess, time, tempfile
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 sys.path.insert(0,str(Path('tools/creator').resolve()))
@@ -42,7 +42,7 @@ class Harness(h.Worker):
    self.failures.append((answer['status'],payload[:130]))
    h.log('measurement response',self.failures[-1])
   r.fulfill(status=answer['status'],headers=answer['headers'],body=payload)
- def owner(self,browser,folder,built_sample=False):
+ def owner(self,browser,folder,built_sample=False,exercise=False):
   owner=browser.new_context(viewport={'width':1100,'height':842},service_workers='block')
   owner.route('**/*',lambda r:self.respond(r,'review'))
   p=owner.new_page();errors=[]
@@ -51,6 +51,11 @@ class Harness(h.Worker):
   p.set_default_timeout(75000)
   p.goto(h.origin+'/admin#replays')
   p.locator('#dash').wait_for()
+  if exercise:
+   p.locator('#rdStatus').filter(has_text='No replays').wait_for()
+   assert p.locator('#rdOpen').is_disabled()
+   p.locator('#rdAudience').click()
+   p.locator('#rdTitle').filter(has_text='My builder tests').wait_for()
   p.locator('#rdOpen:enabled').wait_for()
   assert p.locator('#rdFeatures tbody tr').count()>=20
   p.locator('#rdVisit').select_option(index=p.locator('#rdVisit option').count()-1)
@@ -59,7 +64,7 @@ class Harness(h.Worker):
   # to an actual gameplay sample before asserting native renderer startup.
   slider=p.locator('.rp-seek').first
   slider.wait_for()
-  if '--kit' in sys.argv:
+  if '--kit' in sys.argv or exercise:
    findings=p.locator('#rdFindings').inner_text()
    assert '1 opened' in findings and '1 playable' in findings and '0 unknown' in findings,findings
    if '--publish' in sys.argv:assert '1 completed' in findings,findings
@@ -119,7 +124,12 @@ def offer(s,folder,decline=False):
  s.main('/?utm_source=x&utm_campaign=replay_qa')
  s.at('#traceYes').wait_for(timeout=11000)
  assert not h.worker.posts
+ # Screenshot capture can exceed the optional 18 s invitation on software
+ # WebGL. Use the existing keyboard focus affordance while inspecting it.
+ # No choice is made or permission granted until the actual tap.
+ s.at('#traceNo').focus()
  s.p.screenshot(path=folder/'choice.jpg',quality=90)
+ assert not h.worker.posts and s.at('#traceYes').is_visible()
  s.click('#traceNo' if decline else '#traceYes')
  if decline:
   s.click('#help')
@@ -155,7 +165,7 @@ def walk(s,folder):
  s.click('#feedbackClose')
  if s.at('#guide').is_visible():s.click('#guide .close')
  step(2)
- s.click('#globe')
+ s.click('#buildMode')
  s.at('#creatorMap[open] #uploadBuild').wait_for()
  h.settled(s)
  s.click('#atlasPlus')
@@ -173,7 +183,7 @@ def walk(s,folder):
  h.log('PASS walk, two touches, look, Help, map zoom, failed file and page exit',h.worker.posts)
 
 def kit(s,folder):
- s.click('#globe')
+ s.click('#buildMode')
  s.at('#creatorMap[open] #uploadBuild').wait_for()
  h.settled(s)
  h.choose(s,'55.5914920, 12.9831200')
@@ -185,13 +195,14 @@ def kit(s,folder):
  s.at('.checkNote small').filter(has_text='file.zip').first.wait_for()
  s.p.screenshot(path=folder/'kit-repair.jpg',quality=87)
  s.file(s.p.get_by_role('button',name='Choose a file',exact=True),raw,'secret-fixture.br.json')
+ h.confirm(s)
  s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=190000)
  s.ready()
  assert 'Review' in s.at('#buildBadge').inner_text()
  s.p.screenshot(path=folder/'private-draft.jpg',quality=87)
  s.click('#buildBadge')
  s.at('#buildPanel[open]').wait_for()
- s.button('Publish')
+ s.button('Publish displayed area')
  s.at('#buildPanel a').filter(has_text='Sign in').first.wait_for()
  if '--publish' in sys.argv:
   link=s.at('#buildCommands a.br-primary')
@@ -208,9 +219,9 @@ def kit(s,folder):
   s.button('Save handle')
   s.at('#buildCommands .br-primary').filter(has_text='Publish').wait_for()
   s.p.route('**/api/creator/publish',lambda r:r.fulfill(status=503,json={'error':'secret-fixture'}),times=1)
-  s.button('Publish')
+  s.button('Publish displayed area')
   s.at('.checkNote small').filter(has_text='publish.network').first.wait_for()
-  s.button('Publish')
+  s.button('Publish displayed area')
   s.p.wait_for_url('**/?build=*',wait_until='domcontentloaded',timeout=155000)
   s.ready()
   h.log('PASS synthetic sign-in return, publish refused then retried against ephemeral D1')
@@ -266,6 +277,76 @@ def review(folder):
   assert not any(row[2]=='key' for row in events)
  h.log('PASS player-data exclusions, no duplicate trace or separate build checks, private owner read',len(events),'events')
 
+def ownerExercise(browser,folder):
+ w=h.worker
+ path='/?qa=builder-replay'
+ for who,status in [('',302),('author',403)]:
+  response=w.exchange(dict(url=h.origin+path,method='GET',headers={},fixture=who))
+  assert response['status']==status,response['status']
+  if not who:assert parse_qs(urlsplit(response['headers']['location']).query)['return_to']==[path]
+ s=h.Session(browser,True,True,'review')
+ try:
+  # Synthetic authenticated owner at the game entry (not only API calls).
+  s.ctx.route(re.compile(r'^https://playtest\.invalid/(\?|$)'),lambda r:w.respond(r,'review'))
+  s.p.add_init_script("localStorage.setItem('br.skip-reports.1','1');sessionStorage.setItem('br.replay.tab.1', Date.now()+600000)")
+  s.main(path)
+  s.at('#traceYes').wait_for(timeout=16000)
+  assert 'Record my builder test?' in s.at('#traceInvite').inner_text() and not w.posts
+  s.shot('builder-test-consent',False)
+  if '--decline' in sys.argv:
+   s.click('#traceNo')
+   s.click('#help')
+   assert not w.posts and not w.report()['sessions']
+   assert s.at('#journeyChoice').is_visible() and s.at('#traceToggle').get_attribute('aria-pressed')=='false'
+   s.click('#traceToggle')
+  else:s.click('#traceYes')
+  wait(s,lambda:'Recording builder test' in s.at('#traceNotice').text_content())
+  if '--decline' in sys.argv:s.click('#guide .close')
+  s.click('#buildMode')
+  s.at('#creatorMap[open] #uploadBuild').wait_for()
+  s.file('#uploadBuild',b'PK\x03\x04','secret-fixture.zip')
+  s.at('.checkNote small').filter(has_text='file.zip').first.wait_for(timeout=27000)
+  raw=(Path(os.environ['BR_TEST_FIXTURES'])/'centre.br.json').read_bytes()
+  s.file(s.p.get_by_role('button',name='Choose a file',exact=True),raw,'secret-fixture.br.json')
+  h.confirm(s)
+  s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=170000)
+  s.ready()
+  h.until(s,"!location.search.includes('check=')")
+  assert 'Helsinki'==s.at('#street').text_content()
+  wait(s,lambda:'Recording builder test' in s.at('#traceNotice').text_content())
+  s.click('#globe')
+  s.at('#previewMap[open]').wait_for()
+  s.click('#stayPreview')
+  s.e("window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}))")
+  wait(s,lambda:any(e[2]=='check' and e[3]=='preview.first_chunk' for p in w.payloads for e in p['events']))
+  data=w.report()
+  assert not w.failures and not w.aggregate and not data['checks'] and not data['legacy'] and not data['journeys'],(w.failures,data)
+  assert not w.visit('/api/replay?mode=sessions')['sessions']
+  items=w.visit('/api/replay?mode=sessions&audience=builder_test')['sessions']
+  assert len(items)==2 and items[0]['prior']==items[1]['id'] and items[0]['via']=='preview',[(x['source'],x['part'],x['via']) for x in items]
+  assert all(r['source']=='owner_qa' and r['campaign']==None and r['part'] for r in items)
+  assert 'secret-fixture' not in json.dumps([w.payloads,items]) and 'Helsinki' not in json.dumps(w.payloads)
+  checks=[r[3] for p in w.payloads for r in p['events'] if r[2]=='check']
+  assert {'file.zip','preview.requested','preview.opened','preview.first_chunk'}<=set(checks),checks
+  assert any(r[2]=='builder' for p in w.payloads for r in p['events'])
+  assert items[0]['frames']==items[0]['summary'].get('privateFrames',0)
+  h.log('PASS owner test isolated, explicit, no campaign or draft content',checks)
+  w.owner(browser,folder,exercise=True)
+  s.e("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
+  s.click('#help')
+  s.click('#traceToggle')
+  wait(s,lambda:not w.report()['sessions'])
+  assert not w.visit('/api/replay?mode=sessions&audience=builder_test')['sessions']
+  assert s.e("localStorage.getItem('br.skip-reports.1')")== '1'
+  assert not s.bad
+  h.log('PASS withdrawn in Help, no readable records, owner exclusion preserved')
+ except:
+  s.report()
+  h.log('Observed milestones',[r[3] for p in w.payloads for r in p['events'] if r[2]=='check'])
+  s.shot('test-error',False)
+  raise
+ finally:s.close()
+
 def test(browser,folder):
  w=h.worker
  s=h.Session(browser,True,True)
@@ -303,6 +384,7 @@ if __name__=='__main__':
   with sync_playwright() as pw:
    h.pw=pw
    browser=pw.chromium.launch(executable_path=shutil.which('chromium'),args=['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader','--disable-dev-shm-usage','--disable-gpu-rasterization','--enable-webgl'])
-   test(browser,folder)
+   if '--builder-test' in sys.argv:ownerExercise(browser,folder)
+   else:test(browser,folder)
    browser.close()
  finally:h.worker.close()

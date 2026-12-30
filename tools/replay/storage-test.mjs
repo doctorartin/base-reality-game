@@ -29,7 +29,7 @@ const pack=obj=>gzipSync(JSON.stringify(obj))
 const owner={'oai-authenticated-user-id':'curator','oai-authenticated-user-email':'curator@fixture.invalid'}
 const other={'oai-authenticated-user-id':'guest','oai-authenticated-user-email':'guest@fixture.invalid'}
 const exclusion=[owner,{cookie:'__Host-br-no-stats=1'},{'x-br-test':'1'},{DNT:'1'},{'Sec-GPC':'1'}]
-const secret='PRIVATE-DO-NOT-SAVE'
+const privacyCanary='PRIVATE-DO-NOT-SAVE'
 const bytes=db=>db.prepare(`SELECT sum(pgsize) n FROM dbstat WHERE name LIKE 'replay_%'
   OR name LIKE 'sqlite_autoindex_replay_%'`).get().n
 const usage=db=>db.prepare('SELECT * FROM replay_meter').get()
@@ -56,7 +56,7 @@ function client(){
     const valid=Array.isArray(expected)?expected.includes(r.status):expected===r.status
     assert(valid,path+' '+r.status+' expected '+expected+' '+text.slice(0,180))
     assert.equal(r.headers.get('cache-control'),'private, no-store')
-    assert(!text.includes(secret)&&!text.includes(key)&&!text.includes(visitor))
+    assert(!text.includes(privacyCanary)&&!text.includes(key)&&!text.includes(visitor))
     return JSON.parse(text)
   }
   const begin=(id=run)=>call('journey',entry(id))
@@ -67,6 +67,54 @@ function client(){
   const get=(mode='sessions',status=200,headers=owner)=>call('replay?mode='+mode,undefined,headers,status)
   const chunks=(after=0,status=200)=>get('chunks&id='+session(run)+'&after='+after,status)
   return {db,state,env,call,begin,grant,append,get,chunks}
+}
+
+async function ownerExercise(){
+  const {db,begin,grant,append,get}=client()
+  const request={'x-br-test':'1','x-br-owner-replay':'mobile'}
+  const test={...request,...owner}
+  const only='sessions&audience=builder_test'
+  await grant(consent,403,request)
+  await grant(consent,403,{...request,...other})
+  await grant(consent,403,{...test,'x-br-test':'0'})
+  await grant(consent,403,{...test,'x-br-owner-replay':'arbitrary'})
+  for(const deny of [{DNT:'1'},{'Sec-GPC':'1'}]){
+    assert((await grant(consent,200,{...test,...deny})).excluded)
+  }
+  await append(1,chunk(),403,test)
+  assert.equal(count(db,'replay_sessions'),0)
+  assert.equal((await grant(consent,200,test)).release,release)
+  await append(1,chunk(),403,request)
+  assert((await append(1,chunk(),200,owner)).excluded)
+  assert((await append(1,chunk(),200,{...test,DNT:'1'})).excluded)
+  assert.equal((await append(1,chunk(),200,test)).part,1)
+  await get(only,403,other)
+  const start=(await get(only)).sessions[0]
+  assert(start.id!==session(run)&&start.part===1&&start.source==='owner_qa'&&start.platform==='mobile')
+  assert.equal(start.campaign,null)
+  assert.equal((await get('chunks&id='+start.id)).chunks.length,1)
+  await grant({...consent,run:token(93),previous:run,via:'preview'},200,test)
+  const page=await get(only)
+  assert.equal(page.sessions[0].prior,start.id)
+  assert(!('runs' in page.coverage))
+  assert.equal((await get()).sessions.length,0)
+  assert.equal((await get()).coverage.runs,0)
+  for(const table of ['journey_runs','journey_packets','builder_checks','activity'])assert.equal(count(db,table),0)
+  const publicRun=token(94)
+  await begin(publicRun)
+  await grant({...consent,run:publicRun,previous:run,via:'preview'})
+  const ordinary=await get()
+  assert.equal(ordinary.sessions.length,1)
+  assert.equal(ordinary.sessions[0].prior,null)
+  assert.equal((await get(only)).sessions.length,2)
+  await grant(remove)
+  await grant({...remove,run:token(93)},200,test)
+  await get('chunks&id='+start.id,404)
+  assert.equal((await get(only)).sessions.length,0)
+  assert.equal((await get()).sessions.length,1)
+  verifyCharge(db)
+  db.close()
+  console.log('PASS owner opt-in only, exclusions, protected handoff, separate reports, budget, erasure')
 }
 
 async function migration(){
@@ -84,7 +132,7 @@ async function migration(){
   journal.slice(0,index).forEach(migrate)
   db.prepare("INSERT INTO profiles VALUES('fixture','old_profile','mint',?)").run(now)
   db.prepare("INSERT INTO builder_checks VALUES('2026-12-30',?,'mobile','optin','import','unknown','file.zip','zip','to1m','unknown',3)").run(release)
-  db.prepare("INSERT INTO feedback_inbox VALUES('prev',?,'quota','feedback','help',?)").run(now,secret)
+  db.prepare("INSERT INTO feedback_inbox VALUES('prev',?,'quota','feedback','help',?)").run(now,privacyCanary)
   await historical(db,{...entry(),detail:true,events:[[1,0,'opt_in']]},visitor)
   const snapshot=()=>['journey_runs','journey_packets','profiles','builder_cards','builder_checks','feedback_inbox']
     .map(table=>db.prepare('SELECT * FROM '+table).all())
@@ -131,7 +179,7 @@ async function access(){
     await grant(consent,403,headers)
   for(const headers of [{'x-br-replay':'2'},{'x-br-flush':'1'},{'x-br-part':'1'},{'content-type':'text/plain'}])
     await grant(consent,400,headers)
-  for(const data of [{...consent,v:2},{...consent,text:secret},{...consent,op:'capture'},
+  for(const data of [{...consent,v:2},{...consent,text:privacyCanary},{...consent,op:'capture'},
     {...consent,run:'wrong'},{...consent,key:'X'.repeat(32)},{...consent,op:'decline'}])await grant(data,400)
   assert.deepEqual(usage(db),before)
   assert.equal(count(db,'replay_permits'),0)
@@ -144,7 +192,7 @@ async function access(){
   await get('sessions&before=-1',400)
   await get('chunks&id='+session(run)+'&after=49',400)
   db.exec(`CREATE TRIGGER reject_first BEFORE INSERT ON replay_sessions
-    BEGIN SELECT RAISE(ABORT,'${secret}'); END`)
+    BEGIN SELECT RAISE(ABORT,'${privacyCanary}'); END`)
   await grant(consent,503)
   assert.equal(count(db,'replay_meter'),0)
   assert.equal(count(db,'replay_permits'),0)
@@ -169,28 +217,28 @@ async function access(){
     await append(1,chunk(),400,headers)
   for(const n of [0,49,'01','-1','1.1'])await append(n,chunk(),400)
   await append(2,chunk(2),409)
-  for(const invalid of [{...chunk(),file:secret},{...chunk(),v:2},{...chunk(),end:1800001},{...chunk(),lost:-1},
-    {...chunk(),frames:[[12,1,0,1]]},{...chunk(),events:[[1,10,'search',secret]]},
-    {...chunk(),events:[[1,10,'check','file.zip','import','unknown',secret,'to1m','unknown']]},
+  for(const invalid of [{...chunk(),file:privacyCanary},{...chunk(),v:2},{...chunk(),end:1800001},{...chunk(),lost:-1},
+    {...chunk(),frames:[[12,1,0,1]]},{...chunk(),events:[[1,10,'search',privacyCanary]]},
+    {...chunk(),events:[[1,10,'check','file.zip','import','unknown',privacyCanary,'to1m','unknown']]},
     {...chunk(),events:[[1,11,'key','password',1]]},{...chunk(),events:[[1,10,'city',12345,0]]},
-    {...chunk(),events:[[1,10,'screen','feedback',21,secret]]},Buffer.alloc(32769),
+    {...chunk(),events:[[1,10,'screen','feedback',21,privacyCanary]]},Buffer.alloc(32769),
     gzipSync(' '.repeat(131073)+JSON.stringify(chunk())),Buffer.from('invalid gzip')])
     await append(1,invalid,400)
-  for(const body of [Buffer.alloc(20481),Buffer.from(JSON.stringify({...chunk(),text:secret})),pack(chunk())])
+  for(const body of [Buffer.alloc(20481),Buffer.from(JSON.stringify({...chunk(),text:privacyCanary})),pack(chunk())])
     await append(1,body,400,{'x-br-flush':'1'})
   assert.equal(count(db,'replay_chunks'),0)
   // An input with a gzip filename is valid, but only its decoded, checked
   // values may survive. The filename must be absent even from the blob.
   const wire=pack(chunk()),header=wire.subarray(0,10)
   header[3]|=8
-  const withName=Buffer.concat([header,Buffer.from(secret+'\0'),wire.subarray(10)])
+  const withName=Buffer.concat([header,Buffer.from(privacyCanary+'\0'),wire.subarray(10)])
   const results=await Promise.all([append(1,withName),append(),append()])
   assert(results.every(r=>r.ok&&r.part===1))
   assert.equal(usage(db).spent,26)
   await append(1,{...chunk(),lost:1},409)
   await append(2,{...chunk(2),start:12},409)
   const stored=Buffer.from(db.prepare('SELECT data FROM replay_chunks').get().data)
-  assert(!stored.includes(secret))
+  assert(!stored.includes(privacyCanary))
   assert.deepEqual(JSON.parse(gunzipSync(stored)),chunk())
   const rich={...chunk(2),lost:2,frames:[[51,0,1,2,6]],events:[
     [3,50,'screen','build',15,'centre'],[4,51,'upload_open'],[5,52,'upload'],
@@ -218,7 +266,7 @@ async function access(){
   assert.deepEqual([...first.chunks,...last.chunks].map(c=>c.part),[1,2,3,4,5,6])
   assert.deepEqual(first.chunks[1],{...rich,part:2})
   const dot=JSON.stringify(db.prepare('SELECT * FROM replay_sessions').all())
-  for(const value of [secret,run,key,visitor,hash(visitor),owner['oai-authenticated-user-email'],
+  for(const value of [privacyCanary,run,key,visitor,hash(visitor),owner['oai-authenticated-user-email'],
     'synthetic_test','test_a','proof','replay-page','replay-proof'])assert(!dot.includes(value))
   assert.equal(count(db,'journey_packets'),0)
   assert.equal(count(db,'builder_checks'),0)
@@ -297,7 +345,7 @@ async function failureAndExpiry(){
   // Model the two platform possibilities without touching a hosted binding.
   let size
   env.DB.prepare=sql=>{
-    if(sql.startsWith('PRAGMA'))throw new Error(secret)
+    if(sql.startsWith('PRAGMA'))throw new Error(privacyCanary)
     const result=real(sql)
     if(sql.includes('AS oldest')){
       const old=result.all
@@ -321,7 +369,7 @@ async function failureAndExpiry(){
   env.DB.prepare=real
   const before=usage(db)
   db.exec(`CREATE TRIGGER reject_part BEFORE UPDATE OF part ON replay_sessions
-    BEGIN SELECT RAISE(ABORT,'${secret}'); END`)
+    BEGIN SELECT RAISE(ABORT,'${privacyCanary}'); END`)
   await append(1,chunk(),503)
   assert.deepEqual(usage(db),before)
   assert.equal(count(db,'replay_chunks'),0)
@@ -348,7 +396,7 @@ async function failureAndExpiry(){
   await chunks(0,404)
   assert.equal(count(db,'replay_chunks'),2)
   const batch=env.DB.batch
-  env.DB.batch=()=>{throw new Error(secret)}
+  env.DB.batch=()=>{throw new Error(privacyCanary)}
   assert.equal(await replaySweep(env.DB,now),false)
   assert.equal((await get()).sessions.length,0)
   env.DB.batch=batch
@@ -599,7 +647,7 @@ async function pressure(example){
   const stamp=()=>db.prepare('SELECT generation FROM replay_guard WHERE id=1').get().generation
   const beforeEviction=stamp()
   db.exec(`CREATE TRIGGER failed_admission BEFORE INSERT ON replay_sessions
-    BEGIN SELECT RAISE(ABORT,'${secret}'); END`)
+    BEGIN SELECT RAISE(ABORT,'${privacyCanary}'); END`)
   await grant(consent,503)
   assert.equal(usage(db).used,high)
   assert.equal(stamp(),beforeEviction)
@@ -720,6 +768,7 @@ async function interruptedErasure(){
 }
 
 
+await ownerExercise()
 await migration()
 await access()
 await transition()

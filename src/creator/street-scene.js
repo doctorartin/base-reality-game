@@ -376,9 +376,9 @@ function overheadProtection(def,mesh){
     if(stop<len)cam.copy(origin).addScaledVector(v,stop)
   }
 }
-export function renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surround){
+export function renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surround,preview){
   const modern=pkg.street.version>=2,remote=site.kind==='area'
-  const mats=(modern?cityMaterials:streetMaterials)(site,pkg,sky),b=new Batch(mats)
+  const mats=(modern?cityMaterials:streetMaterials)(site,pkg,sky,preview?.atlases),b=new Batch(mats)
   const {houses,lanes}=pkg.street
   const [l,t,r,d]=site.bounds
   const ground=pkg.street.ground||'lawn'
@@ -423,18 +423,26 @@ export function renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surrou
   // Standalone rooms and existing places never enter this branch.
   for(const part of group.children)if(part.material===mats.leaf)part.castShadow=true
   const sun=scene.children.find(o=>o.isDirectionalLight)
-  if(sun&&remote){
+  function focusSun(){
+    if(!sun||!remote)return
     const [x,z]=world(0,0)
     sun.target.position.set(x,0,z)
     sun.position.set(x-50,70,z+60)
     sun.shadow.needsUpdate=true
   }
-  const view=(remote||site.outline)&&pkg.street.version===3?horizon(group,mats,site,pkg,sun,surround):null
+  // Preparing a neighbour must not move the active street's shadow camera.
+  if(!preview)focusSun()
+  const view=(remote||site.outline)&&pkg.street.version===3?horizon(group,mats,site,pkg,sun,surround,preview):null
   const panels=cladding(group,mats,sky,pkg.street.panels,view)
+  const warmContext=preview?ms=>view.warm(ms,panels?.refresh):undefined
+  const showContext=preview?visible=>{
+    if(visible){warmContext();focusSun()}
+    view.show(visible)
+  }:view?.show
   const context=view?places=>{view.context(places);panels?.refresh()}:remote?surroundings(group,mats,site,pkg,sun,surround):null
   const shield=overheadProtection(pkg.street,panels?.mesh)
   const guide=props.some(q=>q.kind==='directory')?signage(pkg,site,props,doors,blocks,(x,z)=>local(site.game,[x,z]),world):null
-  return {car,doors,mats,context,showContext:view?.show,props,shield,guide,report:view?.report,bearings:view?.bearings,reset(){
+  return {car,doors,mats,context,showContext,warmContext,props,shield,guide,report:view?.report,bearings:view?.bearings,reset(){
     resetFurniture(props)
     if(guide)guide.current=null
     for(const a of actors)if(a.native){

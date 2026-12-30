@@ -47,7 +47,9 @@ def run(s,route):
  if route=='creator':
   raw=Path(os.environ['ROOM_PACKAGE']).read_bytes()
   h.enterMap(s)
+  s.click('#modeBuild')
   s.file('#uploadBuild',raw,'Connected entrances · practice 3D package.br.json')
+  h.confirm(s)
   s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=190000)
   s.ready()
   assert q('G.created.current.pkg')==json.loads(raw) and q('G.created.current.place.draft')

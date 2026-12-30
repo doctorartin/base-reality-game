@@ -8,6 +8,7 @@ import {drawMesh,detailBatch} from './living.js'
 import {cityMaterials} from './street-surfaces.js'
 import {partsFor,rigs,clips,pose} from './library.js'
 import {project,local} from './site.js'
+import {checkedPart} from './city-stream.js'
 const cube=new T.BoxGeometry(),cylinder=new T.CylinderGeometry(.5,.5,1,12),sphere=new T.SphereGeometry(.5,8,6)
 const prism=new T.BufferGeometry()
 prism.setAttribute('position',new T.Float32BufferAttribute([
@@ -154,8 +155,10 @@ function groundShadows(group,blocks,site,moving=false){
   g.setIndex(indices)
   group.add(new T.Mesh(g,new T.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1})))
 }
-export function attach(site,pkg,scene,place,sky,surround){
-  const checked=checkPackage(pkg,site,false)
+export function attach(site,pkg,scene,place,sky,surround,preview){
+  // Only an exact, in-memory site/package pair from the complete private
+  // city check can reuse its proof. Every other source takes the normal path.
+  const checked=(preview&&checkedPart(site,pkg))||checkPackage(pkg,site,false)
   const group=new T.Group(),batch=new Batch(),blocks=[],actors=[],defs=new Map(pkg.meshes.map(m=>[m.id,m]))
   const [l,t,r,b]=site.bounds,frame=site.game,origin=frame[0],xAxis=frame[1][0]-origin[0],zAxis=frame[1][1]-origin[1]
   const angle=Math.atan2(-zAxis,xAxis),scale=Math.hypot(xAxis,zAxis)
@@ -164,7 +167,7 @@ export function attach(site,pkg,scene,place,sky,surround){
   const [startX,startZ]=world(...arrival),[cx,cz]=world(0,(t+b)/2)
   group.name='Shared · '+pkg.name
   group.position.set(origin[0],0,origin[1]);group.rotation.y=angle;group.scale.set(scale,1,scale)
-  const street=pkg.street?renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surround):null
+  const street=pkg.street?renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surround,preview):null
   if(!street)paving(site,group)
   const modern=pkg.format===currentFormat||pkg.format===districtFormat
   const mats=street?.mats||(pkg.meshes.some(m=>m.vertices)?cityMaterials(site,pkg,sky):null)
@@ -367,6 +370,10 @@ export function attach(site,pkg,scene,place,sky,surround){
       street?.dispose();group.removeFromParent()
       const materials=new Set()
       group.traverse(o=>{if(o.isMesh){o.geometry.dispose();materials.add(o.material)}})
-      for(const mat of materials){if(!mat.userData.sharedAtlas)mat.map?.dispose();mat.dispose()}
+      for(const mat of materials){
+        if(mat===preview?.atlases.leaf)continue // owned by the pinned arrival
+        if(!mat.userData.sharedAtlas)mat.map?.dispose()
+        mat.dispose()
+      }
     }}
 }

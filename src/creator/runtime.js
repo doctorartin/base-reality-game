@@ -1,5 +1,5 @@
-import {citySite,cityPoint,cityBounds} from './city-stream.js'
-import {listPlaces,readBuild,buildId,draftId,requested,pack} from './store.js'
+import {citySite,cityPoint,cityBounds,privateCity,nextPart} from './city-stream.js'
+import {listPlaces,readBuild,buildId,draftId,requested,pack,drafts} from './store.js'
 import {project,siteFor,intersectsPlace} from './site.js'
 import {attach,mountEntrance} from './scene.js'
 import {world} from '../shared.js'
@@ -39,7 +39,9 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null){
     if(!requested)return null
     for(let i=0;i<2;++i){
       try{
-        const res=await readBuild(draftId||buildId,!!draftId)
+        let res=await readBuild(draftId||buildId,!!draftId)
+        if(res.draft&&(res.draft.cityRoot||res.place.batch))
+          res=await privateCity(res,await pack('registry'),id=>drafts('get',id))
         if(res.pkg.street&&!regionAt(res.site.mark)){
           const data=await cityExtracts().catch(()=>null)
           if(data)res.surround=extractReference(res.site,data,res.pkg.street.version===3?475:174)
@@ -53,6 +55,18 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null){
     }
   }
   async function refresh(){
+    if(primary?.area){
+      // Private areas do not depend on the public catalog. Warm the first
+      // approach (and any immediate junction) before the opening frame.
+      const m=primary.asset
+      while(installed.size<4){
+        const part=nextPart(primary.area,installed,m,m,null,m.startX,m.startZ,failed,installed.size===1?155:70)
+        if(!part)break
+        await new Promise(resolve=>setTimeout(resolve,0))
+        prepare(part)
+      }
+      return
+    }
     try{
       const listings=await listPlaces()
       if(primary?.place.batch)return
@@ -86,8 +100,10 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null){
     }catch{primary?.asset?.street?.context?.([])} // A standalone scene never mounts another claim in the same world instance.
   }
   let bounds,dirty=false
-  function mount(res){
-    const asset=attach(res.site,res.pkg,outside.scene,res.place,outside.sky.material.map,res.surround)
+  function mount(res,defer=false){
+    const area=primary?.area
+    const preview=area&&{defer,atlases:area.atlases,adjacent:[...area.parts.values()].filter(p=>p.site!==res.site).map(p=>p.site)}
+    const asset=attach(res.site,res.pkg,outside.scene,res.place,outside.sky.material.map,res.surround,preview)
     if(asset.street){
       if(neighbours.length)asset.street.context?.(neighbours.filter(q=>q.id!==res.place.id))
       asset.walkers=installWalkers(asset,outside)
@@ -117,8 +133,62 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null){
       finally{waiting.delete(meta.id)}
     }
   }
-  // Read only directly connected chunks close to a crossing. Public
-  // metadata and private IndexedDB drafts use the same validated links.
+  function remove(m){
+    m.detach?.();m.dispose();installed.delete(m.place.id)
+    if(m.place.batch)dirty=true
+  }
+  function idle(run,timeout){
+    if(globalThis.requestIdleCallback)requestIdleCallback(run,{timeout})
+    else setTimeout(run,0)
+  }
+  const warming=new Set()
+  function warm(){
+    const [m]=warming
+    if(!m.group.parent||m.street.warmContext(6))warming.delete(m)
+    if(warming.size)idle(warm,40)
+  }
+  function prepare({target,victim},defer=false){
+    const asset=mount(target,defer)
+    asset.street.showContext(false)
+    if(victim)remove(victim)
+    updateBounds()
+    if(defer){
+      warming.add(asset)
+      if(warming.size===1)idle(warm,40)
+    }
+  }
+  let scheduled=false
+  function streamArea(m,x,z){
+    if(!m)return
+    // At a tight intersection the arrival and the occupied vehicle may
+    // both be pinned far away. Release any extra slots once safely clear.
+    if(installed.size>4){
+      const distant=[...installed.values()].filter(a=>a!==m&&a!==occupied()&&a!==primary.asset&&!a.contains(x,z,-60))
+      while(installed.size>4&&distant.length)remove(distant.pop())
+    }
+    const next=()=>current&&installed.get(current.place.id)===current&&
+      nextPart(primary.area,installed,current,primary.asset,occupied(),player.x,player.z,failed)
+    const part=next()
+    if(!part)return
+    const install=part=>{
+      try{prepare(part,true)}
+      catch{failed.set(part.target.place.id,performance.now()+8000)}
+    }
+    // Busy mobile browsers can delay idle callbacks. Never wait for one
+    // when the approaching street is close to the vehicle warning range.
+    if(part.nearest<36)return install(part)
+    if(scheduled)return
+    // One task at a time. Re-rank after a turn, reset or room transition,
+    // so stale work never replaces the scene the player is now using.
+    scheduled=true
+    const run=()=>{
+      scheduled=false
+      const part=next()
+      if(part)install(part)
+    }
+    idle(run,160)
+  }
+  // Public visits still read only directly connected places on approach.
   async function streamCity(m,x,z){
     if(!m||waiting.size>=1)return
     const toLoad=m.place.links.map(link=>{
@@ -136,7 +206,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null){
         const victim=[...installed.values()].filter(a=>a!==m&&a!==pinned&&a!==primary.asset&&!a.contains(x,z,-28))
           .sort((a,b)=>distance(b)-distance(a))[0]
         if(!victim||distance(victim)<d+48)continue
-        victim.detach?.();victim.dispose();installed.delete(victim.place.id);dirty=true
+        remove(victim)
       }
       waiting.add(id)
       try{
@@ -152,7 +222,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null){
     const assets=[...installed.values()]
     bounds=cityBounds(assets)
     dirty=false
-    for(const m of assets)m.street?.context?.(assets.filter(a=>a!==m).map(a=>a.site))
+    if(!primary?.area)for(const m of assets)m.street?.context?.(assets.filter(a=>a!==m).map(a=>a.site))
   }
   let age=2
   function tick(dt,inside){
@@ -162,27 +232,31 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null){
     else {
       const {x,z}=player
       const city=!!primary?.place.batch
-      const refresh=age>(city ? .36 : .75)
+      const refresh=age>(primary?.area ? .18 : city ? .36 : .75)
       if(refresh){
         age=0
         if(directory.length)nearby(x,z)
         if(facades.size)nearbyDoors(x,z)
       }
-      for(const [id,m] of installed){
+      for(const m of installed.values()){
         const d=(m.cx-x)**2+(m.cz-z)**2
-        if(d>((city?130:208)+(m.site.outline?m.radius:0))**2&&m!==primary?.asset&&(!city||occupied()!==m)){
-          if(city)dirty=true
-          m.detach?.();m.dispose();installed.delete(id);continue
+        if(!primary?.area&&d>((city?130:208)+(m.site.outline?m.radius:0))**2&&m!==primary?.asset&&(!city||occupied()!==m)){
+          remove(m);continue
         }
-        m.group.visible=d<(m.radius+135)**2
+        if(!primary?.area)m.group.visible=d<(m.radius+135)**2
+        else if(refresh)m.group.visible=m.contains(x,z,m.group.visible?-210:-175)
         if(m.contains(x,z,m.site.kind==='infill'?-1.8:0))current=m
       }
       if(city){
         if(!current)current=Array.from(installed.values()).find(m=>m.contains(x,z,-.2))
-        if(refresh)streamCity(current,x,z)
+        if(primary.area){
+          if(current)current.group.visible=true
+          if(refresh||current!==previous)streamArea(current,x,z)
+        }else if(refresh)streamCity(current,x,z)
         const changed=dirty
         if(dirty)updateBounds()
-        if(current!==previous||changed||refresh)for(const m of installed.values())m.street?.showContext?.(m===current)
+        if(current!==previous||!primary.area&&(changed||refresh))
+          for(const m of installed.values())m.street?.showContext?.(m===current)
       }
     }
     if(current)current.tick(dt)
@@ -192,7 +266,32 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null){
       onChange(current?.place,primary?.draft)
     }
   }
-  return {source,refresh,tick,roomKey,entrances,
+  // The private map can inspect every validated outline without rendering
+  // the city or consulting the public registry. Mount only a confirmed
+  // destination. No coordinate or part ID ever needs to travel in a URL.
+  function previewPlan(){
+    if(!primary?.draft)return
+    const {area,site}=primary
+    const parts=area?[...area.parts.values()]:[primary]
+    const asset=part=>site.entry?chamber:installed.get(part.place.id)
+    function destination(part,x,z){
+      if(!parts.includes(part))return
+      if(!asset(part)&&area){
+        let victim
+        if(installed.size>=4){
+          // Do not tear down the current location if a pick fails.
+          const options=[...installed.values()].filter(m=>m!==primary.asset&&m!==current&&m!==occupied())
+          const distance=m=>Math.hypot(m.cx-x,m.cz-z)
+          victim=options.sort((a,b)=>distance(b)-distance(a))[0]
+          if(!victim)return
+        }
+        try{prepare({target:part,victim},true)}catch{return}
+      }
+      return asset(part)
+    }
+    return {parts,asset,destination,perimeter:area?.perimeter,room:!!site.entry}
+  }
+  return {source,refresh,tick,roomKey,entrances,previewPlan,
     get roomRevision(){return roomRevision},
     get current(){return current},
     get primary(){return primary},
@@ -236,20 +335,35 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null){
       return false
     },
     draw(ctx,k,x,z){
-      for(const m of installed.values()){
-        if((m.cx-x)**2+(m.cz-z)**2>(200+(m.site.outline?m.radius:0))**2||m.site.entry)continue
-        const [l,t,r,b]=m.site.bounds
-        ctx.save();ctx.translate(...m.site.game[0]);ctx.rotate(-m.angle)
+      const area=primary?.area
+      if(area){
+        ctx.save();ctx.beginPath()
+        for(const ring of area.perimeter||[...area.parts.values()].map(m=>m.ring)){
+          ctx.moveTo(...ring[0]);for(const p of ring)ctx.lineTo(...p)
+          ctx.closePath()
+        }
+        ctx.fillStyle='#78d7b4';ctx.fill('evenodd')
+        if(area.perimeter){ctx.strokeStyle='#275450';ctx.lineWidth=1.5/k;ctx.stroke()}
+        ctx.restore()
+      }
+      for(const part of (area?.parts||installed).values()){
+        const {site,pkg}=part,m=installed.get(part.place.id)
+        const [cx,cz]=site.game[0],[l,t,r,b]=site.bounds
+        if(site.entry||(area?(cx-x)**2+(cz-z)**2>(320/k+Math.hypot(r,b))**2:
+          (m.cx-x)**2+(m.cz-z)**2>(200+(site.outline?m.radius:0))**2))continue
+        ctx.save();ctx.translate(...site.game[0]);ctx.rotate(-(m?.angle||0))
         ctx.fillStyle='#78d7b4';ctx.strokeStyle='#275450';ctx.lineWidth=1.5/k
-        if(m.site.outline){
-          ctx.beginPath();for(const p of m.site.outline)ctx.lineTo(...p)
-          ctx.closePath();ctx.fill();ctx.stroke();ctx.clip()
+        if(site.outline){
+          ctx.beginPath();for(const p of site.outline)ctx.lineTo(...p)
+          ctx.closePath()
+          if(!area){ctx.fill();ctx.stroke()}
+          ctx.clip()
         }else{ctx.fillRect(l,t,r-l,b-t);ctx.strokeRect(l,t,r-l,b-t)}
         ctx.fillStyle='#377873'
-        for(const [x,z,u,v,w] of m.pkg.street?.lanes||[]){
+        for(const [x,z,u,v,w] of pkg.street?.lanes||[]){
           ctx.beginPath();ctx.moveTo(x,z);ctx.lineTo(u,v);ctx.lineWidth=w;ctx.strokeStyle='#f0eedd';ctx.stroke()
         }
-        for(const a of m.blocks)if(!a.broken){
+        for(const a of m?.blocks||pkg.street.houses)if(!a.broken){
           if(!a.ring)ctx.fillRect(a.x-a.w/2,a.z-a.d/2,a.w,a.d)
           else{
             ctx.beginPath()
@@ -261,7 +375,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null){
           }
         }
         ctx.fillStyle='#fff9cc'
-        for(const a of m.actors)if(!a.broken){ctx.beginPath();ctx.arc(a.a.x,a.a.z,3/k,0,Math.PI*2);ctx.fill()}
+        for(const a of m?.actors||[])if(!a.broken){ctx.beginPath();ctx.arc(a.a.x,a.a.z,3/k,0,Math.PI*2);ctx.fill()}
         ctx.restore()
       }
     }

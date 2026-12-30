@@ -27,15 +27,35 @@ const choiceKey=js.match(/([\w$]+)="br\.build-checks\.tab\.1"/)?.[1]
 assert(choiceKey)
 const readChoice='sessionStorage.getItem('+choiceKey+')==="yes"'
 const writeChoice='sessionStorage.setItem('+choiceKey+',"yes")'
-const replayTab=js.match(/([\w$]+)="br\.replay\.tab\.1"/)?.[1]
-const replayStep=js.match(/([\w$]+)="br\.replay\.next\.1"/)?.[1]
-assert(replayTab&&replayStep&&replayTab!==replayStep)
+// The two audiences share an expiry/one-use handoff implementation. Verify
+// the complete key factory, both calls, and all reads and writes in the bundle.
+const storage=js.match(/function ([\w$]+)\(([\w$]+)\)\{let ([\w$]+)=\2\?"br\.test-replay\.":"br\.replay\.",([\w$]+)=\3\+"tab\.1",([\w$]+)=\3\+"refusal\.1",([\w$]+)=\3\+"next\.1"/)
+assert(storage)
+const [,choiceFactory,,,replayTab,refusal,replayStep]=storage
+assert.equal(new Set([replayTab,refusal,replayStep]).size,3)
+assert(js.includes('return{tab:'+replayTab+',refusal:'+refusal+',nextPage:'+replayStep+',until:'))
+assert(js.includes(choiceFactory+'(!0)')&&js.includes(choiceFactory+'(!1)'))
+const audience=js.match(/let\{tab:([\w$]+),refusal:[\w$]+,nextPage:([\w$]+),until:[\w$]+,forgetTab:[\w$]+,takeHandoff:[\w$]+\}=[\w$]+\?\.choice\|\|([\w$]+)\(!1\)/)
+assert(audience&&audience[3]===choiceFactory&&audience[1]!==audience[2])
 const writeTab=js.match(/sessionStorage\.setItem\([\w$]+,String\([\w$]+\)\)/)?.[0]
 const writeStep=js.match(/sessionStorage\.setItem\([\w$]+,\[[\w$]+,[\w$]+,Math\.min\([\w$]+,Date\.now\(\)\+3e5\)\]\.join\("\/"\)\)/)?.[0]
-assert(writeTab?.startsWith('sessionStorage.setItem('+replayTab+','))
-assert(writeStep?.startsWith('sessionStorage.setItem('+replayStep+','))
+assert(writeTab?.startsWith('sessionStorage.setItem('+audience[1]+','))
+assert(writeStep?.startsWith('sessionStorage.setItem('+audience[2]+','))
+// A distinct optional grant carries an opaque transition across a single
+// same-tab preview or sign-in. Only the local draft key, random build and
+// attempt keys, resumed flag, scale and a short-lived time are allowed.
+const previewKey=js.match(/([\w$]+)="br\.preview\.transition\.1"/)?.[1]
+const signinKey=js.match(/([\w$]+)="br\.builder\.signin\.1"/)?.[1]
+assert(previewKey&&signinKey&&previewKey!==signinKey)
+const checkWrites=[...js.matchAll(/\.linked\?\.\(\)\)try\{(sessionStorage\.setItem\(([\w$]+),JSON\.stringify\(\{id:[\w$]+,\.\.\.([\w$]+)\(([\w$]+)\),scope:\4\.scope,clock:Date\.now\(\)\}\)\))/g)]
+assert.equal(checkWrites.length,2)
+assert.deepEqual(new Set(checkWrites.map(m=>m[2])),new Set([previewKey,signinKey]))
+const signals=js.match(/([\w$]+)=([\w$]+)=>\(\{build:\2\?\.build,attempt:\2\?\.attempt,resumed:!!\2\?\.resumed\}\)/)
+assert(signals&&checkWrites.every(m=>m[3]===signals[1]))
+const readBack=js.match(/function ([\w$]+)\(([\w$]+)=([\w$]+)\)\{try\{let ([\w$]+)=JSON\.parse\((sessionStorage\.getItem\(\2\))\);if\((sessionStorage\.removeItem\(\2\)),\4\?\.id===[\w$]+&&Date\.now\(\)-\4\.clock<6e5&&[\w$]+\.linked\?\.\(\)\)/)
+assert(readBack&&readBack[3]===previewKey&&js.includes(readBack[1]+'('+signinKey+')'))
 let rest=js
-for(const expected of [readCue,writeCue,writeSave,'sessionStorage.getItem('+saveKey+')','sessionStorage.removeItem('+saveKey+')',
+for(const expected of [...checkWrites.map(m=>m[1]),readBack[5],readBack[6],readCue,writeCue,writeSave,'sessionStorage.getItem('+saveKey+')','sessionStorage.removeItem('+saveKey+')',
     writeTab,writeStep,'sessionStorage.getItem('+replayTab+')','sessionStorage.removeItem('+replayTab+')',
     'sessionStorage.getItem('+replayStep+')','sessionStorage.removeItem('+replayStep+')',
     readChoice,readChoice,writeChoice,'sessionStorage.removeItem('+choiceKey+')']){

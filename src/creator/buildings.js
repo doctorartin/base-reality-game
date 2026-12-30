@@ -17,20 +17,28 @@ export const newEntrance=key=>key?.startsWith('facade.')
 // The package and ownership info stay out of the door's serializable data.
 const roomTargets=new WeakMap()
 export const streetInterior=door=>roomTargets.get(door)
-export function bindStreetInteriors({site,pkg,place,street},trial){
-  if(!street.doors?.length||!place||trial||place.sample||place.study)return
-  const doors=new Map(street.doors.map(d=>[d.slot,d]))
-  const houses=pkg.street.houses
+// In Play, the live door points to its verified parent. Outside a private
+// preview the same choices are available on the saved street in Build.
+// In either case derive doors from the checked package, never a URL.
+export function streetRooms(pkg,place){
+  const houses=pkg.street?.houses
+  if(!houses?.length||!place||place.sample||place.study)return []
   const full=houses.reduce((n,h)=>n+(h.occupancy?.rooms?.length||0),0)>=maxLocalRooms
+  const options=[]
   for(const [house,h] of houses.entries()){
-    // The existing contract reserves a creator's explicit shop and its
-    // counter for the whole wing. An automatic counter can be relocated.
     if(pkg.play?.shops?.some(s=>s.house===h.id))continue
     for(let entrance=0;entrance<(h.doors?.length||(h.entry?1:0));entrance++){
-      const door=doors.get(localDoorSlot(site,house,entrance))
-      if(!door||h.occupancy?.rooms?.some(r=>r.entrance===entrance))continue
-      roomTargets.set(door,{house,entrance,pkg,place,full})
+      if(!h.occupancy?.rooms?.some(r=>r.entrance===entrance))options.push({house,entrance,pkg,place,full})
     }
+  }
+  return options
+}
+export function bindStreetInteriors({site,pkg,place,street},trial){
+  if(!street.doors?.length||trial)return
+  const doors=new Map(street.doors.map(d=>[d.slot,d]))
+  for(const room of streetRooms(pkg,place)){
+    const door=doors.get(localDoorSlot(site,room.house,room.entrance))
+    if(door)roomTargets.set(door,room)
   }
   return ()=>{for(const door of doors.values())roomTargets.delete(door)}
 }

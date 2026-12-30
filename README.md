@@ -1,10 +1,16 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V60 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V61 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V60 · Optional replay
+## Production V61 · Build and return
+
+Open [Build](https://playbasereality.com/?create=area) from the minimap or the Play / Build switch. Pick an area, download its kit and give the ZIP to an assistant. Already have a finished `.br.json`? Upload it directly. The map shows where it belongs. Confirm the location to play privately.
+
+**Resume build** takes you to the last saved area in this browser. In a private preview, tap the minimap, pick an open spot and choose **Spawn here**. **Leave preview** returns to the shared map. Your draft stays private until you choose to publish. [Build your first area](CONTRIBUTING.md#add-a-place).
+
+## Optional replay
 
 You can play immediately. Choose **Allow replay** to help the owner see where controls or build steps get confusing. **No thanks** keeps replay off. You can change your choice in **?**.
 
@@ -14,7 +20,7 @@ Choose **Stop and delete replays** in Help to stop sharing and remove live acces
 
 ## Fix a build
 
-In [Map](https://playbasereality.com/?create=area), use the upload arrow beside **Find a place**. Choose the finished `.br.json` file. If a check fails, follow the repair message. For a package error, use **Copy repair prompt** and give it to the builder who has your kit. Choose **Upload repaired package** when the replacement is ready. Keep your original until the preview works.
+In [Build](https://playbasereality.com/?create=area), choose **Upload a package** or **Upload a revision**. Choose the finished `.br.json` file. If a check fails, follow the repair message. For a package error, use **Copy repair prompt** and give it to the builder who has your kit. Choose **Upload repaired package** when the replacement is ready. Keep your original until the preview works.
 
 Build checks are off by default. You can send one error report or turn on **Share build checks** for this tab in Help. These reports group technical outcomes. They omit filenames, package contents and account identifiers. Your private draft stays in this browser until you choose to publish. Renewing a reservation is a separate action that sends a checkpoint for validation.
 
@@ -32,7 +38,7 @@ The game counts play and building milestones, time in play and campaign labels p
 
 ## Creator Expansion
 
-[Open World](https://playbasereality.com/?create=area) and choose a city. Mint names mark a playable centre. A yellow city may already have playable blocks. Tap its name to see what is open, adjust the area and download a kit for a centre, district or block. Compare the options in [Helsinki](https://playbasereality.com/?create=area&city=658225). A kit is free to download as a guest. Read [how to build and get credit](CONTRIBUTING.md#add-a-place).
+[Open Build](https://playbasereality.com/?create=area) and choose a city. Mint names mark a playable centre. A yellow city may already have playable blocks. Tap its name to see what is open, adjust the area and download a kit for a centre, district or block. Compare the options in [Helsinki](https://playbasereality.com/?create=area&city=658225). A kit is free to download as a guest. Read [how to build and get credit](CONTRIBUTING.md#add-a-place).
 
 ## Driving
 
@@ -80,7 +86,7 @@ On desktop, move with **W A S D** and drag to look. On touchscreens, drag on the
 
 ## Add a street or an interior
 
-Open [Map in the game](https://playbasereality.com/). Select a place, check the boundary or entrance and download the Builder Kit. Give the ZIP alone to Astra in Persistent Mode. Upload the returned `.br.json` unchanged to play a private draft. Sign in to reserve a centre or publish. [Follow the contribution guide](CONTRIBUTING.md#add-a-place).
+Choose **Build** under the minimap or switch to **Build** on the map. Select a yellow city, district or block and review the outline. Download the ZIP, give it to GPT-6.3 Astra or Claude Opus 5.6 with code and file tools, then upload the single finished `.br.json`. Check the location and choose **Preview world**. Use the private map to pick a point and **Spawn here** anywhere in the saved area. **Leave preview** returns to the main map. You can return to a saved kit or a locked preview in the same browser. Only a separate, signed-in publication makes it public. See the [builder guide](CONTRIBUTING.md#add-a-place) for recovery, older releases and publication.
 
 The installed game resolves named materials, native building plans, residents, vehicles and actions. New street kits support formed panels, mapped building contours, linked terraces and native interactive furnishings. A kit includes reviewed read-only source and verified offline client bytes from the same release. The building assistant can use `python3 preflight.py`, `node finish.mjs` and `python3 view-draft.py --navigation` in the extracted ZIP with Playwright, Chromium and WebGL 2. Compare the rendered result to permitted sources and check movement and actions. Report missing evidence separately. The creator does not need these tools on their phone.
 

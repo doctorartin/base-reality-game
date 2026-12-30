@@ -2,7 +2,7 @@
 // gameplay, the visitor's DOM, external URLs or their private build files.
 import {expandFrames,decodeEvent,validateChunk,maxParts,version} from './wire.js'
 import {sceneView,sceneSummary,car,person} from './scene-wire.js'
-import {outcomes,failure} from '../creator/check-codes.js'
+import {outcomes,failure,linkedSteps,linkedFailure} from '../creator/check-codes.js'
 
 const screens={game:'Game',help:'Help',map:'World map',build:'Builder',preview:'Private preview',
   share:'Sharing',feedback:'Feedback',account:'Account',knockout:'Recovery',redacted:'Private view',
@@ -32,13 +32,13 @@ function activity(view){
 const sizes={empty:'Empty',to96k:'≤96 KiB',to1m:'≤1 MiB',to16m:'≤16 MiB',over16m:'>16 MiB'}
 const isInput=e=>['press','drag','release','cancel','tap','pinch','sticks','button','key','point','map_gesture'].includes(e.kind)
 const isBuilder=e=>e.kind==='screen'?['map','build','preview'].includes(e.screen):
-  ['check','upload_open','upload','kit_start','kit','map','map_exit','map_gesture','select','resize','label',
+  ['builder','check','upload_open','upload','kit_start','kit','map','map_exit','map_gesture','select','resize','label',
     'preview','publish','publish_start','reserve','renew','unreserve','search','signin','signin_needed'].includes(e.feature||e.kind)
 function flag(e){
   if(e.kind==='crash'||e.kind==='ko'||e.kind==='surface'&&e.broken)return 'impact'
   if(e.kind==='gap'||e.kind==='missing')return 'gap'
   if(['error','blocked','feedback_error','unavailable'].includes(e.kind)||e.stage==='failure'||
-    e.kind==='check'&&(failure(e.step)||e.step==='chooser.cancel'))return 'failure'
+    e.kind==='check'&&(failure(e.step)||e.step==='chooser.cancel')||e.kind==='builder'&&linkedFailure(e.step))return 'failure'
   return ''
 }
 function screenInfo(e){
@@ -51,6 +51,7 @@ function describe(e){
     case 'missing':return e.label
     case 'gap':return e.count+' dropped samples'
     case 'screen':return join(screens[e.screen],screenInfo(e))
+    case 'builder':return join(linkedSteps[e.step],e.flow,e.scope!=='unknown'&&e.scope)
     case 'check':return join(outcomes[e.step][0],e.flow,e.scope!=='unknown'&&e.scope,
       e.file!=='unknown'&&e.file.replace('_','.'),sizes[e.size],e.version!=='unknown'&&e.version)
     case 'feature':return join(title(e.feature),e.stage,e.reason!=='none'&&e.reason)

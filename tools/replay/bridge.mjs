@@ -24,7 +24,8 @@ if(sample&&existsSync(sample)){
   assets['/admin-replay-example.json']=['application/json',JSON.stringify({release,chunks,session:{
     v:1,part:chunks.length,start:chunks[0].start,end:chunks.at(-1).end,release}})]
 }
-globalThis.syntheticBinding={...state,assets,atlas:{...state.atlas,kit:{basis:{source}}},covers:{},stockData:'',source:{hash:source}}
+globalThis.syntheticBinding={...state,assets,atlas:{...state.atlas,cityIndex:file('src/creator/cities.gz').toString('base64'),
+  kit:{basis:{source}}},covers:{},stockData:'',source:{hash:source}}
 const built=await build({entryPoints:['worker/index.js'],write:false,bundle:true,format:'esm',target:'es2022',
   plugins:[{name:'in-memory-fixture',setup(ctx){
     ctx.onResolve({filter:/generated\.js$/},()=>({path:'fixture',namespace:'local'}))

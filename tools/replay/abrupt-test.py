@@ -209,7 +209,7 @@ def exercise(browser, w):
         s.click('#traceYes')
         s.p.wait_for_function("() => document.querySelector('#traceNotice').textContent.includes('Sharing this tab')", polling=50)
         background(s)
-        s.click('#globe')
+        s.click('#buildMode')
         s.at('#creatorMap[open] #uploadBuild').wait_for()
         with s.p.expect_response(lambda r: contains(r.request, 'check', 'chooser.open')) as saved:
             with s.p.expect_file_chooser() as chooser:

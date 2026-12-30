@@ -1,7 +1,7 @@
 """Browser upload, recovery, and first playable frame against a disposable Worker.
 See docs/builder-checks.md. Never points at a hosted game or a real account.
 """
-import copy,hashlib,json,math,os,shutil,subprocess,sys,tempfile,traceback,zipfile
+import copy,json,math,os,shutil,sys,traceback
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
@@ -51,7 +51,7 @@ def opt_in(s):
  assert s.at('#traceToggle').get_attribute('aria-pressed')=='false'
  s.click('#guide .close')
 def open_map(s):
- s.click('#globe')
+ s.click('#buildMode')
  s.at('#creatorMap[open] #uploadBuild').wait_for()
 def observe(s):
  s.sent=[];s.posts=[];s.responses=[]
@@ -81,6 +81,7 @@ def seen(s,*required):
  assert all(code==200 for code in s.responses),s.responses
 def problem(s,content,step,name='private-original.br.json',button='#uploadBuild',keep=False):
  before=len(s.sent)
+ if button=='#uploadBuild' and not s.at('#uploadBuild').is_visible():button='#uploadFinished'
  s.file(button,content,name)
  check_page(s,step)
  seen(s,step)
@@ -91,6 +92,7 @@ def problem(s,content,step,name='private-original.br.json',button='#uploadBuild'
   assert s.at('textarea[aria-label="Targeted repair prompt"]').input_value()
  h.log('PASS',step,'→',events)
 def await_preview(s,where):
+ h.confirm(s)
  s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=210000)
  s.ready()
  assert 'check=' not in s.p.url
@@ -102,7 +104,7 @@ def await_preview(s,where):
  assert not any(x in s.posts for x in ['/api/creator/publish','/api/creator/publish-city','/api/creator/renew'])
  h.log('PASS private first frame',where,steps(s)[-8:])
 def gate(s):
- s.button('Publish')
+ s.button('Publish displayed area')
  h.panel(s,'Keep your build on the map')
  seen(s,'signin.required')
  link=s.at('#buildCommands a.br-primary')
@@ -123,9 +125,9 @@ def gate(s):
  s.at('#buildCommands .br-primary').filter(has_text='Publish').wait_for()
  for code,reason in [(503,'publish.network'),(403,'publish.auth'),(400,'publish.validation')]:
   s.p.route('**/api/creator/publish',lambda r:r.fulfill(status=code,json={'error':'Synthetic refusal'}),times=1)
-  s.button('Publish');check_page(s,reason);seen(s,reason)
+  s.button('Publish displayed area');check_page(s,reason);seen(s,reason)
   assert 'publish.complete' not in steps(s)
- s.button('Publish')
+ s.button('Publish displayed area')
  s.p.wait_for_url('**/?build=*',wait_until='domcontentloaded',timeout=160000)
  s.ready()
  seen(s,'publish.started','publish.complete')
@@ -147,10 +149,13 @@ def place(s):
  s.button('Send this report once');seen(s,'json.invalid')
  assert len(s.sent)==1 and s.sent[0]['mode']=='once'
  close(s)
+ s.click('#closeSheet')
+ s.click('#buildPrivacy > summary')
  choice=s.at('#mapSheet .checkChoice button')
  assert choice.get_attribute('aria-pressed')=='false'
  s.click(choice)
  assert choice.get_attribute('aria-pressed')=='true'
+ s.click('#continueBuild')
  with s.p.expect_file_chooser() as picker:s.click('#uploadFinished')
  picker.value.set_files([])
  seen(s,'chooser.cancel')
@@ -172,8 +177,11 @@ def place(s):
  problem(s,dict(pkg,pin='wrong'),'package.pin')
  close(s)
  another=s.e("fetch('/api/creator/play?id=garden-radio',{headers:{'X-Junction':'16'}}).then(r=>r.json()).then(q=>q.package)")
- problem(s,another,'package.selection',button='#uploadFinished')
+ # The kit is a preference. A different valid area is checked against its
+ # own metadata and cannot slip past the live overlap guard.
+ problem(s,another,'site.overlap',button='#uploadFinished')
  close(s)
+ s.click('#closeSheet')
  problem(s,another,'site.overlap')
  close(s)
  s.p.route('**/api/creator/catalog',lambda r:r.fulfill(status=503,json={'error':'offline'}),times=1)
@@ -246,9 +254,11 @@ def city(s,scale):
  s.shot(scale+'-play')
  s.click('#buildBadge')
  original(s,raw)
- assert s.at('#buildBody button.br-item').count()==count
+ assert not s.at('#buildBody button.br-item').count()
+ assert 'chunk' not in s.at('#buildPanel').inner_text().lower()
+ assert s.at('#publishBuild').inner_text()=='Publish displayed area'
  s.shot(scale+'-review',False)
- s.button('Publish complete '+scale)
+ s.button('Publish displayed area')
  seen(s,'signin.required')
  assert 'Sign in to publish' in s.at('#buildTitle').inner_text()
  assert all(r['flow']==('publish' if r['step'].startswith('signin.') else 'import') for r in s.sent)
@@ -282,47 +292,34 @@ def receipt(s):
  s.click('#cityInfo')
  with s.p.expect_download(timeout=180000) as kit:s.click('#cityDownload')
  assert kit.value.suggested_filename.endswith('Builder Kit.zip')
- with tempfile.TemporaryDirectory(prefix='br-kit-receipt-') as work:
-  path=Path(work)
-  with zipfile.ZipFile(kit.value.path()) as z:z.extractall(path)
-  meta=json.loads((path/'plan.json').read_bytes())
-  assert meta['plan']['cityId']=='658225' and meta['plan']['scale']=='centre'
-  count=len(meta['plan']['chunks'])
-  assert count>1
-  def verify(*args):
-   result=subprocess.run(['node','city.mjs',*args],cwd=work,capture_output=True,timeout=100)
-   assert result.returncode==0,result.stderr[-400:]
-  for n in range(1,count+1):
-   # Mechanical finish only. Keep the survey, flags, rights and joins intact.
-   target=path/'chunks'/str(n)/'work.json'
-   part=json.loads(target.read_bytes())
-   part.update(name=f'Private QA {n}',credit='© OpenStreetMap contributors (ODbL 1.0) · Offline QA fixture. Estimated materials only.')
-   for j,house in enumerate(part['street']['houses']):
-    house.update(tint=['#d0b89f','#bf957b','#dddace','#b7ab95'][(j+n-1)%4],wall='ochre' if j%2 else 'lime')
-   target.write_text(json.dumps(part,ensure_ascii=False))
-   verify('check',str(n))
-  verify('finish')
-  raw=(path/meta['output']).read_bytes()
-  pkg=json.loads(raw)
-  assert pkg['plan']==meta['plan'] and len(pkg['chunks'])==count
-  assert meta['output'].endswith('.br.json')
-  h.log('PASS compiled touch ZIP → city.mjs check / finish',count,'chunks',hashlib.sha256(raw).hexdigest())
+ raw,meta=h.finish_test_city(kit.value.path())
+ s.click('#closeSheet')
+ s.click('#buildPrivacy > summary')
  pref=s.at('#mapSheet .checkChoice button')
  assert not s.sent and pref.get_attribute('aria-pressed')=='false'
  s.click(pref)
- upload=s.at('#mapSheet').get_by_role('button',name='Upload finished build',exact=True)
- problem(s,data('district'),'package.selection',button='#uploadBuild',keep=True)
- close(s)
+ s.click('#continueBuild')
+ upload=s.at('#uploadFinished')
+ # A different valid area must identify itself, not inherit the on-screen
+ # centre selection or leak its chunks. An explicit revision remains scoped.
+ s.file(upload,data('district'))
+ s.at('#confirmPreview').wait_for()
+ assert 'Area verified' in s.at('#mapSheet').inner_text()
+ assert 'Package matched' not in s.at('#mapSheet').inner_text()
+ upload=s.at('#chooseAnother')
  s.file(upload,raw,meta['output'])
  await_preview(s,'centre')
  seen(s,'package.combined','storage.batch')
- assert all(r['scope']=='centre' for r in s.sent)
+ assert {'district','centre'} <= {r['scope'] for r in s.sent}
+ assert sum(row['step']=='preview.first_chunk' for row in s.sent)==1
  s.click('#buildBadge')
- s.at('#buildPanel[open] .br-item').first.wait_for()
+ s.at('#buildPanel[open] #publishBuild').wait_for()
  original(s,raw)
- assert s.at('#buildBody button.br-item').count()==count
+ assert not s.at('#buildBody button.br-item').count()
+ assert 'chunk' not in s.at('#buildPanel').inner_text().lower()
+ assert s.at('#publishBuild').inner_text()=='Publish displayed area'
  assert '/api/creator/reserve' not in s.posts
- h.log('PASS touch receipt, mismatched district caught, exact original and combined centre playable')
+ h.log('PASS touch receipt, other district identified by metadata, exact original and combined centre playable')
 
 def renewal(s):
  s.fixture='rival'
@@ -353,6 +350,7 @@ def startup(s):
  # Registry is in memory for validation. Only the new document fails.
  s.p.route('**/api/creator/registry',lambda r:r.fulfill(status=503,json={'error':'offline'}))
  s.file('#uploadBuild',data('district'))
+ h.confirm(s)
  s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=140000)
  s.ready()
  check_page(s,'preview.registry')

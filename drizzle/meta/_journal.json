@@ -64,6 +64,13 @@
       "when": 1798622100000,
       "tag": "0009_replay_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798632000000,
+      "tag": "0010_builder_evidence",
+      "breakpoints": true
     }
   ]
 }

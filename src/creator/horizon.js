@@ -95,7 +95,7 @@ const append=(dest,b)=>{
   }
 }
 
-export function horizon(parent,mats,site,pkg,sun,surround){
+export function horizon(parent,mats,site,pkg,sun,surround,preview){
   const h=site.bounds[2],limit=streetLimits.area.context
   const connected=site.kind==='extension'
   const regional=regionalReference(connected?{...site,kind:'area'}:site,undefined,515)
@@ -109,7 +109,7 @@ export function horizon(parent,mats,site,pkg,sun,surround){
   parent.add(backdrop);backdrop.name='Reference only · outside the claim'
   let signature,inventory=[],stats={}
 
-  function context(adjacent){
+  function* layers(adjacent){
     const cut=adjacent.filter(p=>p.kind!=='interior'&&p.ring?.length>=3&&(!p.mark||mDist(site.mark,p.mark)<960))
       .map(p=>p.ring.map(v=>local(site.geo,v))).filter(r=>!apart(bounds2(r),[-560,-560,560,560]))
     const targets=cut.concat(places).map(r=>({ring:r,box:bounds2(r)})).sort((a,b)=>a.box[0]-b.box[0]||a.box[1]-b.box[1]||JSON.stringify(a.ring).localeCompare(JSON.stringify(b.ring)))
@@ -133,6 +133,7 @@ export function horizon(parent,mats,site,pkg,sun,surround){
     const logs=[],rendered=[]
     let triangles=count(b),frontage=0
     for(const p of items){
+      yield
       const [x,z,u,v]=p.box,entry={id:p.id,kind:p.kind,source:p.source,
         bounds:p.box.map(n=>+n.toFixed(2)),distance:round(p.distance),span:round(p.span),reduced:!!p.reduced}
       logs.push(entry)
@@ -188,7 +189,9 @@ export function horizon(parent,mats,site,pkg,sun,surround){
       }
     }
     backdrop.traverse(m=>m.geometry?.dispose());backdrop.clear()
+    yield
     b.finish(backdrop,'Nearby context',true,true)
+    yield
     distant.finish(backdrop,'Distant context',false,false)
     inventory=logs.concat(notes)
     stats={triangles,limit,trees,rendered:rendered.length,exclusions:targets.length,draws:backdrop.children.length}
@@ -201,7 +204,21 @@ export function horizon(parent,mats,site,pkg,sun,surround){
     const half=Math.asin(min(1,hypot(r-l,b-t)/max(.01,2*hypot(u,v))))
     return abs(atan2(sin(atan2(-u,-v)-yaw),cos(atan2(-u,-v)-yaw)))<=fov/2+half
   }).map(q=>({id:q.id,reason:q.reason||'in bearing, occlusion unverified'}))
-  context([])
-  return {context,report,bearings,show:visible=>{backdrop.visible=visible}}
+  // Only an invisible incoming private backdrop may be prepared in slices.
+  // Consume the same ordered draw and triangle budget before showing it.
+  let pending
+  function warm(ms=Infinity,complete){
+    if(!pending)return true
+    const until=performance.now()+ms
+    do{
+      if(pending.next().done){pending=null;complete?.();return true}
+    }while(ms===Infinity||performance.now()<until)
+    return false
+  }
+  function context(adjacent){pending=layers(adjacent);warm()}
+  // A verified private area has a fixed footprint. Clip it only once.
+  if(preview?.defer)pending=layers(preview.adjacent)
+  else context(preview?.adjacent||[])
+  return {context,warm,report,bearings,show:visible=>{backdrop.visible=visible}}
 }
 const portalHeight=p=>p.kind==='square'?-.054:-.062

@@ -8,7 +8,7 @@ const offers={
   guideFeedback:'feedback',guideFeature:'feedback',knockoutFeedback:'feedback',knockoutFeature:'feedback',
   retryPreview:'preview',reserveCity:'reserve',publishBuild:'publish',siteSearch:'search',trailer:'trailer'
 }
-const dialogs=['guide','creatorMap','picker','buildPanel','playerCard','feedbackDialog','knockout','loadingScreen']
+const dialogs=['guide','previewMap','creatorMap','picker','buildPanel','playerCard','feedbackDialog','knockout','loadingScreen']
 const dialogue=screen=>['feedback','account','build','redacted','knockout','help'].includes(screen)
 const normal=(n,d)=>Math.min(1000,Math.max(0,Math.round(1000*n/d)))
 export function observeInterface(track,{draft=false,win=window,doc=document}={}){
@@ -20,7 +20,7 @@ export function observeInterface(track,{draft=false,win=window,doc=document}={})
     if(id('playerCard')?.open)return 'account'
     if(id('buildPanel')?.open)return 'build'
     if(id('guide')?.open)return 'help'
-    if(id('creatorMap')?.open||id('picker')?.hidden===false)return 'map'
+    if(id('previewMap')?.open||id('creatorMap')?.open||id('picker')?.hidden===false)return 'map'
     if(id('knockout')?.open)return 'knockout'
     if(id('loadingScreen')?.hidden===false)return 'loading'
     if(video)return 'trailer'
@@ -31,7 +31,7 @@ export function observeInterface(track,{draft=false,win=window,doc=document}={})
     if(closed)return
     const next=getScreen()
     if(next!==screen){
-      if(screen==='map'&&next==='game'){zoom=0;scale='none'}
+      if(screen==='map'&&next!=='map'){zoom=0;scale='none'}
       screen=next
       contacts.clear()
     }

@@ -131,7 +131,9 @@ def run(s,route):
  elif route in ['upload','automatic']:
   h.enterMap(s)
   raw=Path(os.environ['PLAY_SAVE'],('waterfront' if route=='upload' else 'automatic')+'.br.json').read_bytes()
+  s.click('#modeBuild')
   s.file('#uploadBuild',raw,'Quayside 3D package.br.json')
+  h.confirm(s)
   s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=170000)
   s.ready()
   assert q('G.created.current.pkg')==json.loads(raw)

@@ -48,7 +48,7 @@ const offline = [
  "if(res.arrival)console.info('Street arrival [x,z,yaw radians]',res.arrival)",
  "console.info('Checked place.br.json',res.stats)"
 ].join('\n')
-export const engines=['Astra 6.3 Persistent','Fable 5.2 · highest reasoning']
+export const engines=['GPT-6.3 Astra (Persistent)','Claude Opus 5.6']
 // Small, checkable demonstration of local geometry and common gameplay.
 // This example never appears in a new pin's starter.
 function quayExample(recipe){
@@ -125,20 +125,25 @@ export async function collectMap(site,atlas,context,places,settlements,extracts=
 // No partial or online-only ZIPs. The cache holds compressed verified
 // bytes from the current page only. A reload or a new release invalidates it.
 const payload=['index.html','style.css','game.js','registry']
+// A restricted preview gates even these static bytes. Use the browser's
+// site session only on this origin. Never follow a sign-in redirect.
+const viewerRequest={mode:'same-origin',credentials:'same-origin',redirect:'error',referrerPolicy:'no-referrer'}
 let verified
 const sha=async data=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),b=>b.toString(16).padStart(2,'0')).join('')
 async function viewerPart(name,i,[,,length,digest]){
-  let reason='network error'
+  let reason='network error',denied
   for(let n=0;n<2;n++){
     try{
       const response=await fetch('/api/creator/bytes/'+digest+'/'+name+'/'+i,{
-        credentials:'omit',cache:n?'reload':'default',redirect:'error',signal:AbortSignal.timeout(60000)})
+        ...viewerRequest,cache:n?'reload':'default',signal:AbortSignal.timeout(60000)})
+      if(response.status===401||response.status===403){denied=response.status;break}
       if(!response.ok){reason='HTTP '+response.status;continue}
       const bytes=await response.arrayBuffer()
       if(bytes.byteLength!==length||await sha(bytes)!==digest){reason='file did not match this release';continue}
       return bytes
     }catch(error){reason=error.name==='TimeoutError'?'download timed out':'network error'}
   }
+  if(denied)throw Object.assign(Error('Open this preview in another tab, sign in if prompted, then retry the download here.'),{status:denied})
   throw Error('Could not verify the offline game ('+name+', part '+(i+1)+', '+reason+'). Retry Download kit. No incomplete ZIP was saved.')
 }
 export async function viewerSnapshot(core,progress=()=>{}){
@@ -156,7 +161,7 @@ export async function viewerSnapshot(core,progress=()=>{}){
     // transformed bytes always take the versioned-chunk path.
     if(name==='game.js'&&typeof window!=='undefined'){
       try{
-        const cached=await fetch('/game.js',{cache:'only-if-cached',mode:'same-origin',redirect:'error'})
+        const cached=await fetch('/game.js',{...viewerRequest,cache:'only-if-cached'})
         if(cached.ok){
           const bytes=await cached.arrayBuffer()
           if(bytes.byteLength===core.sizes[name]&&await sha(bytes)===core.hashes[name]){
@@ -219,7 +224,7 @@ export function makeKit(options){
 }
 // City workspaces share a single copy of the exact offline engine, assets,
 // checker and examples. Geometry, surveys and build records stay per site.
-export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,original,edit,scope},chunkOnly=false){
+export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,original,edit,scope,onFormat},chunkOnly=false){
   if(original&&edit)site={...site,update:{id:edit.id,revision:edit.rev}}
   const point=map.room?.mark||site.mark,[lon,lat]=point,output={},audit=evidence(site,map)
   const references={coordinates:pp(point),
@@ -250,6 +255,7 @@ export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,orig
   const work=original?{...original,...(site.update?{update:site.update}:{})}:nativePlan(site,map,name,coverage)
   if(!original&&work.street?.version===3)for(const h of work.street.houses)
     h.construction??={version:buildingOptions.version,deformation:'auto',thickness:buildingOptions.thickness.default}
+  onFormat?.(work.format)
   if(core.basis)work.basis=core.basis
   const backdrop=!original&&(work.street?.version===3?portableContext(site,map,work,coverage):backdropFor(site,map))
   if(backdrop){

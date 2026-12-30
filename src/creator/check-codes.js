@@ -81,3 +81,57 @@ export function validCheck(row){
       row.flow==='publish'?/^(registry\.unavailable|storage\.(full|unavailable)|preview\.storage)$/.test(row.step):
       row.flow!=='renew'||!row.step.startsWith('preview.'))
 }
+
+// Additional stages require the separate, versioned permission. Never add
+// these to outcomes or validCheck: that would silently widen V60 consent.
+export const linkPermission='builder-link-1'
+export const linkedSteps={
+  'build.open':'Build opened',
+  'area.selected':'Area selected',
+  'area.resized':'Area resized',
+  'kit.requested':'Builder Kit requested',
+  'kit.prepared':'ZIP prepared',
+  'kit.saved':'Kit saved on device',
+  'kit.storage_failed':'Could not save kit on device',
+  'kit.triggered':'ZIP download triggered',
+  'kit.prepare_failed':'ZIP preparation failed',
+  'kit.download_failed':'Download trigger failed',
+  'kit.interrupted':'Kit preparation interrupted',
+  'kit.again':'Download again requested',
+  'kit.resumed':'Saved kit reopened',
+  'kit.instructions':'Instructions shown',
+  'kit.help':'Help requested',
+  'help.no_file':"AI didn’t produce a file",
+  'help.download':"Couldn’t download AI output",
+  'help.instructions':"Didn’t know how to use AI",
+  'help.time':'Took too long',
+  'help.other':'Other',
+  'package.matched':'Matched saved kit',
+  'package.unmatched':'No saved kit match',
+  'upload.interrupted':'Import interrupted',
+  'draft.recovered':'Draft reopened',
+  'publish.attempt':'Publish tapped',
+  'build.abandoned':'Build explicitly abandoned'
+}
+export const browserClasses=['chromium','firefox','safari','other','unknown']
+export const latencyBuckets=['under1s','1to5s','5to30s','30to120s','over120s','unknown']
+export const alias=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value)
+export const linkedFailure=step=>failure(step)||['kit.storage_failed','kit.prepare_failed','kit.download_failed'].includes(step)
+export function linkedStage(step,flow,scope){
+  if(typeof step!=='string'||!Object.hasOwn(linkedSteps,step)||!scopes.includes(scope))return false
+  if(step==='publish.attempt')return flow==='publish'
+  return flow==='import'||flow==='retry'||flow==='publish'&&step==='draft.recovered'
+}
+export const helpAnswer=step=>typeof step==='string'&&step.startsWith('help.')&&Object.hasOwn(linkedSteps,step)
+export function replayStage(step,flow,scope){
+  return linkedStage(step,flow,scope)&&!step.startsWith('help.')
+}
+export function validLinkedCheck(check){
+  if(!check||typeof check!=='object'||Array.isArray(check))return false
+  const {step,flow,scope,file,size,version,build,attempt,resumed,latency,count}=check
+  if(Object.keys(check).length!==11||!alias(build)||!alias(attempt)||attempt===build||
+     typeof resumed!=='boolean'||typeof count!=='boolean'||!latencyBuckets.includes(latency)||
+     flow==='renew'||!files.includes(file)||!sizes.includes(size)||!versions.includes(version))return false
+  if(linkedStage(step,flow,scope))return !count
+  return validCheck({step,flow,scope,file,size,version})
+}

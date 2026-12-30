@@ -67,7 +67,11 @@ export async function api(url,body){
   return readReply(await fetch('/api/'+url,init))
 }
 async function readReply(res){
-  if(!res.headers.get('content-type')?.includes('application/json'))throw Error('Community service offline')
+  if(!res.headers.get('content-type')?.includes('application/json')){
+    const error=Error('Community service offline')
+    if(res.status===401||res.status===403)error.status=res.status
+    throw error
+  }
   const data=await res.json()
   if(!res.ok)throw Object.assign(Error(data.error||'Try again later.'),{status:res.status})
   return data

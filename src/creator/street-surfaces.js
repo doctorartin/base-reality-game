@@ -53,12 +53,19 @@ function contact(site,pkg){
 }
 // V2 uses the exact city program. Only the AO footprint and sign sheet
 // belong to the draft. The texture atlases remain engine-owned.
-export function cityMaterials(site,pkg,sky){
+export function cityMaterials(site,pkg,sky,atlases){
   const local=contact(site,pkg)
+  // Only private parts in this same preview borrow the two seeded atlases.
+  // The pinned arrival owns them. Signs and contact bakes remain per part.
+  const owner=atlases&&!atlases.leaf
+  if(atlases)local.atlases=atlases
   const mats=paint(sky,null,local)
-  mats.leaf=foliage()
+  mats.leaf=atlases?(atlases.leaf??=foliage()):foliage()
   mats.ink.userData.sharedAtlas=true
-  mats.dispose=()=>{local.light.dispose();mats.label.map.dispose();mats.label.dispose();mats.glass.dispose()}
+  mats.dispose=()=>{
+    local.light.dispose();mats.label.map.dispose();mats.label.dispose();mats.glass.dispose()
+    if(owner){atlases.leaf.map.dispose();atlases.leaf.dispose();atlases.display.dispose()}
+  }
   return mats
 }
 

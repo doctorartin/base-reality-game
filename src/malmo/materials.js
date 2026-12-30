@@ -355,7 +355,8 @@ function contacts(data){
 
 export function paint(skyMap,data,local=null){
   const bank={value:null}
-  const secondary=secondAtlas(),ao=local?.light||contacts(data),letters=signs(local),clock={value:0},street=displays()
+  const secondary=secondAtlas(),ao=local?.light||contacts(data),letters=signs(local),clock={value:0}
+  const street=local?.atlases?(local.atlases.display??=displays()):displays()
   const ink=new T.MeshLambertMaterial({vertexColors:true,map:atlas(),side:T.DoubleSide})
   ink.onBeforeCompile=shader=>{
     shader.uniforms.mmBank=bank

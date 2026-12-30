@@ -7,8 +7,9 @@ import {keepaliveFetch} from '../keepalive.js'
 // Only a short-lived affirmative choice in this tab enables a new run.
 // The browser remembers a refusal and per-run deletion receipts. Neither a
 // receipt nor the historical gameplay-details setting can enable capture.
-const tab='br.replay.tab.1',refusal='br.replay.refusal.1',receipts='br.replay.erase.1'
-const nextPage='br.replay.next.1'
+// All receipts remain deletable in Help, even after sign-out. Permission
+// and navigation keys for the owner exercise are deliberately separate.
+const receipts='br.replay.erase.1'
 const week=604800000
 function get(key){
   try{return localStorage.getItem(key)}catch{return null}
@@ -27,20 +28,8 @@ function book(){
   }catch{return []}
 }
 const save=rows=>put(receipts,rows.length?JSON.stringify(rows):null)
-const noTracking=()=>navigator.globalPrivacyControl||navigator.doNotTrack==='1'
-function until(){
-  try{
-    const value=Number(sessionStorage.getItem(tab)),now=Date.now()
-    return value>now&&value<=now+maxTime&&!get(refusal)?value:0
-  }catch{return 0}
-}
-function forgetStep(){
-  try{sessionStorage.removeItem(nextPage)}catch{}
-}
-function forgetTab(){
-  forgetStep()
-  try{sessionStorage.removeItem(tab)}catch{}
-}
+const noTracking=()=>navigator.globalPrivacyControl||
+  [navigator.doNotTrack,navigator.msDoNotTrack,window.doNotTrack].some(v=>v==='1'||v===1||v==='yes')
 const post=(headers,body)=>keepaliveFetch('/api/journey',{
   method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',
   referrerPolicy:'no-referrer',headers:{...headers,'X-BR-Replay':'1'},body,signal:AbortSignal.timeout(8500)
@@ -48,43 +37,102 @@ const post=(headers,body)=>keepaliveFetch('/api/journey',{
   if(!r.ok)await r.arrayBuffer?.()
   return {status:r.status,value:r.ok?await r.json():{}}
 })
-const control=(headers,op,entry,link)=>post({...headers,'Content-Type':'application/json'},
-  JSON.stringify({op,v:version,run:entry.run,key:entry.key,...link}))
-// One use, same tab, explicit game transitions only. The previous random
-// page nonce carries no account, location, route values or private draft ID.
-function takeHandoff(query){
-  let raw
-  try{raw=sessionStorage.getItem(nextPage)}catch{return}
-  if(!raw)return
-  forgetStep()
-  if(!until()||noTracking())return
-  const [previous,via,limit]=raw.split('/')
-  if(!token(previous)||!(Number(limit)>Date.now()&&Number(limit)<=until()))return
-  const destination=query.has('draft')?(query.has('check')?'preview':query.has('publish')?'signin':''):
-    query.has('build')&&query.has('saved')?'saved':''
-  if(via&&destination===via&&book().some(r=>r.run===previous&&!r.pending))return {previous,via}
+function control(headers,op,entry,link){
+  const h={...headers,'Content-Type':'application/json'}
+  // The deletion receipt must still work if the owner signs out mid-test.
+  if(op==='delete')delete h['X-BR-Owner-Replay']
+  return post(h,JSON.stringify({op,v:version,run:entry.run,key:entry.key,...link}))
+}
+function tabChoice(owner){
+  const prefix=owner?'br.test-replay.':'br.replay.'
+  const tab=prefix+'tab.1',refusal=prefix+'refusal.1',nextPage=prefix+'next.1'
+  function until(){
+    try{
+      const value=Number(sessionStorage.getItem(tab)),now=Date.now()
+      return value>now&&value<=now+maxTime&&!get(refusal)?value:0
+    }catch{return 0}
+  }
+  function forgetStep(){
+    try{sessionStorage.removeItem(nextPage)}catch{}
+  }
+  function forgetTab(){
+    forgetStep()
+    try{sessionStorage.removeItem(tab)}catch{}
+  }
+  // One use, same tab, explicit game transitions only. The previous random
+  // page nonce carries no account, location, route values or private draft ID.
+  function takeHandoff(query){
+    let raw
+    try{raw=sessionStorage.getItem(nextPage)}catch{return}
+    if(!raw)return
+    forgetStep()
+    if(!until()||noTracking())return
+    const [previous,via,limit]=raw.split('/')
+    if(!token(previous)||!(Number(limit)>Date.now()&&Number(limit)<=until()))return
+    const destination=query.has('draft')?(query.has('check')?'preview':query.has('publish')?'signin':''):
+      query.has('build')&&query.has('saved')?'saved':''
+    if(via&&destination===via&&book().some(r=>r.run===previous&&!r.pending))return {previous,via}
+  }
+  return {tab,refusal,nextPage,until,forgetTab,takeHandoff}
 }
 
-export function connectReplay({track,run,headers,query,testing,testingOnly=false}){
+// A normal owner page never resumes a recording based on a past yes.
+// Only an intentional in-game handoff may continue the same short test.
+export function builderReview(query,testing){
+  if(!testing?.owner||!testing.active||!query)return
+  const choice=tabChoice(true)
+  if(query.get('qa')==='builder-replay'){
+    choice.forgetTab()
+    return {choice}
+  }
+  if(query.has('qa'))return
+  const link=choice.takeHandoff(query)
+  if(link)return {choice,link}
+}
+
+export function connectReplay({track,run,headers,query,testing,testingOnly=false,review}){
+  const {tab,refusal,nextPage,until,forgetTab,takeHandoff}=review?.choice||tabChoice(false)
+  const excluded=()=>!!testing?.active&&!review
   const el=id=>document.getElementById(id)
   const invite=el('traceInvite'),toggle=el('traceToggle'),erase=el('traceErase'),notice=el('traceNotice')
   let allowedUntil=0,session=null,ui=null,grant='',receipt,grantInFlight=false
   let timer,retry=0,deleteFlight=false,closed=false,blocked=!!testingOnly,loaded=false
-  let attempts=0,grantAttempts=0,lastMessage='',everRefused=!!get(refusal)||get('br.play-traces.1')==='no'
+  let attempts=0,grantAttempts=0,lastMessage='',everRefused=!review&&(!!get(refusal)||get('br.play-traces.1')==='no')
   const available=typeof CompressionStream==='function'&&typeof crypto.randomUUID==='function'
   const release=document.querySelector?.('meta[name="br-replay-release"]')?.content
-  const link=!testingOnly&&!testing?.active?takeHandoff(query):undefined
-  const enabled=()=>!!session&&!blocked&&!testing?.active&&!noTracking()&&allowedUntil>Date.now()
+  const link=review?review.link:!testingOnly&&!excluded()?takeHandoff(query):undefined
+  let flash
+  if(review){
+    const copy='Share this tab’s game view, taps, controls, linked build steps and upload results for 30 minutes. Excluded from campaigns. No files, private scenes, typing, audio or video. Delete in Help. Kept up to 7 days. Recovery copies can last longer.'
+    invite.dataset.ownerTest='1'
+    el('testNotice').dataset.ownerTest='1'
+    const title=document.createElement('strong')
+    title.textContent='Record my builder test?'
+    invite.querySelector('p').replaceChildren(title,copy)
+    el('traceInfo').textContent=copy+' This browser keeps your choice and deletion keys. Close the tab to finish and keep the replay.'
+    el('traceErase').textContent='Delete replays from this browser'
+    el('testLabel').textContent='Private builder test · Excluded from campaign reports.'
+    el('localCheck').hidden=true
+    el('journeyChoice').hidden=false
+  }
+  const enabled=()=>!!session&&!blocked&&!excluded()&&!noTracking()&&allowedUntil>Date.now()
   function display(message=lastMessage){
     lastMessage=message
     const entries=book()
     if(toggle){
       toggle.setAttribute('aria-pressed',String(enabled()))
-      toggle.disabled=blocked||!!testing?.active||!!noTracking()||!available||closed
+      toggle.disabled=blocked||excluded()||!!noTracking()||!available||closed
       toggle.textContent=enabled()?'Stop and delete replays':closed?'Replay off for this visit':'Allow replay for 30 min'
     }
     if(erase)erase.hidden=!entries.length||enabled()
     if(notice)notice.textContent=message
+    if(review&&message){
+      const status=el('testNotice')
+      status.textContent=message
+      status.hidden=false
+      clearTimeout(flash)
+      flash=setTimeout(()=>{status.hidden=true},5500)
+    }
     if(blocked&&entries.length&&el('testStatus')){
       // Owner preference never prevents the removal of previously shared
       // visits on a browser. The two controls stay inside Help.
@@ -171,12 +219,12 @@ export function connectReplay({track,run,headers,query,testing,testingOnly=false
       if(status===409)return
       if(!value.ok||!release||value.release!==release)return halt('unavailable')
       grant=value.release
-      display('Sharing this tab’s game replay. It ends within 30 minutes.')
+      display(review?'Recording builder test · Excluded from campaigns':'Sharing this tab’s game replay. It ends within 30 minutes.')
       session.flush(false,false)
     }catch{}finally{grantInFlight=false}
   }
   function start(expiry){
-    if(session||closed||!available||blocked||testing?.active||noTracking()||!token(run)||!expiry||!release)return
+    if(session||closed||!available||blocked||excluded()||noTracking()||!token(run)||!expiry||!release)return
     if(invite)invite.hidden=true
     const entries=book()
     if(entries.length>=48||entries.some(x=>x.pending)){
@@ -220,7 +268,7 @@ export function connectReplay({track,run,headers,query,testing,testingOnly=false
     display('Preparing replay…')
     authorize()
     timer=setInterval(()=>{
-      if(noTracking()||testing?.active){revoke();return}
+      if(noTracking()||excluded()){revoke();return}
       if(!enabled()){halt('expired');return}
       if(!grant)authorize()
       else if(!document.hidden)session.flush(false,false)
@@ -240,7 +288,7 @@ export function connectReplay({track,run,headers,query,testing,testingOnly=false
       display('Replay off.')
       return
     }
-    if(noTracking()||blocked||testing?.active||closed)return
+    if(noTracking()||blocked||excluded()||closed)return
     if(invite)invite.hidden=true
     const end=Date.now()+maxTime
     // A browser that blocks sessionStorage can still share this document
@@ -260,9 +308,9 @@ export function connectReplay({track,run,headers,query,testing,testingOnly=false
   }
   function ready(){
     loaded=true
-    if(invite&&!everRefused&&!enabled()&&!closed&&!blocked&&available&&!testing?.active&&!noTracking()&&release){
+    if(invite&&!everRefused&&!enabled()&&!closed&&!blocked&&available&&!excluded()&&!noTracking()&&release){
       invite.hidden=false
-      setTimeout(()=>{if(!invite.contains(document.activeElement))invite.hidden=true},18000)
+      if(!review)setTimeout(()=>{if(!invite.contains(document.activeElement))invite.hidden=true},18000)
     }
   }
   function block(){
@@ -281,7 +329,7 @@ export function connectReplay({track,run,headers,query,testing,testingOnly=false
   if(get(receipts))save(book())
   display(noTracking()?'Sharing is disabled by this browser’s privacy setting.':
     !available?'This browser cannot share replays.':'')
-  if(!blocked&&until())start(until())
+  if(!blocked&&(!review||link)&&until())start(until())
   if(book().some(r=>r.pending))erasePending()
   window.addEventListener('storage',e=>{
     if(e.key===null||e.key===refusal&&e.newValue&&e.newValue!=='declined'||e.key===receipts&&session&&

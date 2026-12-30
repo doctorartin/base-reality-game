@@ -5,6 +5,7 @@
 <section class="live"><div><strong id="live" aria-live="polite">—</strong> browser IDs live now</div><small>Gameplay reports in the last 75 seconds. Updates every 30 seconds, independent of the selected dates.</small></section>
 <section id="replays" aria-labelledby="rdTitle">
   <div class="rd-top"><h2 id="rdTitle">Game replays</h2><span>Private · up to 7 days</span></div>
+  <p><a id="rdAudience" href="/admin?builder_test=1#replays">View my builder tests</a></p>
   <div id="rdSummary" class="rd-summary"></div>
   <div class="rd-controls">
     <label>Device<select id="rdDevice"><option value="">All devices</option><option value="mobile">Mobile</option><option value="desktop">Desktop</option><option value="unknown">Unknown</option></select></label>
@@ -78,7 +79,7 @@
   <details id="checks">
     <summary>Builder checks</summary>
     <div class="checkBar">
-      <label>Show<select id="checkFlow">
+      <label>Check counts<select id="checkFlow">
         <option value="import">New imports</option><option value="retry">Retries &amp; repairs</option>
         <option value="publish">Publishing</option><option value="renew">Reservation renewals</option><option value="once">One-off reports</option>
       </select></label>
@@ -93,7 +94,32 @@
     <div id="checkTotals"></div>
     <div id="checkProblems"></div>
     <details><summary>Stages and file categories</summary><div class="table" id="checkRows"></div></details>
-    <p>Voluntary event counts for the selected dates and platform, up to 30 UTC days. The campaign and visitor filters do not apply. A canceled picker is a choice. A missing step can mean no consent, an offline tab, or an unfinished build. Counts cannot identify people or connect steps across reports. Signed-in owner visits and marked test browsers are excluded.</p>
+    <p>These 30-day counts include repeated checks. Campaign and visitor filters do not apply. A missing step can mean no permission, an offline tab or unfinished work. The separate report below requires permission to link steps.</p>
+    <section id="linkedChecks" aria-labelledby="linkedTitle">
+      <div class="journeyHead"><h3 id="linkedTitle">Linked builder steps</h3><button type="button" id="saveEvidence" disabled>Save counts</button></div>
+      <p>Each row starts with an observed action. Counts cover up to seven UTC days. The filters for platform, scale and release apply here. Changing the check counts above leaves this report intact.</p>
+      <div class="checkBar">
+        <label>Attempt<select id="linkReturn"><option value="">All attempts</option><option value="0">First work</option><option value="1">Resumed work</option></select></label>
+        <label>Browser family<select id="linkBrowser"><option value="">All browsers</option><option value="chromium">Chromium</option><option value="firefox">Firefox</option><option value="safari">Safari</option><option value="other">Other</option><option value="unknown">Unknown</option></select></label>
+      </div>
+      <p id="linkStatus" role="status"></p>
+      <div id="linkBody">
+        <h4>What followed the first ZIP trigger?</h4>
+        <div id="linkFunnel"></div>
+        <p>Count each kit once, under the first observed trigger. Include later attempts for that kit. A trigger cannot confirm a completed download or use of AI. A playable preview needs a rendered frame after a matching return.</p>
+        <div id="linkTimes" class="table"></div>
+        <p>Approximate gaps from server receipt times, rounded to minutes. Delayed reports can change the range. Missing follow-up stays unknown.</p>
+        <h4>Where attempts stopped</h4>
+        <div id="linkOutcomes" class="table"></div>
+        <p>Each step has its own denominator. An explicit decision to abandon a build differs from a canceled picker. A closed tab alone cannot establish either. Success takes priority over an earlier error in that attempt.</p>
+        <h4>Reported failures</h4>
+        <div id="linkProblems"></div>
+        <details><summary>Steps, time ranges and file categories</summary><div id="linkRows" class="table"></div></details>
+      </div>
+      <h4>Optional help answers</h4>
+      <div id="linkReasons" class="table"></div>
+      <p>Linked answers count consenting attempts. One-off answers are separate 30-day counts filtered only by date and release. A report describes a builder’s experience. It does not verify how a tool was used.</p>
+    </section>
   </details>
   <details><summary>Builder activity</summary><div class="table" id="buildActivity"></div><div class="table" id="scaleActivity"></div><p>Visits that reached each step, including people who came back to upload a file or publish later. These counts can overlap.</p></details>
   <details><summary>What happens after a knockout?</summary><div class="table" id="recoveryActivity"></div>
