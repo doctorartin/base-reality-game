@@ -1,10 +1,18 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V59 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V60 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V59 · Fix a build
+## Production V60 · Optional replay
+
+You can play immediately. Choose **Allow replay** to help the owner see where controls or build steps get confusing. **No thanks** keeps replay off. You can change your choice in **?**.
+
+For up to 30 minutes, the game can save enough state to reconstruct this tab’s game view, movements, taps, nearby characters, sharing and build steps, including upload results. Replay excludes screen and audio recordings, typing, uploaded files and external pages. It can include this visit’s campaign and linked build steps. The owner can review it for up to seven days. Gaps are possible.
+
+Choose **Stop and delete replays** in Help to stop sharing and remove live access. Keep the browser’s deletion keys until removal is confirmed. Recovery copies can take longer to expire.
+
+## Fix a build
 
 In [Map](https://playbasereality.com/?create=area), use the upload arrow beside **Find a place**. Choose the finished `.br.json` file. If a check fails, follow the repair message. For a package error, use **Copy repair prompt** and give it to the builder who has your kit. Choose **Upload repaired package** when the replacement is ready. Keep your original until the preview works.
 
@@ -20,7 +28,7 @@ In a car, you can steer with one thumb or use your left for speed and your right
 
 Open **?** and choose **Give feedback** or **Request a feature**. Both options are also on the knockout screen. After a fall, choose **Respawn** to return, **Respawn in a different city** to open the map, or **Send this map to a friend**.
 
-The game measures milestones such as starting to play, sharing and downloading a kit. Detailed taps, controls and movement are optional. Change **Share gameplay details** in Help. Detailed activity is available for up to 30 days. It excludes typing, video and audio. Feedback goes to a separate inbox. Leave personal information out of messages.
+The game counts play and building milestones, time in play and campaign labels per visit for 30 days. Replay and build checks have separate controls. Feedback goes to a separate inbox. Leave personal information out of messages.
 
 ## Creator Expansion
 

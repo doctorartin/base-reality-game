@@ -160,9 +160,9 @@
   <div class="liftGrid"></div>
 </dialog>
 <output id="testNotice" role="status" hidden>Test mode · This visit won’t count</output>
-<aside id="traceInvite" aria-label="Optional play traces" hidden>
-  <p><strong>Help improve the controls?</strong> Let the owner review game taps, movement and actions on this browser for 30 days. No video or typing. Change anytime in Help.</p>
-  <div><button type="button" id="traceNo">No thanks</button><button type="button" id="traceYes">Allow</button></div>
+<aside id="traceInvite" aria-label="Optional game replay" hidden>
+  <p><strong>Help improve the game?</strong> Let the owner replay this tab’s game view, taps, controls and linked build steps, including upload results, for up to 30 minutes. Kept with this visit’s campaign for up to 7 days. No screen recording, audio, typing or files. Delete in Help. Recovery copies can last longer.</p>
+  <div><button type="button" id="traceNo">No thanks</button><button type="button" id="traceYes">Allow replay</button></div>
 </aside>
 <dialog id="knockout" aria-labelledby="knockoutTitle" closedby="none">
   <div class="knockoutHead"><h2 id="knockoutTitle">Knocked out</h2><output id="knockoutStatus" role="status"></output></div>
@@ -201,8 +201,11 @@
   <p id="localResult" role="status"></p>
 </div>
 <div id="journeyChoice">
-  <button type="button" id="traceToggle" aria-pressed="false" aria-describedby="traceInfo">Share gameplay details · Off</button>
-  <p id="traceInfo">Let the owner review game taps, controls, movement and actions across visits on this browser for 30 days. No typing, screen or audio recording. Turning this off stops collection and requests removal of this visit’s trace.</p>
+  <h3>Optional game replay</h3>
+  <p id="traceInfo">For up to 30 minutes in this tab, the owner can reconstruct your game view, movements, nearby characters, taps, map, build actions, upload results and sharing steps to improve play. Related build pages are linked in this tab. Kept with this visit’s campaign for up to 7 days. No screen or audio recording, typing, file contents or external pages. This browser stores your choice and deletion keys. Deletion removes live access. Recovery copies may remain temporarily. Build checks have a separate switch.</p>
+  <button type="button" id="traceToggle" aria-pressed="false" aria-describedby="traceInfo">Allow replay for 30 min</button>
+  <button type="button" id="traceErase" hidden>Delete replays from this browser</button>
+  <p id="traceNotice" role="status"></p>
 </div>
 <div id="buildCheckPreference"></div>
 <div class="controlModes" role="group" aria-label="Control layout">
@@ -283,7 +286,7 @@
 <p id="gameVersion"></p>
 <p>18+ · Fictional violence and brief blood effects. Celebrity cameos are caricatures. Cash is fictional.</p>
 <p>A random browser ID groups visits, activity, features, uploads and shares. We record broad platform and input categories, such as desktop and touch. These counts can overlap. Performance reports include the version, screen orientation, game mode and error category. The owner can see activity under your public handle when signed in. A random tag connects an invite with its arrival. We record when a game is ready, when an action succeeds and whether a link was copied or the share sheet returned. Contact lists and private share messages stay on your device.</p>
-<p>We count gameplay and building milestones, time in play and campaign labels per visit for 30 days. Optional play traces add detailed inputs and in-game positions under a random browser code. Feedback and feature requests go to a separate private inbox for up to 90 days. Please leave out personal details.</p></details>
+<p>We count gameplay and building milestones, time in play and campaign labels per visit for 30 days. Only if you allow replay, the owner can reconstruct game views, controls and site actions from this tab for up to 7 days. Stop and delete shared replays in Help on the same browser before clearing site data. Deleting replays removes live access and leaves ordinary counts intact. Backup copies can remain during the hosting provider’s recovery period. Restored copies cannot be replayed after deletion. Feedback and feature requests go to a separate private inbox for up to 90 days. Please leave out personal details.</p></details>
 <a class="authorLink" href="https://github.com/doctorartin" target="_blank" rel="noopener noreferrer">GitHub · @doctorartin ↗</a>
 </dialog>
 <output hidden class="glass" id="fps"></output>

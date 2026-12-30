@@ -12,7 +12,9 @@ assert(js.includes(zip.toString('base64'))&&js.includes(kit.toString('base64')))
 // The share cue persists a Boolean. A separate interrupted-save journal
 // stores only pending wallet commands and their opaque profile revision
 // guard. Builder consent may store only the explicit "yes" preference,
-// read at startup and after a history restore. Forbid all other tab storage.
+// read at startup and after a history restore. A separately consented
+// replay may store its expiry and one short builder handoff. No samples
+// or arbitrary values are allowed in tab storage.
 const cueKey=js.match(/([\w$]+)="junction\.moment-cue\.1"/)?.[1]
 assert(cueKey)
 const readCue='sessionStorage.getItem('+cueKey+')==="1"',writeCue='sessionStorage.setItem('+cueKey+',"1")'
@@ -25,8 +27,17 @@ const choiceKey=js.match(/([\w$]+)="br\.build-checks\.tab\.1"/)?.[1]
 assert(choiceKey)
 const readChoice='sessionStorage.getItem('+choiceKey+')==="yes"'
 const writeChoice='sessionStorage.setItem('+choiceKey+',"yes")'
+const replayTab=js.match(/([\w$]+)="br\.replay\.tab\.1"/)?.[1]
+const replayStep=js.match(/([\w$]+)="br\.replay\.next\.1"/)?.[1]
+assert(replayTab&&replayStep&&replayTab!==replayStep)
+const writeTab=js.match(/sessionStorage\.setItem\([\w$]+,String\([\w$]+\)\)/)?.[0]
+const writeStep=js.match(/sessionStorage\.setItem\([\w$]+,\[[\w$]+,[\w$]+,Math\.min\([\w$]+,Date\.now\(\)\+3e5\)\]\.join\("\/"\)\)/)?.[0]
+assert(writeTab?.startsWith('sessionStorage.setItem('+replayTab+','))
+assert(writeStep?.startsWith('sessionStorage.setItem('+replayStep+','))
 let rest=js
 for(const expected of [readCue,writeCue,writeSave,'sessionStorage.getItem('+saveKey+')','sessionStorage.removeItem('+saveKey+')',
+    writeTab,writeStep,'sessionStorage.getItem('+replayTab+')','sessionStorage.removeItem('+replayTab+')',
+    'sessionStorage.getItem('+replayStep+')','sessionStorage.removeItem('+replayStep+')',
     readChoice,readChoice,writeChoice,'sessionStorage.removeItem('+choiceKey+')']){
   assert(rest.includes(expected))
   rest=rest.replace(expected,'')
@@ -37,7 +48,7 @@ assert(Object.values(play).every(Boolean)&&!visit.enabled)
 for(const f of readdirSync('src').filter(f=>f.endsWith('.js')))
  for(const m of read('src/'+f,'utf8').matchAll(/\bel\('([^']+)'\)/g))
   assert(html.includes('id="'+m[1]+'"'),m[1])
-assert.deepEqual(readdirSync('dist').sort(),['.openai','admin-insights.js','admin.css','admin.html','admin.js','drizzle','game.js','index.html','server','style.css','three-license.txt'])
+assert.deepEqual(readdirSync('dist').sort(),['.openai','admin-insights.js','admin-player.css','admin-replay.js','admin.css','admin.html','admin.js','drizzle','game.js','index.html','server','style.css','three-license.txt'])
 console.log('Static files, links, flags, validator and fixture checked',a.hash)
 if(read('src/game.js','utf8').includes("import historic from '../studio/ebbas/historical.zip'")){
  const {createHash}=await import('node:crypto')

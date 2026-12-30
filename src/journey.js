@@ -1,3 +1,5 @@
+import {connectReplay} from './replay/sharing.js'
+import {keepaliveFetch} from './keepalive.js'
 import {schema,limits,scales,campaign,encode,progress,mark,milestones} from './play-events.js'
 
 export {campaign} from './play-events.js'
@@ -18,6 +20,7 @@ export function journeyLog({run,previous,platform,city,query,send,clock=()=>perf
     schedule(()=>{queued=false;flush()})
   }
   function track(kind,fields){
+    track.replay?.event(kind,fields)
     if(index>=limits.parts)return
     if(!detail&&!milestones(kind))return
     const t=time()
@@ -114,7 +117,7 @@ export function journeyLog({run,previous,platform,city,query,send,clock=()=>perf
   }
   track('arrival',{city})
   if(consent)track('opt_in')
-  return Object.assign(track,{enabled:()=>detail,flush,setConsent,lifecycle,progress:p,
+  return Object.assign(track,{enabled:()=>detail||!!track.replay?.enabled(),flush,setConsent,lifecycle,progress:p,
     changed(){dirty=true},pending:()=>queue.length})
 }
 
@@ -161,61 +164,43 @@ function testingOnly(testing){
   return Object.assign(local,{enabled:()=>running,changed(){},progress:progress(),review,ready})
 }
 export function startJourney({active,query,run,platform,city,previous,headers,testing}){
-  if(testing?.active)return testingOnly(testing)
+  if(testing?.active){
+    const check=testingOnly(testing)
+    // The test preference never opts the owner into capture. If this browser
+    // has old receipts, withdrawal is still available here.
+    try{if(localStorage.getItem('br.replay.erase.1'))connectReplay({run,query,headers,testing,testingOnly:true})}catch{}
+    return check
+  }
   if(!active){
     const option=document.getElementById('journeyChoice')
     if(option)option.hidden=true
     return Object.assign(()=>{},{enabled:()=>false})
   }
-  const key='br.play-traces.1'
-  let choice=''
-  try{choice=localStorage.getItem(key)||''}catch{}
-  const track=journeyLog({query,run,platform,city,previous,consent:choice==='yes',loadTime:Math.round(performance.now()),
-    send:body=>testing?.active?Promise.resolve():fetch('/api/journey',{method:'POST',body,headers:{...headers,'Content-Type':'application/json'},
-      keepalive:true,referrerPolicy:'origin',redirect:'error',credentials:'same-origin',signal:AbortSignal.timeout(9000)})
+  const track=journeyLog({query,run,platform,city,previous,loadTime:Math.round(performance.now()),
+    send:body=>testing?.active?Promise.resolve():keepaliveFetch('/api/journey',{method:'POST',body,headers:{...headers,'Content-Type':'application/json'},
+      referrerPolicy:'origin',redirect:'error',credentials:'same-origin',signal:AbortSignal.timeout(9000)})
       .then(res=>{if(!res.ok)throw Error('Report unavailable')})})
   const el=id=>document.getElementById(id)
-  const prompt=el('traceInvite'),toggle=el('traceToggle')
+  const replay=connectReplay({track,run,headers,query,testing})
   if(testing)testing.onBlock=()=>{
     headers['X-BR-Test']='1'
-    choice='no'
-    track.setConsent(false)
-    if(prompt)prompt.hidden=true
+    replay.block()
     el('journeyChoice').hidden=true
     el('testStatus').hidden=false
     el('testLabel').textContent='Test mode · Your visits are excluded. Reload to check events locally.'
     el('testUndo').hidden=el('localCheck').hidden=true
   }
   const view=()=>{if(track.enabled())track('view',{ratio:Math.round(1000*innerWidth/innerHeight)})}
-  const refresh=()=>{
-    toggle?.setAttribute('aria-pressed',String(track.enabled()))
-    if(toggle)toggle.textContent=track.enabled()?'Share gameplay details · On':'Share gameplay details · Off'
-  }
-  function choose(allow){
-    choice=allow?'yes':'no'
-    try{localStorage.setItem(key,choice)}catch{}
-    if(prompt)prompt.hidden=true
-    track.setConsent(allow)
-    refresh();view()
-  }
-  if(toggle)toggle.onclick=()=>choose(!track.enabled())
-  if(prompt){
-    el('traceYes').onclick=()=>choose(true)
-    el('traceNo').onclick=()=>choose(false)
-  }
-  refresh()
   if(globalThis.performance?.getEntriesByType?.('navigation')[0]?.type==='reload')track('refresh')
-  view()
   addEventListener('resize',view)
-  addEventListener('storage',e=>{
-    if((e.key===key||e.key===null)&&e.newValue!=='yes'){
-      choice='no';track.setConsent(false);refresh()
-      if(prompt)prompt.hidden=true
-    }
-  })
-  let paused=false,loaded=false
-  const suspend=kind=>{paused=true;track.lifecycle(kind)}
-  const resume=()=>{if(paused&&!document.hidden){paused=false;track.lifecycle('resume');view()}}
+  let paused='',loaded=false
+  const suspend=kind=>{
+    // Browsers can deliver pagehide and visibilitychange in either order.
+    if(paused===kind||paused==='leave')return
+    paused=kind
+    track.lifecycle(kind)
+  }
+  const resume=()=>{if(paused==='hidden'&&!document.hidden){paused='';track.lifecycle('resume');view()}}
   document.addEventListener('visibilitychange',()=>document.hidden?suspend('hidden'):resume())
   addEventListener('pagehide',e=>suspend(e.persisted?'hidden':'leave'))
   addEventListener('pageshow',resume)
@@ -227,10 +212,7 @@ export function startJourney({active,query,run,platform,city,previous,headers,te
     loaded=true
     track('ready')
     defer(()=>track.flush())
-    if(prompt&&!choice&&!navigator.globalPrivacyControl&&navigator.doNotTrack!=='1'){
-      prompt.hidden=false
-      setTimeout(()=>{if(!prompt.contains(document.activeElement))prompt.hidden=true},18000)
-    }
+    replay.ready()
   }
   return track
 }

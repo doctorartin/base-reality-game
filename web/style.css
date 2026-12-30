@@ -1408,7 +1408,13 @@ header:has(#wanted:not([hidden])) .stat-delta{top:calc(100% + 40px)}
 #traceInvite strong{display:block;color:#a6f7df;margin-bottom:3px}
 #traceInvite div{display:flex;gap:8px}
 #traceInvite button{flex:1;min-height:42px;font-size:14px;background:#224348;color:white;border:1px solid #ffffff50}
-#traceInvite #traceYes{background:#94f3d9;color:#092723}
+#traceInvite button:is(:focus-visible,:hover){background:#31565b;outline:2px solid #94f3d9}
+#journeyChoice h3{font:600 16px/1.3 system-ui;margin:0}
+#guide #traceErase{font-size:14px;padding:8px 12px;min-height:40px;margin-top:6px}
+#guide #traceNotice:not(:empty){font-size:14px;line-height:1.4;margin:4px 0}
+#traceNotice:empty{display:none}
+body[data-replay-stage]>*:not(#view){display:none!important}
+body[data-replay-stage]{cursor:default;pointer-events:none;background:#101a1d}
 body:has(dialog[open],#picker:not([hidden]),#momentCue:not([hidden])) #traceInvite{display:none}
 #journeyChoice{margin:12px 0}
 #testNotice:not([hidden]){

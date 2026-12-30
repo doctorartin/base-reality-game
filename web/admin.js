@@ -121,6 +121,7 @@ async function refresh(){
  const {stats,daily,places,funnel,recent,from,to}=report
  const creators=report.creator
  playerReports?.load(from,to)
+ globalThis.replayDesk?.load(from,to)
  table('creatorFunnel',['Type','Kits','Legacy uploads','Published','Updates','Rollbacks'],(creators?.groups||[]).map(row=>[
    row.category==='area'?'Areas':'Interiors',row.kits,row.uploads,row.published,row.updates,row.rollbacks]))
  table('creatorReports',['UTC','Revision','Report','Inspect'],(creators?.reports||[]).map(row=>[

@@ -50,6 +50,20 @@
       "when": 1798578000000,
       "tag": "0007_builder_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798589946000,
+      "tag": "0008_replays",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798622100000,
+      "tag": "0009_replay_guard",
+      "breakpoints": true
     }
   ]
 }

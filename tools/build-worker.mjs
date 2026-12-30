@@ -23,6 +23,7 @@ const notices=['@mapbox/vector-tile/LICENSE.txt','@mapbox/point-geometry/LICENSE
 const game=file('dist/game.js','utf8').split('/* Base Reality vector decoder notices')[0]
 writeFileSync('dist/game.js',game+'/* Base Reality vector decoder notices\n'+notices.replaceAll('*/','* /')+'*/\n')
 const assets={}
+await build({entryPoints:['src/replay/desk.js'],bundle:true,minify:true,outfile:'dist/admin-replay.js',target:'es2022'})
 const preview=process.env.BR_CREATOR_PREVIEW==='1'
 if(preview)writeFileSync('dist/index.html',file('web/index.html','utf8').replace('<body>','<body data-creator-preview>'))
 // The title images are licensed separately and never bundled into game.js or source.zip.
@@ -31,7 +32,7 @@ const covers={}
 if(['wide','tall'].every(orientation=>existsSync('covers/'+orientation+'.webp'))){
  for(const shape of ['wide','tall'])covers[shape]=file('covers/'+shape+'.webp').toString('base64')
 }
-for(const f of ['index.html','game.js','style.css','three-license.txt','admin.html','admin.js','admin-insights.js','admin.css']){
+for(const f of ['index.html','game.js','style.css','three-license.txt','admin.html','admin.js','admin-insights.js','admin-replay.js','admin-player.css','admin.css']){
  const mime={js:'text/javascript',html:'text/html',css:'text/css',txt:'text/plain'}[f.split('.').pop()]
  const body=file('dist/'+f,'utf8')
  assets['/'+f]=[mime,body,'"'+createHash('sha256').update(body).digest('hex')+'"']
@@ -45,6 +46,31 @@ if(preview&&process.env.BR_CHARACTER_PROOF){
   }
 }
 const source=JSON.parse(execFileSync('python3',['tools/source.py'],{maxBuffer:12*1024*1024}))
+// Pin a consenting page to the actual renderer and asset release. A tab
+// left open across deployments must not replay against a newer scene.
+{
+  const page=assets['/index.html']
+  page[1]=page[1].replace('</head>','<meta name="br-replay-release" content="'+source.hash.slice(0,12)+'"></head>')
+  page[2]='"'+createHash('sha256').update(page[1]).digest('hex')+'"'
+  writeFileSync('dist/index.html',page[1])
+}
+// A reviewed synthetic owner demonstration is optional in private builds.
+// It never enters the player app, source archive, D1 or production output.
+if(preview&&process.env.BR_REPLAY_SAMPLE){
+  const {validateChunk}=await import('../src/replay/wire.js')
+  const {chunks,release:recorded}=JSON.parse(file(process.env.BR_REPLAY_SAMPLE,'utf8'))
+  if(recorded!==source.hash.slice(0,12)||!Array.isArray(chunks)||!chunks.length||chunks.length>48||
+    !chunks.every(({part,...c},i)=>part===i+1&&validateChunk(c)))throw Error('Check owner sample')
+  const release=source.hash.slice(0,12)
+  const session={v:1,release,part:chunks.length,start:chunks[0].start,end:chunks.at(-1).end,
+    lost:chunks.reduce((n,c)=>n+c.lost,0)}
+  const body=JSON.stringify({session,chunks,release})
+  if(body.length>350000)throw Error('Owner sample too large')
+  const page=assets['/admin.html']
+  page[1]=page[1].replace('</head>','<meta name="br-owner-sample" content="synthetic"></head>')
+  writeFileSync('dist/admin.html',page[1])
+  assets['/admin-replay-example.json']=['application/json',body]
+}
 // The same verified Neptunigatan package already ships in game.js. Reuse
 // that range like source.zip instead of duplicating 969 KB in the Worker.
 const kit=file('studio/neptunigatan/junction.zip').toString('base64')

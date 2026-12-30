@@ -10,6 +10,7 @@
   },
   "type": "module",
   "scripts": {
+    "test:replay": "node tools/replay/storage-test.mjs && node tools/replay/exit-test.mjs && node tools/replay/scene-test.mjs && node tools/replay/observability-test.mjs && python3 -B tools/replay/player-test.py",
     "build": "mkdir -p dist && cp web/* dist/ && cp node_modules/three/LICENSE dist/three-license.txt && esbuild src/game.js --loader:.gz=binary --loader:.zip=binary --loader:.md=text --loader:.webp=dataurl --loader:.svg=dataurl --bundle --minify --outfile=dist/game.js && node tools/build-worker.mjs",
     "test": "node verify.mjs && python tools/verify-photo-gate.py && node tools/verify-expansion.mjs && node tools/verify-original.mjs && python tools/verify-paint.py && node tools/verify-v16.mjs && node tools/verify-stockholm.mjs && node tools/verify-interactions.mjs && node tools/verify-hud.mjs && node tools/verify-orbit.mjs && node tools/verify-driving.mjs && node tools/verify-street-sound.mjs && node tools/verify-living.mjs && node tools/verify-contact.mjs && node tools/verify-game.mjs && node tools/verify-v17.mjs && node tools/verify-v18.mjs && node tools/verify-v19.mjs && node tools/verify-v20.mjs && node tools/verify-v23.mjs && node tools/verify-loop.mjs && node tools/verify-stunt.mjs",
     "test:cities": "node tools/creator/centre-test.mjs && node tools/creator/city-ui-test.mjs && node tools/creator/city-plan-test.mjs && node tools/creator/city-kit-test.mjs --built && node tools/creator/test-cities.mjs",

@@ -1,9 +1,10 @@
 import {validCheck,failure,scopes} from './check-codes.js'
+import {keepaliveFetch} from '../keepalive.js'
 
 // This consent is separate from replay consent. It never enables gameplay
 // tracking. Remember only the builder's explicit choice for this tab.
 const preference='br.build-checks.tab.1'
-export function createChecks({active,platform,testing,win=window,nav=navigator}){
+export function createChecks({active,platform,testing,trace,win=window,nav=navigator}){
   let on=false,pending=[],scheduled=false
   const allowed=()=>active&&!testing?.active&&!nav.globalPrivacyControl&&nav.doNotTrack!=='1'
   if(allowed())try{on=win.sessionStorage.getItem(preference)==='yes'}catch{}
@@ -11,14 +12,15 @@ export function createChecks({active,platform,testing,win=window,nav=navigator})
   async function send(mode,checks){
     if(!allowed()||mode==='optin'&&!enabled())return false
     try{
-      const response=await win.fetch('/api/build-checks',{
+      return await keepaliveFetch('/api/build-checks',{
         method:'POST',headers:{'X-Junction':'16','Content-Type':'application/json'},
-        credentials:'same-origin',referrerPolicy:'no-referrer',redirect:'error',keepalive:true,
+        credentials:'same-origin',referrerPolicy:'no-referrer',redirect:'error',
         body:JSON.stringify({mode,platform,checks}),signal:AbortSignal.timeout(8000)
-      })
-      const data=await response.json()
-      if(data?.excluded)testing?.block()
-      return response.ok&&data?.ok===true
+      },async response=>{
+        const data=await response.json()
+        if(data?.excluded)testing?.block()
+        return response.ok&&data?.ok===true
+      },win)
     }catch{return false}
   }
   function flush(){
@@ -34,9 +36,15 @@ export function createChecks({active,platform,testing,win=window,nav=navigator})
     return {step,flow,scope:scopes.includes(scope)?scope:'unknown',file,size,version}
   }
   function record(step,context){
-    if(!enabled()||context?.trial)return
+    if(context?.trial||!allowed())return
+    const details=enabled(),replaying=trace?.enabled?.()
+    if(!details&&!replaying)return
     const check=row(step,context)
     if(!validCheck(check))return
+    // Replay-only consent covers named outcomes, flow and scale. Only the
+    // separate build-check option adds coarse technical buckets.
+    if(replaying)trace('check',details?check:{...check,file:'unknown',size:'unknown',version:'unknown'})
+    if(!details)return
     if(pending.length===48)pending.shift()
     pending.push(check)
     if(!scheduled){scheduled=true;queueMicrotask(flush)}

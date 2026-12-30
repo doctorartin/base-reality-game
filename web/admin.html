@@ -1,10 +1,48 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>City desk · Base Reality</title><link rel="stylesheet" href="/admin.css"><script defer src="/admin-insights.js"></script><script defer src="/admin.js"></script></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>City desk · Base Reality</title><link rel="stylesheet" href="/admin.css"><script defer src="/admin-insights.js"></script><link rel="stylesheet" href="/admin-player.css"><script defer src="/admin-replay.js"></script><script defer src="/admin.js"></script></head>
 <body><main><nav><strong>Base Reality <span>/ Owner</span></strong><a href="/">Play Base Reality</a></nav>
 <section id="gate"><h1>City desk</h1><p id="message" role="status">Checking owner access…</p><a id="login" target="_top" href="/signin-with-chatgpt?return_to=%2Fadmin" hidden>Sign in with ChatGPT</a></section>
 <div id="dash" hidden><form><label>From <input type="date" id="from" required></label><label>Through <input type="date" id="to" required></label><button>Refresh</button></form>
 <section class="live"><div><strong id="live" aria-live="polite">—</strong> browser IDs live now</div><small>Gameplay reports in the last 75 seconds. Updates every 30 seconds, independent of the selected dates.</small></section>
+<section id="replays" aria-labelledby="rdTitle">
+  <div class="rd-top"><h2 id="rdTitle">Game replays</h2><span>Private · up to 7 days</span></div>
+  <div id="rdSummary" class="rd-summary"></div>
+  <div class="rd-controls">
+    <label>Device<select id="rdDevice"><option value="">All devices</option><option value="mobile">Mobile</option><option value="desktop">Desktop</option><option value="unknown">Unknown</option></select></label>
+    <label>Traffic<select id="rdCampaign"><option value="">All traffic</option></select></label>
+    <label>Game version<select id="rdRelease"><option value="">All releases</option></select></label>
+    <button id="rdSave" type="button" disabled>Save findings</button>
+  </div>
+  <p id="rdStatus" role="status">Checking available visits…</p>
+  <div class="rd-controls rd-run">
+    <label>Choose a visit<select id="rdVisit" disabled></select></label>
+    <button type="button" id="rdOpen" disabled>Open replay</button>
+    <button type="button" id="rdSample" hidden>Watch test replay</button>
+    <button type="button" id="rdClose" hidden>Close player</button>
+  </div>
+  <div id="rdPlayback" hidden>
+    <div id="rdLinks" class="rd-controls rd-run" hidden>
+      <button type="button" id="rdBack" hidden>Previous build step</button>
+      <button type="button" id="rdNext" hidden>Next build step</button>
+    </div>
+    <p id="rdTitleLine" role="status"></p>
+    <div id="rdPlayer"></div>
+  </div>
+  <div id="rdFindings"></div>
+  <details id="rdEvidence"><summary>Feature use and outcomes</summary>
+    <p>Counts are visits. Shown means a control appeared in the viewport. It cannot establish what a player noticed. Success and failure are paired to a prior attempt in the same visit. Unknown includes page changes and gaps. A dash means no evidence.</p>
+    <div class="table" id="rdFeatures"></div>
+    <div class="table" id="rdSignals"></div>
+    <p>¹ Failed means a recorded failure with no observed completion after an attempt in that visit. Canceled file and share dialogs are counted separately. Active time and FPS cover the whole visit. Presses, driving and damage cover the shared part. Timings are medians from page load and from first attempt to completion. A ZIP click or a copied link cannot confirm delivery. A new page, including a draft preview, starts a separate visit. An exit requires a recorded departure with an unresolved attempt.</p>
+  </details>
+  <details><summary>Coverage and limits</summary>
+    <p id="rdCoverage"></p>
+    <p id="rdStorage"></p>
+    <p>Only people who explicitly agree are represented here. Missing uploads, quiet tabs, opt-outs, device limits and expiry can skew the sample. Compare the full player journeys below before drawing conclusions. Replays show selected game objects and inputs. Visuals are approximate. Private drafts and forms stay hidden.</p>
+  </details>
+</section>
 <section id="insights" aria-labelledby="insightsTitle">
   <div class="journeyHead"><h2 id="insightsTitle">Player journeys</h2><button id="exportRuns" disabled>Save report</button></div>
+  <p class="rd-old">All visits still count here. Browser-linked trace filters, location reports and cross-visit comparisons use earlier consented traces only. See Game replays for new session evidence.</p>
   <details id="paidTest">
     <summary>How to learn from the first 1,000 players</summary>
     <div class="playbook">
@@ -61,7 +99,7 @@
   <details><summary>What happens after a knockout?</summary><div class="table" id="recoveryActivity"></div>
     <p>Share of visits that saw the recovery menu. A player can tap several options. Spawning again includes changing cities within the same visit.</p></details>
   <details><summary>Where people explored</summary>
-    <p>Opted-in visits only. We check the closest map stop within 60 metres of the character in the game about once a second. Visits include starting positions and driving past. Each stop counts once per visit.</p>
+    <p>Historical traces only. We check the closest map stop within 60 metres of the character in the game about once a second. Visits include starting positions and driving past. Each stop counts once per visit.</p>
     <div class="table" id="exploration"></div>
   </details>
   <details open><summary>Ad arrivals and loading</summary>
@@ -76,12 +114,12 @@
     <div class="table" id="inviteQuality"></div>
   </details>
   <details><summary>Who came back to play or build?</summary>
-    <p>New opted-in browsers grouped by their first visit, including direct returns in the selected dates. Only the campaign filter applies. Playing again requires movement or an action in a new visit.</p>
+    <p>V59 and earlier. New opted-in browsers grouped by their first visit, including direct returns in the selected dates. Only the campaign filter applies. Playing again requires movement or an action in a new visit.</p>
     <div class="table" id="returnActivity"></div>
     <p>Return rates require a full 48 hours of follow-up. Building counts use a full seven days after the first ZIP offer. They follow file selection, preview and publication in order. A builder can switch projects.</p>
   </details>
   <details><summary>Driving, controls and play time</summary><div class="table" id="handling"></div><p>Thumb time counts actual paired contacts and solo contacts. Driving includes stopped traffic. FPS is sampled during play. A slow frame took over 50 ms.</p></details>
-  <details id="traceLibrary"><summary>Review opted-in sessions</summary>
+  <details id="traceLibrary"><summary>Previous event traces · V59 and earlier</summary>
     <p>These are sampled controls and game events. No screen, typed text or audio is recorded. Each refresh starts a new visit.</p>
     <div class="journeyFilters"><label>Browser<select id="who"></select></label><label>Visit<select id="which"></select></label>
     <button id="reviewRun">Review</button><button id="exportTrace" disabled>Save trace</button><button id="sampleTrace">Try a sample replay</button></div>

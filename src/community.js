@@ -1,4 +1,5 @@
 import {createChecks} from './creator/checks.js'
+import {keepaliveFetch} from './keepalive.js'
 import {sharePlace} from './creator/store.js'
 import {startJourney,campaign} from './journey.js'
 import {testBrowser} from './test-traffic.js'
@@ -17,11 +18,12 @@ import {activityKinds,inputContext} from './input-context.js'
 export const postal='MMA-REACH-NEPTUNIGATAN-1'
 const find=id=>document.getElementById(id)
 const query=new URLSearchParams(location.search)
-const testing=testBrowser(query)
+const stage=document.body.dataset.replayStage==='1'
+const testing=stage?{active:true}:testBrowser(query)
 // This opt-in encounter link cannot take over an area, draft or invitation.
 export const escapeTest=location.search==='?playtest=escape'&&!location.hash
 let device=crypto.randomUUID(),previous=false
-if(!escapeTest)try{
+if(!escapeTest&&!stage)try{
   const saved=localStorage.getItem('junction.visitor')
   previous=!!saved
   device=saved||device
@@ -33,33 +35,38 @@ const headers={'X-Junction':'16','X-Visit':device,...(testing.active?{'X-BR-Test
 export const controlsUsed=inputContext(navigator,matchMedia('(pointer: coarse)').matches===true)
 const playtest=document.body.dataset.playtest==='first-three'
 export const entryPlan=landingPlan(escapeTest?new URLSearchParams('opening=classic'):query,document.body.dataset.previewArea,device,location.hash)
-const collect=productionTraffic(location,query,navigator,playtest)
+const collect=!stage&&productionTraffic(location,query,navigator,playtest)
 export const journey=firstPlay({query,plan:entryPlan,platform:controlsUsed.platform,previous,send:record=>{
   if(!collect||testing.active)return
   if(record.step==='tap')record.channel=campaign(query)
-  return fetch('/api/loop',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
-    credentials:'same-origin',referrerPolicy:'origin',redirect:'error',keepalive:true,body:JSON.stringify(record)})
+  return keepaliveFetch('/api/loop',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    credentials:'same-origin',referrerPolicy:'origin',redirect:'error',body:JSON.stringify(record)})
 }})
 const preview=document.body.dataset.creatorPreview!==undefined
-const measurementPage=collect||preview&&!excluded(query)&&!playtest&&!['drive','try','rooms','trial'].some(key=>query.has(key))&&location.protocol!=='file:'
+const measurementPage=!stage&&(collect||preview&&!excluded(query)&&!playtest&&!['drive','try','rooms','trial'].some(key=>query.has(key))&&location.protocol!=='file:')
 export const track=startJourney({active:measurementPage,
-  query,run:journey.run,platform:controlsUsed.platform,city:entryPlan.city,previous,headers,testing})
-export const builderChecks=createChecks({active:measurementPage,platform:controlsUsed.platform,testing})
+  query,run:journey.run,platform:controlsUsed.platform,city:entryPlan.city,previous,headers,testing:stage?null:testing})
+export const builderChecks=createChecks({active:measurementPage,platform:controlsUsed.platform,testing,trace:track})
 builderChecks.choice(find('buildCheckPreference'))
 const silent=()=>{}
-export const sharingLoop=escapeTest?{payoff:silent,city:silent,describe:silent,dismiss:silent}:
+export const sharingLoop=escapeTest||stage?{payoff:silent,city:silent,describe:silent,dismiss:silent}:
   sharing(find,journey,(id,...args)=>share(id||here(),...args),entryPlan)
 if(escapeTest)for(const id of ['shareHere','copyHere','guideMoment','invite','shareBuild'])find(id).style.display='none'
 export async function api(url,body){
+  if(stage)throw Error('Replay is offline.')
   if(playtest){
     if(url==='world')return {signed:false,places:[]}
     if(url==='event')return {ok:true}
     throw Error('This playtest keeps changes in this tab.')
   }
   if(location.protocol==="file:")throw Error("Community features require the hosted game")
-  const res=await fetch('/api/'+url,{keepalive:url==='play/commit',headers:{...headers,'Content-Type':body instanceof Uint8Array?'application/zip':'application/json'},method:body?'POST':'GET',body:body instanceof Uint8Array?body:JSON.stringify(body),cache:'no-store',
+  const init={headers:{...headers,'Content-Type':body instanceof Uint8Array?'application/zip':'application/json'},method:body?'POST':'GET',body:body instanceof Uint8Array?body:JSON.stringify(body),cache:'no-store',
     ...(url==='feedback'?{referrerPolicy:'origin',redirect:'error'}:{}),
-    signal:AbortSignal.timeout(/^creator\/(publish-city|renew)/.test(url)?60000:body instanceof Uint8Array?35000:8000)})
+    signal:AbortSignal.timeout(/^creator\/(publish-city|renew)/.test(url)?60000:body instanceof Uint8Array?35000:8000)}
+  if(url==='play/commit')return keepaliveFetch('/api/'+url,init,readReply)
+  return readReply(await fetch('/api/'+url,init))
+}
+async function readReply(res){
   if(!res.headers.get('content-type')?.includes('application/json'))throw Error('Community service offline')
   const data=await res.json()
   if(!res.ok)throw Object.assign(Error(data.error||'Try again later.'),{status:res.status})

@@ -95,3 +95,48 @@
 #checkProblems p{margin:.22rem 0}
 #checkProblems code{color:#bcd0cb;font-size:.8rem}
 #checks[open]{scroll-margin-top:1rem}
+
+/* Owner only. The normal journey, moderation and creator reports retain
+   their original controls and independent date handling. */
+#replays{margin:1.3rem 0 2rem;border:1px solid var(--line);padding:clamp(.8rem,2.5vw,1.45rem);border-radius:18px;background:#0e242b;min-width:0}
+.rd-top,.rd-controls,.rd-summary{display:flex;gap:.85rem;align-items:center;flex-wrap:wrap}
+.rd-top{justify-content:space-between;margin-bottom:1.2rem}
+.rd-top h2{margin:0}
+.rd-top span{border:1px solid #75e1bf40;padding:.3rem .7rem;border-radius:1.5rem;color:var(--mint);font-size:.78rem;font-weight:650}
+.rd-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:.8rem;overflow:hidden}
+.rd-summary:empty{display:none}
+.rd-summary div{height:100%;padding:.82rem .95rem;background:#112c33}
+.rd-summary strong{display:block;font:650 1.75rem/1.3 system-ui;font-variant-numeric:tabular-nums;color:#f3fffb;letter-spacing:-.04em}
+.rd-summary small,.rd-summary span{font-size:.81rem;color:#b4cbce;display:block}
+.rd-summary span{color:#d6efeb;font-weight:550}
+.rd-controls{align-items:flex-end;margin-top:1rem}
+#replays [hidden]{display:none!important}
+.rd-controls label{flex:1 1 9rem;min-width:0;font-size:.83rem;color:#acc7c7}
+.rd-controls select{display:block;max-width:100%;width:100%;margin-top:.3rem;text-overflow:ellipsis;font:500 .91rem system-ui;color:#e8f1f1;padding:.55rem .63rem;background:#0c1e25;border:1px solid #31525b;border-radius:.65rem;height:43px}
+.rd-controls button{min-height:43px}
+.rd-run label{flex-basis:20rem}
+#rdOpen:enabled,#rdSample{background:var(--mint);color:#092322}
+#rdFindings h3{font-size:1rem;margin:1.2rem 0 .7rem}
+#rdFindings ol{padding:0;display:grid;gap:6px;counter-reset:reason}
+#rdFindings li{display:flex;align-items:baseline;gap:5px 13px;flex-wrap:wrap;border-left:2px solid #f8ba64;background:#193037;border-radius:0 7px 7px 0;padding:.55rem .8rem;font-size:.91rem}
+#rdFindings li:before{counter-increment:reason;content:counter(reason);color:#f8ba64;font-weight:700}
+#rdFindings li small{margin-left:auto;color:#ffd397}
+#replays p,.rd-old{margin:.8rem 0 .3rem;font-size:.88rem}
+#rdStatus{color:#c3d7d7}
+#rdTitleLine{overflow-wrap:anywhere}
+#replays details{margin-top:1rem;border-top:1px solid var(--line);font-size:.92rem}
+#replays summary{padding:.8rem 0 .15rem;cursor:pointer;font-weight:600;color:var(--mint)}
+#replays .table{border-radius:.5rem;margin:.75rem 0}
+#replays :is(th,td){text-align:right;padding:.58rem .72rem;font-size:.85rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+#replays tr :first-child{position:sticky;left:0;text-align:left;background:#18343b}
+#replays tbody th{color:#ddf2ef;font-weight:600}
+#replays :focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+@media(max-width:700px){
+  .rd-summary{grid-template-columns:1fr 1fr}
+  .rd-summary div{padding:.65rem}
+  .rd-controls{gap:.65rem}
+  .rd-controls label,.rd-controls button{flex:1 1 7rem}
+  .rd-run label{flex-basis:100%}
+  .rd-run button{font-size:.85rem;padding:.65rem .45rem}
+  #rdFindings li small{width:100%;margin-left:1.3rem}
+}

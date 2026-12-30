@@ -506,6 +506,8 @@ export function chart(canvas,model,pick){
       if(dt===1)stop()
       else invalidate()
     }
+    // Integer zoom only. Never pass a centre, a tile, a query or a site.
+    model.trace?.mapZoom?.(Math.max(0,Math.min(22,Math.round(Math.log2(360/(v.scale*256))))))
     const area=layout(),{w,h}=v,{atlas,live,stage}=model
     const {source,status,failed,unavailable,district}=referenceMap(c,v,model,invalidate,!contacts.size&&!waitTiles&&!flight)
     const overview=source==='Natural Earth'

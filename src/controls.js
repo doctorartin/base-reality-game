@@ -5,7 +5,7 @@ import { topSpeed } from './control.js'
 // Keep observation separate from game state. Only contacts that started with
 // consent can generate later samples. Neither a PointerEvent nor a game object
 // reaches the observer. Each thumb and the combined drive command have their
-// own 200 ms clock. A held stick produces no new records.
+// own rate limit (100 ms for a consented replay, 200 ms for local checks). A held stick produces no new records.
 function inputTrace(trace) {
   const contacts = new Map(), nextDrag = Object.create(null)
   let nextDrive = 0, lastTurn = 0, lastPower = 0, owner
@@ -44,7 +44,7 @@ function inputTrace(trace) {
     if (Math.abs(x - c.x) < 4 && Math.abs(y - c.y) < 4) return
     c.x = x
     c.y = y
-    nextDrag[c.side] = t + 200
+    nextDrag[c.side] = t + (trace.replay ? 100 : 200)
     send('drag', position(c, p.x, p.y))
   }
   function end(p, cancelled, t, x = p.x, y = p.y) {
@@ -68,6 +68,17 @@ function inputTrace(trace) {
     fields.direct = +!!p.direct
     fields.repeat = repeat
     send('tap', fields)
+  }
+  function effect(p,skill) {
+    if(!trace.replay||!contacts.has(p)||!enabled())return
+    const feature=skill==='walk'?'move':skill==='walkPair'||skill==='drivePair'?'dual':skill
+    if(feature==='move'||feature==='steer'||feature==='look'||feature==='dual')
+      send('feature',{feature,stage:'success',reason:'none'})
+  }
+  function rejected(reason){
+    if(!trace.replay||!enabled())return
+    send('feature',{feature:'interact',stage:'attempt',reason:'none'})
+    send('feature',{feature:'interact',stage:'failure',reason})
   }
   function pinch(p, other, t, final = false) {
     const c = contacts.get(p)
@@ -99,7 +110,7 @@ function inputTrace(trace) {
     if (turn === lastTurn && power === lastPower && (owner === c.side || !turn && !power)) return
     const now = performance.now()
     if (now < nextDrive || !enabled()) return
-    nextDrive = now + 200
+    nextDrive = now + (trace.replay ? 100 : 200)
     lastTurn = turn
     lastPower = power
     owner = c.side
@@ -112,7 +123,7 @@ function inputTrace(trace) {
     if (pair) pinch(pair, other, t, true)
     for (const p of contacts.keys()) end(p, true, t)
   }
-  return {press, drag, end, tap, pinch, resumeCamera, sticks, reset}
+  return {press, drag, end, tap, pinch, resumeCamera, sticks, reset, effect, rejected}
 }
 
 // Pointer roles stay fixed. Two left contacts belong to Malmö's pinch,
@@ -144,14 +155,19 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
     }
     if(sampleLeft&&left&&!left.up&&!left.roll&&left.travel>=12){
       left.effect+=distance
+      if(!left.skill&&left.effect>=.16)observer?.effect(left,left.drive?'drive':'walk')
       if(left.effect>=.16)left.skill=left.drive?'drive':'walk'
     }
     if(sampleRight&&right&&!right.mouse&&!lens&&right.travel>=14){
       right.effect+=rotation
+      if(!right.skill&&right.effect>=(right.drive?.012:.018))observer?.effect(right,right.drive?'steer':'look')
       if(right.effect>=(right.drive?.012:.018))right.skill=right.drive?'steer':'look'
     }
     if(left?.skill&&right?.skill&&sampleLeft&&sampleRight&&distance>0&&
-        !left.pair&&!right.pair)left.pair=right.pair={name:left.drive?'drivePair':'walkPair'}
+        !left.pair&&!right.pair){
+      left.pair=right.pair={name:left.drive?'drivePair':'walkPair'}
+      observer?.effect(left,left.pair.name)
+    }
     sampleLeft=sampleRight=false
   }
   function finishUse(p,interrupted) {
@@ -213,6 +229,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
       timer:setTimeout(() => {
         cancelTap()
         if (choice.primary && !paused() && same(current(point),choice)) act(choice.primary,point)
+        else if(choice.primary)observer?.rejected('interrupted')
       },255)
     }
   }
@@ -454,6 +471,11 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
       !pinch && !paused() && same(p.choice,current(p)) &&
       (p.mouse && p.choice!==leaving || duration < 220) &&
       Math.hypot(e.clientX-p.sx,e.clientY-p.sy)<=(p===left?5:7)
+    // Only a stationary release over a previously offered command. A
+    // long hold or a drag is not evidence that the player tried to tap.
+    if(!eligible&&contact&&trace?.replay&&p.choice?.primary&&!p.paired&&!p.drag&&!p.moved&&
+        !pinch&&!interrupted&&duration<220&&Math.hypot(e.clientX-p.sx,e.clientY-p.sy)<=(p===left?5:7))
+      observer.rejected(paused()?'blocked':'changed')
     if (p === right) {
       if(p.wheel&&left?.throttleOnly){
         // Keep the original pedal Y. Ignore any sideways drift that happened

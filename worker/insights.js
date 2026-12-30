@@ -92,11 +92,11 @@ export async function insightsApi(request,{admin,visitor,device,now,url,path,wri
   }
   if(!validPacket(payload))return bad('Invalid packet')
   if(testing)return json({ok:true,excluded:true})
-  const {run,part:index,cleared,detail,platform,city,source,campaign,creative,previous,elapsed,status,progress,events}=payload
+  // V59 reads and removals remain available for the original retention
+  // window. This endpoint can no longer write event packets or player IDs.
+  if(payload.detail)return bad('This trace format has retired. Reload to choose replay sharing.',403)
+  const {run,part:index,cleared,platform,city,source,campaign,creative,previous,elapsed,status,progress}=payload
   const session=(await digest('session:'+visitor+':'+run)).slice(0,32)
-  const player=detail?(await digest('play:'+visitor)).slice(0,32):''
-  // Immutable chunks plus a monotone snapshot. An older delivery can fill
-  // a gap, but cannot undo a revocation or roll counters backwards.
   const statements=[q(`INSERT INTO journey_runs
     (id,started,updated,player,platform,city,source,campaign,creative,previous,elapsed,status,part,cleared,progress)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -104,10 +104,8 @@ export async function insightsApi(request,{admin,visitor,device,now,url,path,wri
       elapsed=excluded.elapsed,status=excluded.status,part=excluded.part,
       cleared=max(journey_runs.cleared,excluded.cleared),progress=excluded.progress
     WHERE excluded.part>journey_runs.part`,
-    session,now-elapsed,now,player,platform,city,source,campaign,creative,+previous,elapsed,status,index,cleared,JSON.stringify(progress))]
+    session,now-elapsed,now,'',platform,city,source,campaign,creative,+previous,elapsed,status,index,cleared,JSON.stringify(progress))]
   if(cleared)statements.push(q('DELETE FROM journey_packets WHERE session=? AND part<=?',session,cleared))
-  if(detail&&events.length)statements.push(q(`INSERT OR IGNORE INTO journey_packets(session,part,data)
-    SELECT id,?,? FROM journey_runs WHERE id=? AND player<>'' AND cleared<?`,index,JSON.stringify(events),session,index))
   if(index===1)statements.push(...prune())
   await batch(statements)
   return json({ok:true})

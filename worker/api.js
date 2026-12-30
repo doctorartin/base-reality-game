@@ -1,4 +1,5 @@
 import {buildChecksApi} from './build-checks.js'
+import {replayApi} from './replays.js'
 import {insightsApi} from './insights.js'
 import {testRequest} from '../src/test-traffic.js'
 import {playApi,playReport} from './play.js'
@@ -45,6 +46,14 @@ export async function api(request,env,{owner,areas,stock,cover,atlas}){
  const uid=user?await digest(user):null
  const device=request.headers.get('x-visit')||''
  const visitor=/^[a-f0-9-]{36}$/.test(device)?await digest(device):uid
+ if(path==='journey'&&request.headers.has('x-br-replay')||path==='replay'&&url.searchParams.has('mode')){
+   if(path==='journey'&&(!write||request.headers.get('x-br-replay')!=='1')||path==='replay'&&write)return bad('Invalid replay operation.')
+   // Never log a payload, a capability or a database exception.
+   try{
+     return await replayApi(request,{admin,testing,visitor,device,now,url,write,id,q,rows,digest,
+       batch:items=>env.DB.batch(items),json,bad,source:atlas?.kit?.basis?.source,db:env.DB,bucket:env.BUCKET})
+   }catch{return bad('Replay unavailable.',503)}
+ }
  // Keep the first 64 characters as the stable browser key, including
  // legacy rows. Only an authenticated request may add a profile suffix.
  const activityKey=uid?visitor+':'+uid:visitor

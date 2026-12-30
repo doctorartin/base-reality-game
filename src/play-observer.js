@@ -13,7 +13,8 @@ const buttons={
   shareRoof:'share',shareHere:'share',shareBuild:'share',invite:'share',copyHere:'copy',copyMoment:'copy',playNow:'spawn',
   guideFeedback:'feedback',guideFeature:'feature',knockoutFeedback:'feedback',knockoutFeature:'feature',
   knockoutShare:'share',knockoutRespawn:'respawn',knockoutCity:'change_city',restoreGuides:'controls',cityPlay:'spawn',
-  kitButton:'download',cityKit:'download',cityBlock:'block',cityDistrict:'district',trueInterior:'build',edgeBuild:'build',
+  atlasPlus:'zoom',atlasMinus:'zoom',uploadBuild:'upload',uploadFinished:'upload',publishBuild:'publish',reserveCity:'reserve',releaseCity:'release',
+  creatorBack:'close',closeSheet:'close',closeBuildPanel:'close',cityDownload:'download',kitButton:'download',cityKit:'download',cityBlock:'block',cityDistrict:'district',trueInterior:'build',edgeBuild:'build',
   closer:'zoom',further:'zoom',touchMode:'controls',keyboardMode:'controls',soloView:'controls',dualView:'controls'
 }
 const norm=(a,b)=>Math.max(0,Math.min(1000,Math.round(a*1000/b)))
@@ -65,6 +66,7 @@ export function observePlay(track){
     if(!isOn()||!['touch','mouse','pen'].includes(e.pointerType))return
     const button=e.target?.closest?.('button')
     if(!button||button.disabled||button.closest('#feedbackDialog,#traceInvite,#journeyChoice,form'))return
+    if(track.replay&&!Object.hasOwn(buttons,button.id))return
     const ui=Object.hasOwn(buttons,button.id)?buttons[button.id]:button.classList.contains('close')?'close':'other'
     track('button',{ui,x:norm(e.clientX,innerWidth),y:norm(e.clientY,innerHeight),input:e.pointerType})
   },{capture:true,passive:true})
@@ -82,6 +84,13 @@ export function observePlay(track){
   }
   function attempt(c,id){
     if(isOn())track('attempt',{what:subject(c,id),verb:actionName(id),target:targetOf(c?.target)})
+  }
+  function refused(id,reason){
+    if(!track.replay||!isOn())return
+    const verb=actionName(id)
+    const feature=verb==='board'||verb==='drive'||verb==='try_door'?'drive':verb==='shoot'?'shoot':
+      verb==='aim'?'aim':verb==='break'?'damage':'interact'
+    track('feature',{feature,stage:'failure',reason})
   }
   function contact(kind,speed){
     const type=kind==='drift'||kind==='slide'?kind:'crash'
@@ -158,7 +167,7 @@ export function observePlay(track){
     }
     snapshot()
     track.changed()
-    if(isOn()){
+    if(isOn()&&!track.replay){
       const gx=Math.round(p.x*10),gz=Math.round(p.z*10),yaw=angle(view)
       const elevation=angle(pitch)
       if(first||lastPitch!==elevation||lastView!==yaw){
@@ -175,5 +184,5 @@ export function observePlay(track){
     }
     first=false
   }
-  return {frame,key,stat,action,attempt,contact,spawn,hit}
+  return {frame,key,stat,action,attempt,contact,spawn,hit,refused}
 }

@@ -70,7 +70,7 @@ function aperture(p){
   return cut
 }
 
-export function surfaces(scene){
+export function surfaces(scene,observeDamage){
   const state=new Map(),plates=new Map(),mounted=new Set(),shells=openings(scene)
   const materials=palette(),fx=fragments(scene)
   function mount(b,group,people){
@@ -125,6 +125,7 @@ export function surfaces(scene){
       if(!quiet)fx.burst(api,{x:cut.x,z:cut.z,nx:0,nz:1,bottom:cut.top,
         u:0,v:0,kind:'wall',broken:true,slab:true,
         fracture:{rim:cut.volume.outline,front:0,u:0,v:0}},1,source,plate(b,k-1))
+      if(!quiet&&!b.asset)observeDamage?.('slab',source,true)
       return cut
     }
     function remember(p){
@@ -282,6 +283,7 @@ export function surfaces(scene){
       const floor=p.exterior&&side>0?b.base??p.floor:p.floor
       if(!detail.quiet)fx.burst(api,extra&&!broken?{...p,broken:false,fracture:null}:p,side,source,floor)
       remember(p);dirty=true
+      if(!detail.quiet&&!b.asset)observeDamage?.(p.kind,source,broken)
       return true
     }
     function flush(){

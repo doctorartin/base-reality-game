@@ -156,7 +156,7 @@ function shell(b,plan,scene,cuts,parked,people){
 
 export function walkIns(outside,player,reserved){
   if(outside.block)protectProps(outside.boxes,outside.block)
-  const cuts=surfaces(outside.scene)
+  const cuts=surfaces(outside.scene,outside.observeDamage)
   const active=new Map(),catalog=new WeakMap(),carStops=new Map()
   const bank=buildings(outside),changed=new Set(),synthetic=[],labels=new Map()
   let current=null,lastX=Infinity,lastZ=Infinity,enabled=false,revision=0,source,bindings,fromVehicle=false

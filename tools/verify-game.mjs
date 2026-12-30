@@ -207,7 +207,7 @@ if(knockoutRun){
     console.log('PASS private ?try=knockout automatic fall, menu and return to normal play without a journey')
     process.exit(0)
   }
-  assert(track.enabled())
+  assert(!track.enabled(),'V59 consent must never opt a browser into reconstructable replay')
   const shooter={x:player.x+5,z:player.z,armsDealer:true}
   function shot(){
     for(let i=0;i<5;i++)receiveHit(shooter,true,false,true)
@@ -267,7 +267,7 @@ if(knockoutRun){
   assert(qa.stockActive&&qa.hp===100&&!collapse.active&&!feedback.open)
   await track.flush()
   const rows=tracked.filter(s=>typeof s==='string'&&s.includes('"schema":1')).map(s=>JSON.parse(s))
-  assert(rows.length&&rows.every(p=>!JSON.stringify(p).includes('Knockout flood test')))
+  assert(rows.length&&rows.every(p=>!p.detail&&!p.events.length&&!JSON.stringify(p).includes('Knockout flood test')))
   assert.equal(track.progress.counts.ko,2)
   assert.equal(track.progress.counts.respawn,1)
   assert.equal(track.progress.counts.change_city,2)

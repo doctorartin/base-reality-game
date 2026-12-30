@@ -11,12 +11,24 @@ export function setup(){
     const stmt=db.prepare(sql)
     return {bind:(...params)=>prep(sql,params),first:async()=>stmt.get(...args)||null,all:async()=>({results:stmt.all(...args)}),run:()=>({meta:stmt.run(...args)})}
   }
-  const store=new Map()
+  const store=new Map(),metadata=new Map()
   const env={DB:{prepare:prep,batch(qs){
     db.exec('BEGIN')
     try{const changes=qs.map(q=>q.run());db.exec('COMMIT');return changes}
     catch(e){db.exec('ROLLBACK');throw e}
-  }},BUCKET:{get:key=>store.has(key)?{body:store.get(key)}:null,async put(k,v){store.set(k,v.slice())},delete:k=>store.delete(k)}}
+  }},BUCKET:{
+    get:key=>store.has(key)?{body:store.get(key)}:null,
+    head:key=>metadata.get(key)||null,
+    async put(k,v,{onlyIf,customMetadata}={}){
+      const old=metadata.get(k)
+      if(onlyIf?.etagDoesNotMatch==='*'&&old||onlyIf?.etagMatches&&onlyIf.etagMatches!==old?.etag)return null
+      const result={etag:createHash('sha256').update(v).digest('hex'),customMetadata}
+      store.set(k,v.slice())
+      metadata.set(k,result)
+      return result
+    },
+    delete:k=>{metadata.delete(k);return store.delete(k)}
+  }}
   const owner=createHash('sha256').update('curator@fixture.invalid').digest('hex')
   const assets=Object.fromEntries(['registry','context'].map(key=>[key,file('src/creator/'+key+'.gz').toString('base64')]))
   const atlas=JSON.parse(gunzipSync(Buffer.from(assets.registry,'base64')))

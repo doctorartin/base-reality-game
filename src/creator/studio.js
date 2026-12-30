@@ -193,6 +193,7 @@ async function retryable(d,step,ctx,detail=''){
 function previewJump(id,ctx){
   recordCheck('preview.requested',ctx)
   builderChecks.flush()
+  if(!ctx.trial)track.handoff?.('preview')
   location.assign(route(id,true,ctx.trial?'':'&check='+ctx.flow))
 }
 async function upload(file,known,retry=false){
@@ -283,6 +284,7 @@ async function publishChecked(d,pkg){
   d.shared=answer.id;d.sharedRev=answer.rev
   try{await drafts('put',d)}catch(e){recordCheck(storageStep(e),ctx)}
   builderChecks.flush()
+  track.handoff?.('saved')
   location.replace(route(answer.id,false,'&saved=1'))
 }
 
@@ -297,7 +299,7 @@ async function publish(d){
     const login=node(el('buildCommands'),'a','Sign in to publish','br-primary')
     login.href='/signin-with-chatgpt?return_to='+encodeURIComponent(route(d.id,true,'&publish=1'))
     login.target='_top'
-    login.onclick=()=>recordCheck('signin.opened',ctx)
+    login.onclick=()=>{recordCheck('signin.opened',ctx);track.handoff?.('signin')}
     command('Back to preview',closePanel)
     return
   }
@@ -346,7 +348,10 @@ function review(d){
   else paragraph('Publishing adds this version to the shared '+(guestPreview()?'preview ':'')+'map immediately'+(world.profile?' under @'+world.profile.handle:'')+'. '+(guestPreview()?'The live game stays unchanged. ':'')+'Only upload work you have rights to share.')
   if(d.trial)command('Choose a location',()=>{closePanel();openStudio()},true)
   else if(d.shared)command('Open published build',()=>jump(d.shared),true)
-  else command(d.edit?'Publish update':'Publish',()=>publish(d),true)
+  else command(d.edit?'Publish update':'Publish',()=>{
+    if(track.replay?.enabled())track('feature',{feature:'publish',stage:'attempt',reason:'none'})
+    return publish(d)
+  },true).id='publishBuild'
   command('Keep playing',closePanel)
   command('Upload another version',()=>fileChooser(d))
   command('Save checked package',()=>download(kitNames(p.name).package,'application/json',JSON.stringify(p)))
@@ -589,7 +594,7 @@ function signIn(host,returnTo,label,ctx){
   const a=node(host,'a',label,'text-link')
   a.href='/signin-with-chatgpt?return_to='+encodeURIComponent(returnTo)
   a.target='_top'
-  a.onclick=()=>{track('signin');if(ctx)recordCheck('signin.opened',ctx)}
+  a.onclick=()=>{track('signin');if(ctx)recordCheck('signin.opened',ctx);track.handoff?.(ctx?'signin':undefined)}
 }
 function selectCity(city){
   track('city',{city:Number(city.id),playable:+!!(city.founder||city.areas?.length||city.partial)})
@@ -777,7 +782,7 @@ function reservation(host,c){
     if(updated.founder)return selectCity(updated)
     model.chosenCity=updated
     render()
-  })
+  },reserved?'releaseCity':'reserveCity')
 }
 const effortWarning='Building a full city centre can take 10+ hours of AI-agent work, depending on its size and complexity. For a faster contribution, start with a district or block.'
 function cityEstimate(host,p,c){
@@ -1020,6 +1025,7 @@ async function cityReview(d){
   const combine=async()=>({format:cityFormat,name:root.name,plan:root.cityPlan,chunks:await Promise.all(root.ids.map(async id=>(await drafts('get',id)).package))})
   for(const [i,id] of root.ids.entries())btn(body(),'Preview chunk '+(i+1),()=>jump(id,true),'br-item')
   command('Publish complete '+(root.cityPlan.scale==='centre'?'centre':'district'),async()=>{
+    if(track.replay?.enabled())track('feature',{feature:'publish',stage:'attempt',reason:'none'})
     let reg
     const ctx=draftContext(root)
     try{reg=await call('cities')}catch{return reportProblem('signin.unavailable',root)}
@@ -1037,7 +1043,7 @@ async function cityReview(d){
     let combined
     try{combined=await combine()}catch{return reportProblem('preview.storage',root)}
     return publishChecked(root,combined)
-  },true)
+  },true).id='publishBuild'
   command('Save combined package',async()=>download(root.name+' 3D package.br.json','application/json',JSON.stringify(await combine())))
   original(root)
   command('Keep playing',closePanel)
@@ -1696,7 +1702,7 @@ export function failedToPreview(error){
   panel('Private preview','Couldn’t open this build')
   paragraph(outcomes[step][1],'br-box br-warn')
   if(step!=='preview.missing'&&step!=='preview.invalid')
-    command('Retry preview',()=>previewJump(draftId,{flow:'retry'}),true)
+    command('Retry preview',()=>previewJump(draftId,{flow:'retry'}),true).id='retryPreview'
   command('Choose a file',()=>fileChooser(),step==='preview.missing'||step==='preview.invalid')
   command('Return to map',()=>location.assign('/?create=area'))
   checkNote(step,ctx)

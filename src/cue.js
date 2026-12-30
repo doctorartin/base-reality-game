@@ -6,14 +6,14 @@ import { lessons } from './teaching.js'
 const el=id=>document.getElementById(id)
 const walkHint=el('walkHint')
 let storage
-try{storage=window.localStorage}catch{}
+try{if(document.body?.dataset?.replayStage!=='1')storage=window.localStorage}catch{}
 let dialEnabled=true
 try{dialEnabled=storage?.getItem('br.drive.dial')!=='off'}catch{}
 const dial=speedRuler(el,{enabled:dialEnabled,save(value){
   try{storage?.setItem('br.drive.dial',value?'on':'off')}catch{}
 }})
 const coach=lessons(storage)
-window.addEventListener('pagehide',coach.save)
+if(document.body?.dataset?.replayStage!=='1')window.addEventListener('pagehide',coach.save)
 const sticks=[el('moveStick'),el('lookStick')]
 const pads=drivingSticks(...sticks)
 const cues=[...sticks,el('zoomCue'),el('aimCue')]

@@ -1,4 +1,5 @@
 // End to end through the guest API and the same SQLite migrations as Sites.
+import {historical} from './replay/v59-fixture.mjs'
 import assert from 'node:assert/strict'
 import {setup} from './creator/env.mjs'
 import {api} from '../worker/api.js'
@@ -114,7 +115,9 @@ assert.equal(posts.length,3)
 assert(!posts.join('').match(/ignoreme|PRIVATE|private|password|onerror=ask|x-visit/))
 for(const row of posts)assert(validPacket(JSON.parse(row)))
 // Late packets must not rewind the summary. Retry the last one twice.
-for(const n of [2,2,1,0])await request('journey',posts[n])
+await request('journey',posts[1],403)
+assert.equal(db.prepare('SELECT COUNT(*) n FROM journey_packets').get().n,0)
+for(const n of [2,2,1,0])await historical(db,posts[n],visitor)
 const details=await owner('insights?from=2026-12-28&to=2026-12-28')
 const run=details.runs[0],summary=run.progress
 assert.equal(details.runs.length,1)
@@ -158,10 +161,10 @@ const later={...valid,run:newToken(),previous:true,progress:progress(),part:1,ev
 for(const k of ['arrival','upload','ready','preview','publish'])mark(later.progress,k,ls(k))
 function ls(k){return ['arrival','upload','ready','preview','publish'].indexOf(k)}
 now+=5000
-await request('journey',later)
+await historical(db,later,visitor)
 const other=(await owner('insights')).runs[0]
 assert(other.player===run.player&&other.id!==run.id)
-await request('journey',later,200,{browser:crypto.randomUUID()})
+await historical(db,later,crypto.randomUUID())
 const foreign=(await owner('insights')).runs[0]
 assert(foreign.player!==run.player)
 const report=globalThis.ownerInsights
@@ -187,7 +190,7 @@ assert.equal(noReturn.returned+noReturn.uploaded+noReturn.published,0)
 assert.equal(report.followup([{...run,player:''},direct],run.started+9*day).length,0)
 const pages=[]
 let n=1
-for(;n<=21;n++)await request('journey',{...later,part:n+1,events:[[n+1,n,'ready']]})
+for(;n<=21;n++)await historical(db,{...later,part:n+1,events:[[n+1,n,'ready']]},visitor)
 const first=await owner('replay?id='+other.id)
 assert.equal(first.after,20)
 const second=await owner('replay?id='+other.id+'&after='+first.after)
@@ -195,14 +198,14 @@ assert.deepEqual([...first.events,...second.events].map(e=>e.n),Array.from({leng
 log.setConsent(false)
 assert.deepEqual(JSON.parse(posts[3]).progress.places,[])
 await request('journey',posts[3])
-await request('journey',posts[1])
+await historical(db,posts[1],visitor)
 await request('replay?id='+run.id,null,404,{user:'curator'})
 assert.equal(db.prepare('SELECT count(*) n FROM journey_packets WHERE session=?').get(run.id).n,0)
 log.setConsent(true)
 log('ready')
 await log.flush()
-await request('journey',posts[4])
-await request('journey',posts[2])
+await historical(db,posts[4],visitor)
+await historical(db,posts[2],visitor)
 assert.deepEqual((await tape(run)).map(e=>e.kind),['opt_in','ready'])
 assert.equal((await tape(other)).length,first.events.length)
 console.log('PASS page refresh and browser boundaries, cross-visit builds, last steps, packet pagination, revocation racing older requests')
@@ -291,8 +294,8 @@ for(let i=0;i<1000;i++){
   const data={...valid,run:newToken(),creative:i%2?'car':'walking',detail,part:1,events:detail?[[1,0,'opt_in']]:[],
     progress:progress(),previous:false}
   for(const name of ['arrival','ready','move','action','drive'].slice(0,1+i%5))mark(data.progress,name,1)
-  await request('journey',data,200,{browser})
-  if(i%10===0)await request('journey',data,200,{browser})
+  await (detail?historical(db,data,browser):request('journey',data,200,{browser}))
+  if(i%10===0)await (detail?historical(db,data,browser):request('journey',data,200,{browser}))
 }
 let cursor
 do{

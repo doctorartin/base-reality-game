@@ -1,4 +1,5 @@
 import {countLanding} from './insights.js'
+import {replaySweep} from './replays.js'
 import {testRequest} from '../src/test-traffic.js'
 import {installApproved} from './creator.js'
 import {version} from '../package.json'
@@ -69,6 +70,9 @@ export default {
      }else if(ctx?.waitUntil)ctx.waitUntil(installApproved(env.DB,atlas,areas))
    }
    if(key==='/index.html'){
+     // Physical cleanup also runs on ordinary traffic when no one opts in.
+     // Visibility and owner reads have a strict TTL independent of cleanup.
+     if(env.DB&&ctx?.waitUntil)ctx.waitUntil(replaySweep(env.DB,Date.now()).catch(()=>{}))
      // Decide before counting a tagged request or honoring an ETag. Never
      // cache an owner's exclusion flag in an ordinary visitor's response.
      const test=testRequest(request,await ownerAccess(request,owner))
@@ -86,10 +90,18 @@ export default {
      return redirect?new Response(null,{status:302,headers:{Location:'/signin-with-chatgpt?return_to=%2Fadmin','Cache-Control':'private, no-store'}}):
        new Response('Owner access required',{status:403,headers:{'Cache-Control':'private, no-store'}})
    }
+   if(key==='/admin-stage'){
+     const html=assets['/index.html'][1].replace(/<picture[\s\S]*?<\/picture>/g,'').replace('<body','<body data-replay-stage="1" data-test-mode="owner"')
+     return new Response(request.method==='HEAD'?null:html,{headers:{
+       'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',
+       'X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow',
+       'Content-Security-Policy':"default-src 'none'; frame-ancestors 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; connect-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+     }})
+   }
    if(!Object.hasOwn(assets,key))return new Response('Not found',{status:404})
    const [type,data,etag]=assets[key]
    const cache={...(restricted?{}:{etag}),...(atlas.examples?{'X-Robots-Tag':'noindex, nofollow'}:{})}
    if(!restricted&&unchanged(request,etag))return new Response(null,{status:304,headers:{etag,'Cache-Control':'no-cache'}})
-   return new Response(request.method==='HEAD'?null:data,{headers:{...cache,'Content-Type':type+'; charset=utf-8','Cache-Control':restricted?'private, no-store':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://tile.openstreetmap.org; connect-src 'self' blob: data: https://tiles.openfreemap.org; object-src 'none'; base-uri 'none'; form-action 'none'"+(key==='/people'&&atlas.examples?"; media-src data:":"")}})
+   return new Response(request.method==='HEAD'?null:data,{headers:{...cache,'Content-Type':type+'; charset=utf-8','Cache-Control':restricted?'private, no-store':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://tile.openstreetmap.org; connect-src 'self' blob: data: https://tiles.openfreemap.org; object-src 'none'; base-uri 'none'; form-action 'none'"+(restricted?"; frame-src 'self'; frame-ancestors 'self'":'')+(key==='/people'&&atlas.examples?"; media-src data:":"")}})
  }
 }

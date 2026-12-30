@@ -2,6 +2,7 @@ import {api as gameApi,shareAfterKnockout,track} from './community.js'
 import {knockoutFall} from './knockout.js'
 import {playerFeedback} from './player-feedback.js'
 import {observePlay} from './play-observer.js'
+import {captureScene} from './replay/scene.js'
 import {world as communityState} from './shared.js'
 import {cityResponse} from './play/response.js'
 import {playMap} from './play/map-play.js'
@@ -134,14 +135,15 @@ const canvas = el('view'),
   guide = el('guide')
 let acquired = false
 let stopInput
-measure(() => stopInput?.())
+const replayStage=document.body.dataset.replayStage==='1'
+if(!replayStage)measure(() => stopInput?.())
 function finishLoading(){
   const screen=el('loadingScreen')
   screen.hidden=true
   screen.replaceChildren()
 }
 async function start() {
-  journey.begin()
+  if(!replayStage)journey.begin()
   residentAtlas(portraits,study)
   el('gameVersion').textContent='Base Reality · v'+version
   // Only the standalone Stockholm playtest supplies a fallback. Hosted links
@@ -158,6 +160,13 @@ async function start() {
   const outside = outdoors(true),
     player = actor(outside.scene, 0, -6, 10, Math.PI - 0.57)
   const localLight=stationWeather(outside);localLight(player)
+  if(replayStage){
+    // Same pinned renderer and art. Stop before input, account/creator
+    // state, progression, sound, AI, release polling or any play loop.
+    const {mountStage}=await import('./replay/scene-stage.js')
+    finishLoading()
+    return mountStage({renderer,camera,outside,player,localLight})
+  }
   const account=requested?null:bindCommunity(player)
   const created=sharedMap(outside,player,identify,bindStreet,()=>vehicle.occupied?.place)
   let creatorTarget=null,enteringPlace=false
@@ -619,6 +628,12 @@ async function start() {
   const doors=cityEntrances()
   const layouts=new Map()
   const nearRig=shoulderRig(),streetRigView=streetRig()
+  outside.observeDamage=(surface,source,broken)=>{
+    try{
+      if(track.enabled?.()&&!requested&&!created.primary&&!created.current)
+        track('surface',{surface,source,broken:+!!broken})
+    }catch{} // Optional diagnostic delivery cannot cancel an actual hit.
+  }
   const homes=walkIns(outside,player,key=>key===slot||layouts.has(key)||!!created.roomKey(key))
   const hatchGear=roofPickups({props,player,balance,blocked:hook.blocked,visible:homes.visible})
   const sniper=action('take','Equip sniper'),swapSniper=action('take','Swap for sniper')
@@ -932,7 +947,10 @@ async function start() {
       (m.bike?'Ride bike':m.bus?'Board bus':'Enter car'),m.pilot?-1:0)
   }
   function boardVehicle(m){
-    if(!m||!vehicle.enter(bikeOffset,{stock:stockActive,place:created.current}))return
+    if(!m||!vehicle.enter(bikeOffset,{stock:stockActive,place:created.current})){
+      observer.refused?.('board',m?.locked?'locked':'unavailable')
+      return
+    }
     if(m.pilot){outside.onOffence?.('theft',m);balance.social(false);updateStats()}
     if(m.pilot?.guest)notify(names[m.pilot.guest]+' · Midnight electric',2600)
     if(!m.tesla||!m.locked)event('drive')
@@ -1189,7 +1207,10 @@ async function start() {
       observer.attempt(point?.choice||interaction,id)
       if(!paused()&&id==='hoist')return vehicle.hoist()
       if(!paused()&&id==='exit')return leaveVehicle()
-      if(paused()||dodge.rolling||lowerStep.active||gesture.active||drains.moving||vault.active||vehicle.active||player.action||balance.picking||!hp||order||trip||falling||hook.moving)return
+      if(paused()||dodge.rolling||lowerStep.active||gesture.active||drains.moving||vault.active||vehicle.active||player.action||balance.picking||!hp||order||trip||falling||hook.moving){
+        observer.refused?.(id,'blocked')
+        return
+      }
       if(id.startsWith('rail:')){
         if(rail?.act(id,point?.choice?.target||interaction?.target,displayYaw)){
           release();sound.play('click')
@@ -1210,6 +1231,7 @@ async function start() {
       if(id==='board'||id==='tryDoor'){
         const m=sightBoard||board
         if(m&&(!point?.choice||point.choice.target===m))boardVehicle(m)
+        else observer.refused?.(id,'changed')
         return
       }
       if(id==='vehicleShot'){
@@ -3577,6 +3599,24 @@ async function start() {
   // Uploaded data can never select a camera or pause a live session.
   const inspection=location.origin==='https://draft.invalid'&&destination?.draft?.id==='kit-test'
   let inspectSkip=false,inspectReject=null,inspectAsset=null
+  // A stable lazy reader. No scene inspection until the opt-in recorder
+  // chooses a frame. The 3D stream never includes drafts, creator sites,
+  // terminals, interiors or menu contents.
+  let replayReady=false
+  function readReplayScene(){
+    const custom=requested||created.primary||created.current||vehicle.occupied?.place||creatorTarget||
+      (!stockActive&&(installed&&inQuay(player.x,player.z)||installedStreet(player.x,player.z)))
+    if(custom)return [1,2,6]
+    return captureScene({outside,camera,player,vehicle,homes,dispatch,gaze,tour,stock:stockActive,
+      inside:inside||homes.inside,train:rail?.active,hidden:paused()||overview>.01||unbuilt,
+      hp,wanted:dispatch.heat.stars,interaction:el('actionHint').hidden?null:interaction,
+      ready:replayReady,touch:controlsUsed.touch,pinching:input.pinching,canAim:canAim(),
+      armed:ranged(balance.equipped),firing:gear.firing,lens,inspect,gesture:gesture.active,
+      seated:seat.active,fall:falling||collapse.active,
+      traversal:vault.active||hook.moving||drains.moving||lowerStep.active||dodge.rolling,
+      strike:(homeAction?.strike||homeAction?.strikeOther)&&interaction?.target===homeAction.target,
+      map:!!hp&&!el('globe').hidden&&!input.pinching,help:!el('help').hidden})
+  }
   renderer.setAnimationLoop((now) => {
     if(inspection&&rendered)return
     if(contextLost||failures>=3)return
@@ -4045,6 +4085,10 @@ async function start() {
     phase='draw'
     if(inspectSkip)player.g.updateMatrixWorld()
     else drawPeople(renderer,inside ? room.scene : outside.scene, camera)
+    if(track.capture){
+      replayReady=ready
+      try{track.capture(now,readReplayScene)}catch{} // Drop a failed sample, never a game frame.
+    }
     tour?.afterDraw(!gesture.active&&!paused()&&!!hp)
     if (!rendered) {
       if(inspection){
@@ -4114,6 +4158,11 @@ async function start() {
 }
 start().catch((e) => {
   finishLoading()
+  if(replayStage){
+    window.brReplayStage={rendered:false,interpolated:false,show:()=> '3D renderer unavailable'}
+    window.dispatchEvent(new Event('brReplayReady'))
+    return
+  }
   failedToPreview(e)
   track('error',{stage:'load',reason:'failed'})
   visit.add(acquired ? 'startup_failed_scene' : 'startup_failed_webgl')
@@ -4129,24 +4178,27 @@ start().catch((e) => {
 // Action rows already dispatch on pointerup, including second-thumb taps.
 // Calling click() here would repeat Fire (or the next action on that row).
 const fastTouchButton = 'button:not(#openStats):not(#actionHint button):not(#creatorMap button):not(#help):not(#guide button):not(#knockout button):not(#feedbackDialog button):not(#traceInvite button)'
-const presses = new Map()
-document.addEventListener('pointerdown', (e) => {
-  const target = e.target.closest(fastTouchButton)
-  if (e.pointerType === 'touch' && target) presses.set(e.pointerId, { target, x: e.clientX, y: e.clientY })
-})
-document.addEventListener('pointercancel', (e) => presses.delete(e.pointerId))
-window.addEventListener('blur', () => presses.clear())
-document.addEventListener('pointerup', (e) => {
-  const press = presses.get(e.pointerId)
-  presses.delete(e.pointerId)
-  if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) return
-  if (!press.target.contains(document.elementFromPoint(e.clientX, e.clientY))) return
-  press.target.click()
-})
-document.addEventListener(
-  'click',
-  (e) => {
-    if (e.pointerType === 'touch' && e.target.closest(fastTouchButton)) e.stopImmediatePropagation()
-  },
-  true,
-)
+if(!replayStage)bindFastTouch()
+function bindFastTouch(){
+  const presses = new Map()
+  document.addEventListener('pointerdown', (e) => {
+    const target = e.target.closest(fastTouchButton)
+    if (e.pointerType === 'touch' && target) presses.set(e.pointerId, { target, x: e.clientX, y: e.clientY })
+  })
+  document.addEventListener('pointercancel', (e) => presses.delete(e.pointerId))
+  window.addEventListener('blur', () => presses.clear())
+  document.addEventListener('pointerup', (e) => {
+    const press = presses.get(e.pointerId)
+    presses.delete(e.pointerId)
+    if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) return
+    if (!press.target.contains(document.elementFromPoint(e.clientX, e.clientY))) return
+    press.target.click()
+  })
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (e.pointerType === 'touch' && e.target.closest(fastTouchButton)) e.stopImmediatePropagation()
+    },
+    true,
+  )
+}

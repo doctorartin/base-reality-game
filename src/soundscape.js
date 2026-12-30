@@ -457,7 +457,7 @@ function mixer(){
   let ctx,bus,level,enabled=true,paused=false,bound=false
   let listener,heading=0,previous={},cooldown=7,answer,ownSpeech,duo=floor(random()*exchanges.length)
   const sounds=new Map(),beds=new Map(),playing=new Set(),actors=new WeakMap(),cars=new WeakMap()
-  try{enabled=localStorage.getItem(pref)!=='off'}catch{}
+  try{if(globalThis.document?.body?.dataset?.replayStage!=='1')enabled=localStorage.getItem(pref)!=='off'}catch{}
   function unlock(){
     const Audio=globalThis.AudioContext||globalThis.webkitAudioContext
     if(!enabled||!Audio)return

@@ -12,7 +12,8 @@ export function localCandidates(rows){
  }))
 }
 const shown=new Set()
-try{for(const id of JSON.parse(localStorage.getItem('junction.projects')||'[]'))shown.add(id)}catch{}
+try{if(globalThis.document?.body?.dataset?.replayStage!=='1')
+  for(const id of JSON.parse(localStorage.getItem('junction.projects')||'[]'))shown.add(id)}catch{}
 export const active=z=>!z.legacy&&(!z.optional||shown.has(z.id))||!!z.unit?.loaded||!!shared(z.id)
 export function candidates(list,view){
  if(view.metres>2.5)return []

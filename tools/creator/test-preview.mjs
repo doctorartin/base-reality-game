@@ -94,7 +94,8 @@ console.log('PASS isolated preview Worker, schema migrations, anonymous access, 
     assert(entry.includes('id="'+id+'"'))
   await Promise.all(jobs)
   assert.equal(db.prepare("SELECT hits FROM campaign_landings WHERE source='meta'").get().hits,1)
-  assert.equal((await page('admin-insights.js')).status,403)
+  for(const route of ['admin-insights.js','admin-replay.js','admin-player.css','admin-stage','admin-replay-example.json'])
+    assert.equal((await page(route)).status,403)
   const post=async(path,payload)=>{
     const task=req(path,null,payload)
     task.headers.set('content-type','application/json')
@@ -105,12 +106,33 @@ console.log('PASS isolated preview Worker, schema migrations, anonymous access, 
   const msg={id:'a'.repeat(32),category:'feature',source:'knockout',text:'Guest fixture'}
   await post('feedback',msg);await post('feedback',msg)
   assert.equal(db.prepare('SELECT count(*) n FROM feedback_inbox').get().n,1)
-  const log=journeyLog({run:'b'.repeat(32),previous:false,platform:'mobile',city:'malmo',query,consent:true,
+  const log=journeyLog({run:'b'.repeat(32),previous:false,platform:'mobile',city:'malmo',query,consent:false,
     send:s=>post('journey',JSON.parse(s))})
   log('ready')
   log('move')
   await log.flush()
-  assert.equal(db.prepare('SELECT count(*) n FROM journey_packets').get().n,1)
+  assert.equal(db.prepare('SELECT count(*) n FROM journey_packets').get().n,0)
+  assert.equal(db.prepare('SELECT count(*) n FROM journey_runs').get().n,1)
+  assert.equal(db.prepare('SELECT count(*) n FROM replay_sessions').get().n,0)
+  const run='b'.repeat(32),key='1'.repeat(32)
+  const grant=req('journey',null,{op:'allow',v:1,run,key})
+  grant.headers.set('content-type','application/json')
+  grant.headers.set('X-BR-Replay','1')
+  const ok=await issue(grant)
+  assert.equal(ok.status,200)
+  const {release}=await ok.json()
+  assert(entry.includes('name="br-replay-release" content="'+release+'"'))
+  const part=new Request(grant.url,{headers:{...Object.fromEntries(grant.headers),'content-type':'application/octet-stream',
+    'x-br-run':run,'x-br-key':key,'x-br-part':'1','x-br-release':release,'x-br-flush':'1'},method:'POST',
+    body:JSON.stringify({v:1,start:50,end:120,frames:[],events:[[1,50,'opt_in'],[2,120,'move']],lost:0})})
+  assert.equal((await issue(part)).status,200)
+  assert.equal(db.prepare('SELECT count(*) n FROM replay_chunks').get().n,1)
+  const del=req('journey',null,{op:'delete',v:1,run,key})
+  del.headers.set('content-type','application/json')
+  del.headers.set('X-BR-Replay','1')
+  assert.equal((await issue(del)).status,200)
+  assert.equal(db.prepare('SELECT count(*) n FROM replay_chunks').get().n,0)
+  assert.equal(db.prepare('SELECT count(*) n FROM journey_runs').get().n,1)
   for(const route of ['feedback','insights','replay'])assert.equal((await issue(req(route,'builder'))).status,403)
   console.log('PASS compiled guest entry, ad landing, KO actions, feedback retry, visit upload and owner restrictions')
 }
