@@ -115,7 +115,8 @@ function verifyAssets(){
     assert.equal(shader.uniforms.mmFace.value,display)
     assert.equal(a.place.batch,'root')
     if(a!==first){
-      assert.notEqual(mats.ao,first.street.mats.ao)
+      if(entry.area.atlases.lighting)assert.equal(mats.ao,first.street.mats.ao)
+      else assert.notEqual(mats.ao,first.street.mats.ao)
       assert.notEqual(mats.label.map,first.street.mats.label.map)
     }
   }
@@ -165,7 +166,7 @@ car={place:city.current,length:4.5,width:1.93,angle:0}
 assert(car.place.street.car)
 test.drive(car.place)
 travel(700)
-assert.equal(released,1)
+assert.equal(released,entry.area.atlases.lighting?0:1)
 assert.equal(first.group.visible,false,'a distant pinned scene stays off the GPU')
 assert.equal(city.clear(origin+700,18000-35),false,'house collider')
 assert.equal(city.clear(origin+751,player.z),false,'actual end of the area')
@@ -186,6 +187,7 @@ verifyAssets()
 assert.equal(reads.length,8,'no storage reads during play')
 assert.deepEqual(requests,[],'no catalog or public place request')
 for(const a of [...mounted.values()].reverse()){a.detach();a.dispose()}
+assert.equal(released,1,'contact texture is released exactly once')
 assert.deepEqual(disposed,[1,1,1],'only the arrival releases the shared resources')
 console.log('PASS 8 connected sections on foot and with vehicle collision probes, forward and back,',test.mounts,'mounts, one exterior, no public reads')
 
@@ -327,3 +329,6 @@ for(const filename of process.argv.slice(2)){
   console.log('PASS private map, eight nonadjacent spawns, solid walls, invalid taps, revalidation and bounded residency')
 }
 assert.deepEqual(requests,[])
+
+const {quality}=await import('./street-quality-test.mjs')
+await quality(atlas,synthetic(atlas).chunks[0])

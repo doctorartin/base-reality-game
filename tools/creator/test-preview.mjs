@@ -11,6 +11,20 @@ import {checkPackage} from '../../src/creator/contract.js'
 import worker from '../../dist/server/index.js'
 import {journeyLog} from '../../src/journey.js'
 
+// Only an explicitly requested private performance archive may have the
+// extra migration, test UI and write route. All three must agree.
+const phoneTest=process.env.BR_PILOT_FRAMES==='1'
+const journal='drizzle/meta/_journal.json'
+const actual=JSON.parse(file('dist/'+journal))
+const marker=phoneTest?' data-pilot':''
+const pilotTag='0011_pilot_frames'
+assert.equal(actual.entries.some(e=>e.tag===pilotTag),phoneTest)
+if(phoneTest){
+  assert.equal(actual.entries[4]?.tag,'0004_drive_trials')
+  assert.equal(actual.entries.at(-1)?.tag,pilotTag)
+  assert.deepEqual(file('dist/drizzle/'+pilotTag+'.sql'),file('tools/drive-lab/'+pilotTag+'.sql'))
+}
+
 // npm run test:creator:preview -- path/to/guest.tar checks the immutable
 // artifact too. Sites reads the root journal, never the copy under dist/.
 if(process.argv[2]){
@@ -18,17 +32,17 @@ if(process.argv[2]){
   const config=JSON.parse(fromTar('.openai/hosting.json'))
   assert.equal(config.d1,'DB')
   assert.deepEqual(config,JSON.parse(fromTar('dist/.openai/hosting.json')))
-  const journal='drizzle/meta/_journal.json'
   const expected=JSON.parse(file(journal))
-  if(JSON.parse(file('dist/'+journal)).entries[4]?.tag==='0004_drive_trials'){
+  if(actual.entries[4]?.tag==='0004_drive_trials'){
     expected.entries.splice(4,0,{idx:4,version:'6',when:1798333200001,tag:'0004_drive_trials',breakpoints:true})
     expected.entries.forEach((e,i)=>e.idx=i)
   }
+  if(phoneTest)expected.entries.push({idx:11,version:'6',when:1798711200000,tag:pilotTag,breakpoints:true})
   for(const prefix of ['','dist/']){
     assert.deepEqual(JSON.parse(fromTar(prefix+journal)),expected)
     for(const {tag} of expected.entries){
       const path='drizzle/'+tag+'.sql'
-      assert.deepEqual(fromTar(prefix+path),file(tag==='0004_drive_trials'?'tools/drive-lab/'+tag+'.sql':path))
+      assert.deepEqual(fromTar(prefix+path),file(['0004_drive_trials',pilotTag].includes(tag)?'tools/drive-lab/'+tag+'.sql':path))
     }
   }
   for(const path of ['dist/server/index.js','dist/index.html','dist/game.js','dist/style.css','dist/admin.html','dist/admin.js','dist/admin-insights.js','dist/admin.css'])
@@ -36,13 +50,17 @@ if(process.argv[2]){
   console.log('PASS hosted archive includes root migration journal, SQL, binding and identical Worker and client')
 }
 const schema=new DatabaseSync(':memory:')
-for(const {tag} of JSON.parse(file('dist/drizzle/meta/_journal.json')).entries){
+for(const {tag} of actual.entries){
   const sql=file('dist/drizzle/'+tag+'.sql','utf8')
   for(const stmt of sql.split('--> statement-breakpoint'))if(stmt.trim())schema.prepare(stmt).run()
 }
 assert.equal(schema.prepare('SELECT count(*) n FROM creator_current').get().n,0)
+assert.equal(!!schema.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='pilot_frames'").get(),phoneTest)
 schema.close()
-const {db,env,atlas,req}=setup()
+const {db,env,atlas,req}=setup({asyncRun:true})
+if(phoneTest)db.exec(file('dist/drizzle/'+pilotTag+'.sql','utf8'))
+// The Worker embeds static JS containing the path. Exercise routing itself.
+assert.equal((await worker.fetch(new Request('https://playtest.invalid/drive-summary'),env)).status,phoneTest?403:404)
 // Reproduce the exact pre-fix failure independently of a tile service.
 const guest=new DatabaseSync(':memory:'),logs=[],priorError=console.error
 try{
@@ -61,7 +79,7 @@ console.log('PASS kit ships the exact current import checker')
 const issue=r=>worker.fetch(r,env), page=path=>issue(new Request('https://playtest.invalid/'+path))
 const html=await page('?create=1')
 assert.match(html.headers.get('x-robots-tag')||'',/noindex/)
-assert.match(await html.text(),/<body data-creator-preview>/)
+assert((await html.text()).includes('<body data-creator-preview'+marker+'>'))
 assert.match(await (await page('robots.txt')).text(),/^User-agent: \*\nDisallow: \/\n?$/)
 assert.match(await (await page('session-active')).text(),/^\d+\.\d+\.\d+$/)
 const compiled=file('dist/server/index.js','utf8')
@@ -86,7 +104,7 @@ console.log('PASS isolated preview Worker, schema migrations, anonymous access, 
     assert.equal(r.status,200)
     assert.match(r.headers.get('cache-control'),/no-store/)
     const body=await r.text()
-    assert.match(body,/<body data-test-mode="browser" data-creator-preview>/)
+    assert(body.includes('<body data-test-mode="browser" data-creator-preview'+marker+'>'))
     assert(body.includes('Check events locally'))
   }
   assert(!(await (await page('')).text()).includes('data-test-mode='))
@@ -139,11 +157,21 @@ console.log('PASS isolated preview Worker, schema migrations, anonymous access, 
 const profile=await issue(req('profile','builder',{handle:'NewMaker',color:'mint'}))
 assert.equal(profile.status,200)
 const ids=['garden-radio','posthuset','pildammsvagen','tantolunden','husavik']
+const drives=phoneTest?['emporia-entrance','349a4d15-34eb-41a1-a09d-a9a20621a309']:[]
+ids.push(...drives)
 const listings=await (await issue(req('creator/catalog',null))).json()
 assert.deepEqual(listings.places.filter(d=>d.sample).map(p=>p.id).sort(),ids.slice().sort())
 for(const id of ids){
   const {place,package:pkg}=await (await issue(req('creator/play?id='+id,null))).json()
-  assert(place.sample&&!place.own&&place.by.includes('Example'))
+  assert(place.sample&&!place.own)
+  if(drives.includes(id)){
+    assert.equal(place.rev,1)
+    assert.equal(place.kind,'area')
+    assert.equal(pkg.street.version,3)
+    assert.equal(place.name,id==='emporia-entrance'?'Emporia Entrance':'Övägen · Dragörkajen')
+    assert(!place.owner&&!place.email&&!place.identity)
+    assert.deepEqual(place.ring,listings.places.find(p=>p.id===id).ring)
+  }else assert(place.by.includes('Example'))
   assert.equal(place.id,id)
   const site=siteFor(atlas,pkg.selection),result=checkPackage(pkg,site,false)
   assert.equal(result.package.name,place.name)

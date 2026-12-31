@@ -34,6 +34,9 @@ export function createChecks({active,platform,testing,trace,win=window,nav=navig
     }catch{}
   }
   const linked=()=>!!permission()
+  // Older choices remain valid for the original pipeline. Only a choice
+  // made with the expanded disclosure covers draft and street transitions.
+  const navigation=()=>permission()?.navigation===1
   const random=()=>Array.from((win.crypto||globalThis.crypto).getRandomValues(new Uint8Array(16)),
     b=>b.toString(16).padStart(2,'0')).join('')
   function associate(ctx){
@@ -112,6 +115,7 @@ export function createChecks({active,platform,testing,trace,win=window,nav=navig
     }
     if(!allowed())return
     const check=row(step,context),legacy=validCheck(check)
+    if(check.flow==='navigation'&&!navigation())return
     if(!legacy&&!linkedStage(step,check.flow,check.scope))return
     const details=enabled(),replaying=trace?.enabled?.()
     if(legacy&&replaying)trace('check',details?check:{...check,file:'unknown',size:'unknown',version:'unknown'})
@@ -154,7 +158,10 @@ export function createChecks({active,platform,testing,trace,win=window,nav=navig
       input.checked=linked()
       input.parentElement.nextElementSibling.textContent=unavailable?
         'Linking is off in this tab. The browser could not save the choice. You can still build.':
-        'Store random keys here to connect each build across visits. Send the owner steps, errors, help answers, time ranges, browser and device class, scale, file type, size band and version. No names or files. With replay on, its timeline shows stages. Stop in Help. Linked reports expire within 7 days.'
+        'Random keys connect a build across visits. The owner sees steps, errors, help choices, time ranges, browser and device class, scale, file type, size band and version. '+
+        (input.checked&&!navigation()?'Your earlier choice excludes draft controls and street transitions. ':
+          'Includes draft controls, entering or leaving unbuilt streets and loading results. ')+
+        'No names, files or locations. With replay on, its timeline shows stages. Stop in Help. Reports expire within 7 days.'
     }
   }
   function set(value){
@@ -176,7 +183,7 @@ export function createChecks({active,platform,testing,trace,win=window,nav=navig
     unavailable=false
     try{
       if(allow)win.localStorage.setItem(links,JSON.stringify({
-        v:linkPermission,generation:random(),until:Date.now()+week,builds:{},attempts:{}
+        v:linkPermission,navigation:1,generation:random(),until:Date.now()+week,builds:{},attempts:{}
       }))
       else win.localStorage.removeItem(links)
     }catch{unavailable=true}
@@ -221,5 +228,5 @@ export function createChecks({active,platform,testing,trace,win=window,nav=navig
       flush();refresh()
     })
   }
-  return {record,enabled,allowed,once,reason,choice,set,flush,linked,setLinked}
+  return {record,enabled,allowed,once,reason,choice,set,flush,linked,setLinked,navigation}
 }

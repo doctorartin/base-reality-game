@@ -5,15 +5,17 @@ import {perennial} from '../malmo/herbarium.js'
 import {Batch,from,quad,bounds} from '../stockholm/geometry.js'
 import {random} from '../stockholm/surfaces.js'
 import {streetMaterials,cityMaterials} from './street-surfaces.js'
-import {frontages,fountain} from './living.js'
+import {frontageSteps,fountain} from './living.js'
 import {drawItem} from '../malmo/furniture.js'
 import {villa} from './villa.js'
+import {quay,quayDepth} from './quay.js'
+import {curbIntervals} from './streetscape.js'
 import {clipped,regionalReference} from './reference.js'
 import {cladding} from './cladding.js'
 import {signage} from './directions.js'
 import {roofSet,deckHeight,touches as onSlab} from './contract.js'
 import {horizon} from './horizon.js'
-import {furniture,resetFurniture} from './furniture.js'
+import {furniture,resetFurniture,livingTree} from './furniture.js'
 import {installed,cityProps,houseBox,streetBox,waterBox,continuation,laneFinish} from './contract.js'
 import {overlaps,local,mDist} from './site.js'
 import {cityLimits} from '../playable.js'
@@ -29,7 +31,7 @@ const rad=a=>a*PI/180
 import {clipContours} from './contours.js'
 function trimmed(batch,ring,limits,y,color,tile,scale,outline){
   if(outline){
-    for(const shape of clipContours([ring],outline))batch.surface(shape,y,color,tile,scale)
+    for(const shape of clipContours([ring],outline,false,true))batch.surface(shape,y,color,tile,scale)
     return
   }
   for(let i=0;i<4;i++){
@@ -55,7 +57,7 @@ function joinFinishes(b,site){
     }
   }
 }
-function lane(batch,[x,z,u,v,w],detail,limits,finish='road',outline){
+function lane(batch,[x,z,u,v,w],detail,limits,finish='road',outline,roads){
   const L=hypot(u-x,v-z),a=atan2(z-v,u-x)
   const f=(s,d)=>from(x,z,a,s,d)
   const end=(s,d)=>{
@@ -67,7 +69,9 @@ function lane(batch,[x,z,u,v,w],detail,limits,finish='road',outline){
   function strip(d,y,width,tile,scale,col){
     if(!limits)return batch.strip(f(0,d),f(L,d),y,width,col,tile,scale)
     const small=d-width/2,big=d+width/2
-    trimmed(batch,[end(0,small),end(L,small),end(L,big),end(0,big)],limits,y,col,tile,scale,outline)
+    const parts=roads&&d&&finish==='road'?curbIntervals([x,z,u,v],d,width,roads):[[0,L]]
+    for(const [lo,hi] of parts)
+      trimmed(batch,[end(lo,small),end(hi,small),end(hi,big),end(lo,big)],limits,y,col,tile,scale,outline)
   }
   const road=finish==='road'
   strip(0,.004,w,A[finish],road?3.3:finish==='brick'?2.4:2.38,road?0xe4e1dd:0xe9e6dc)
@@ -82,8 +86,11 @@ function lane(batch,[x,z,u,v,w],detail,limits,finish='road',outline){
     strip(offset,.013,.142,A.granite,1.56,0xb2b0aa)
     strip(offset+k*1.88,.002,.17,A.gravel,1.46,0xd7c488)
     if(!detail)continue
-    strip(k*w*.264,.006,.36,A.road,5.27,0xd6d5d3)
+    if(roads&&w>=5.6)strip(offset-k*.23,.012,.087,-1,3.3,0xeae7da)
+    strip(k*w*.264,.006,.36,A.road,3.3,0xd6d5d3)
+    const usable=roads?curbIntervals([x,z,u,v],offset-k*.24,.3,roads):[[0,L]]
     for(let s=2.93;s<L-.7;s+=16.4){
+      if(!usable.some(([lo,hi])=>s>lo+.4&&s<hi-.4))continue
       const [X,Z]=f(s,offset-k*.24)
       if(limits&&(X<limits[0]+.4||X>limits[2]-.4||Z<limits[1]+.4||Z>limits[3]-.4))continue
       batch.flat(X,.011,Z,.55,.283,a,0x353438)
@@ -167,9 +174,23 @@ function object(group,scene,o,world){
     const normal=new T.Vector3(sin(yaw),0,cos(yaw))
     target.ink=inkSurface(scene,{x,z,normal,signY:1.207,inkWidth:1.74,inkHeight:1.087,inkOffset:.098})
   }else if(can){
+    // Share native search/loot and push. Keep the existing kick binding
+    // when the search system is unavailable (for example a legacy player).
+    target.bin={kind:'bin',x,z,w:a.w,d:a.d,h:a.h,
+      get broken(){return !!target.broken},
+      available:p=>group.visible&&!target.broken&&Math.abs(p.level||0)<.42,
+      mask(){
+        if(!this.searchMask){
+          root.updateWorldMatrix(true,true)
+          this.searchMask={geometry:root.children[0].geometry.clone().applyMatrix4(root.children[0].matrixWorld)}
+        }
+        return this.searchMask
+      },
+      knock(){if(target.broken)return false;target.break();return true}}
     target.break=()=>{
       if(target.broken)return
       let age=0
+      a.broken=true
       target.broken={update(dt){
         age=min(.72,age+dt)
         root.rotation.x=-1.53*T.MathUtils.smoothstep(age,0,.48)
@@ -376,22 +397,36 @@ function overheadProtection(def,mesh){
     if(stop<len)cam.copy(origin).addScaledVector(v,stop)
   }
 }
-export function renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surround,preview){
+export function* renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surround,preview){
   const modern=pkg.street.version>=2,remote=site.kind==='area'
   const mats=(modern?cityMaterials:streetMaterials)(site,pkg,sky,preview?.atlases),b=new Batch(mats)
   const {houses,lanes}=pkg.street
+  if(preview?.atlases?.lighting)b.surfaceOrigin=site.game[0].map(v=>18000-v)
   const [l,t,r,d]=site.bounds
   const ground=pkg.street.ground||'lawn'
-  b.surface([site.outline||quad((l+r)/2,(t+d)/2,r-l,d-t)],remote?-.022:.002,ground==='lawn'?0xe0dcba:0xebe8e2,A[ground],ground==='lawn'?6.7:3.1)
+  const depth=quayDepth(site,pkg)
+  let land=[[site.outline||quad((l+r)/2,(t+d)/2,r-l,d-t)]]
+  if(depth)for(const p of pkg.street.patches)if(p.surface==='water')
+    land=land.flatMap(poly=>clipContours(poly,p.ring,true))
+  for(const poly of land)b.surface(poly,remote?-.022:.002,ground==='lawn'?0xe0dcba:0xebe8e2,A[ground],ground==='lawn'?6.7:3.1)
   for(const [index,p] of (pkg.street.patches||[]).entries()){
     const wet=p.surface==='water',lawn=p.surface==='lawn'
-    b.surface([p.ring],(remote?-.012:.0025)+index*.00005,wet?0x89b9bf:lawn?0xe0dcba:0xebe8e2,A[p.surface],lawn?6.7:3.1)
-    if(wet)blocks.push(waterBox(p,index))
+    const level=wet&&depth?-depth:(remote?-.012:.0025)+index*.00005
+    b.surface([p.ring],level,wet?0x89b9bf:lawn?0xe0dcba:0xebe8e2,A[p.surface],lawn?6.7:3.1)
+    if(wet){
+      if(depth)quay(b,p.ring,depth,site)
+      blocks.push(waterBox(p,index))
+    }
   }
   if(!remote)joinFinishes(b,site)
-  for(const [j,strip] of lanes.entries())lane(b,strip,true,modern?[l,t,r,remote?d:-8]:null,laneFinish(pkg,j),site.outline)
+  const roads=pkg.street.version===3?lanes.filter((q,j)=>laneFinish(pkg,j)==='road'):null
+  for(const [j,strip] of lanes.entries()){
+    yield
+    lane(b,strip,true,modern?[l,t,r,remote?d:-8]:null,laneFinish(pkg,j),site.outline,roads)
+  }
   const buildings=modern?new Batch(mats):null
-  const doors=modern?frontages(buildings,site,pkg,group,world):[]
+  const doors=modern?yield* frontageSteps(buildings,site,pkg,group,world):[]
+  yield
   buildings?.finish(group,'District houses')
   // V1 villas occupy a span between paving and props in the older draw.
   const start=new Map([...b.bins].map(([key,v])=>[key,v.idx.length]))
@@ -400,13 +435,23 @@ export function renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surrou
     blocks.push({...houseBox(home,i),houseIndex:i})
   }
   const end=new Map([...b.bins].map(([key,v])=>[key,v.idx.length]))
+  yield
   const props=furniture(pkg,site,group,blocks,mats,world)
+  yield
   let car=null,i=0
   for(const o of pkg.objects){
-    if(!Object.hasOwn(installed,o.mesh)||Object.hasOwn(cityProps,o.mesh)||o.mesh==='br/walker@1')continue
+    if(!Object.hasOwn(installed,o.mesh)||Object.hasOwn(cityProps,o.mesh)||livingTree(o,pkg)||o.mesh==='br/walker@1')continue
     if(o.mesh===ride){car=o;continue}
     if(installed[o.mesh][5]){
       const prop=object(group,scene,o,world)
+      if(prop.bin)prop.bin.available=p=>{
+        if(!group.visible||prop.broken||Math.abs(p.level||0)>.42||hypot(p.x-prop.x,p.z-prop.z)>6.5)return false
+        const [u,v]=local(site.game,[p.x,p.z])
+        const n=Math.ceil(hypot(o.x-u,o.z-v)/.18)
+        for(let j=1;j<n;j++)
+          if(blocks.some(q=>q!==prop.a&&onSlab(q,u+(o.x-u)*j/n,v+(o.z-v)*j/n,.16)))return false
+        return true
+      }
       actors.push(prop);blocks.push(prop.a);continue
     }
     const yaw=rad(o.turn)
@@ -424,7 +469,7 @@ export function renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surrou
   for(const part of group.children)if(part.material===mats.leaf)part.castShadow=true
   const sun=scene.children.find(o=>o.isDirectionalLight)
   function focusSun(){
-    if(!sun||!remote)return
+    if(!sun||!remote||site.regional)return
     const [x,z]=world(0,0)
     sun.target.position.set(x,0,z)
     sun.position.set(x-50,70,z+60)
@@ -432,22 +477,28 @@ export function renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surrou
   }
   // Preparing a neighbour must not move the active street's shadow camera.
   if(!preview)focusSun()
-  const view=(remote||site.outline)&&pkg.street.version===3?horizon(group,mats,site,pkg,sun,surround,preview):null
-  const panels=cladding(group,mats,sky,pkg.street.panels,view)
+  const view=!site.regional&&(remote||site.outline)&&pkg.street.version===3?horizon(group,mats,site,pkg,sun,surround,preview):null
+  yield
+  const panels=yield* cladding(group,mats,sky,pkg.street.panels,view)
+  yield
   const warmContext=preview?ms=>view.warm(ms,panels?.refresh):undefined
   const showContext=preview?visible=>{
-    if(visible){warmContext();focusSun()}
+    if(visible&&!preview)focusSun()
     view.show(visible)
   }:view?.show
-  const context=view?places=>{view.context(places);panels?.refresh()}:remote?surroundings(group,mats,site,pkg,sun,surround):null
+  const context=view?places=>{view.context(places);panels?.refresh()}:remote&&!site.regional?surroundings(group,mats,site,pkg,sun,surround):null
   const shield=overheadProtection(pkg.street,panels?.mesh)
   const guide=props.some(q=>q.kind==='directory')?signage(pkg,site,props,doors,blocks,(x,z)=>local(site.game,[x,z]),world):null
-  return {car,doors,mats,context,showContext,warmContext,props,shield,guide,report:view?.report,bearings:view?.bearings,reset(){
+  return {car,depth,focusSun,detail:panels?.detail,doors,mats,context,showContext,warmContext,props,shield,guide,report:view?.report,bearings:view?.bearings,reset(){
     resetFurniture(props)
     if(guide)guide.current=null
     for(const a of actors)if(a.native){
       a.ink?.reset();a.broken?.reset();a.broken=null;a.a.broken=false
       a.mark=0;a.active=0;a.mat.emissive.setHex(0)
     }
-  },dispose(){this.reset();panels?.dispose();mats.dispose()}}
+  },dispose(){
+    this.reset()
+    for(const a of actors)a.bin?.searchMask?.geometry.dispose()
+    panels?.dispose();mats.dispose()
+  }}
 }

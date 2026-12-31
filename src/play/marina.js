@@ -249,7 +249,7 @@ export function marina(outside,p,notify){
       const {index}=d
       if(!waters.has(index)){
         const {wet,dry}=shoreTest(site,patches[index].ring,blocks)
-        waters.set(index,{y:(site.kind==='area'?-.012:.0025)+index*.00005,place:asset,
+        waters.set(index,{y:asset.street?.depth?-asset.street.depth:(site.kind==='area'?-.012:.0025)+index*.00005,place:asset,
           wet:(x,z,r)=>wet(...here(x,z),r),dry:(x,z,r)=>dry(...here(x,z),r)})
       }
       const [x,z]=world(q.x,q.z),[a,b]=world(d.x,d.z),[X,Z]=world(d.edgeX,d.edgeZ)

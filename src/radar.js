@@ -20,6 +20,7 @@ export function radar(map,player,people){
   else map.terrain(plate,x,z,448/k)
   base.setTransform(k,0,0,k,224-k*x,224-k*z)
   map.places?.draw(base,k,x,z)
+  map.regional?.guide?.radar(base,k,x,z)
   function region(rings){
     base.beginPath()
     for(const ring of rings){

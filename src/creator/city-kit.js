@@ -6,7 +6,7 @@ import {storeZip} from '../world-kits.js'
 
 const assembler=`import {readFileSync as file,writeFileSync as save,copyFileSync as copy,existsSync as exists,renameSync as rename} from 'node:fs'
 import {createHash} from 'node:crypto'
-import {checkPackage,checkCityParts,buildingSchedule,panelDiagnostics} from './contract.mjs'
+import {checkPackage,checkCityParts,buildingSchedule,panelDiagnostics,reviewStreet,reviewSeams} from './contract.mjs'
 const read=p=>JSON.parse(file(p,'utf8'))
 const {plan,format,maxBytes,output}=read('plan.json')
 const seams=read('seams.json'),dirs=plan.chunks.map((_,i)=>'chunks/'+(i+1)+'/')
@@ -29,6 +29,9 @@ if(action==='check'){
   if(hash([p.street,p.objects,p.meshes,p.play])===read(d+'starter.json').sha256)throw Error('This is the original survey. Edit this chunk before checkpointing.')
   checkCityParts([site],[p],[],true,plan.scale)
   for(const message of panelDiagnostics(p.street))console.warn('Inspect',message)
+  const review=reviewStreet(checked,site,read(d+'map.json'))
+  save(d+'street.review.json',JSON.stringify(review,null,2))
+  for(const t of review.tasks)console.warn('Review',t.code,t.action)
   save(d+'buildings.review.json',JSON.stringify(p.street.houses.map(buildingSchedule),null,2))
   save(d+'pending.json',JSON.stringify(checked.package))
   rename(d+'pending.json',d+'checked.json')
@@ -41,6 +44,9 @@ if(action==='check'){
   const {chunks,links}=checkCityParts(sites,parts,seams,partial,plan.scale)
   const data=JSON.stringify({format,name:plan.name,plan,chunks:chunks.map(c=>c.package)})
   if(Buffer.byteLength(data)>maxBytes)throw Error('Reduce optional detail to stay under the combined budget. Keep every selected chunk.')
+  const joins=reviewSeams(chunks,seams)
+  save('seams.review.json',JSON.stringify(joins,null,2))
+  for(const t of joins.tasks)console.warn('Review',t.code,t.chunks,t.action)
   const target=partial?'progress.br.json':output
   save(target,data)
   console.log('Verified',target,chunks.length,'chunks',links.length,'walkable joins')
@@ -63,14 +69,15 @@ function instructions(plan,output,engine,estimate){
     'Edit only chunks/N/work.json. Inspect its site.json, map.json, references.json, coverage.json and buildings.json. Each chunk uses its own local [east, south] metres. The site ring and seam ll coordinates use longitude, latitude. Model the entire claimed footprint. Keep both sides of each street, real open areas, waterfronts, terrain, accurate landmarks, complete footprints, curb profiles, grade and continuous routes. Match the width, direction, material and level of each crossing. Clear space for walking on both sides. Continue the scene beyond outer edges with low-detail, non-playable context in all directions.',
     'The starter is survey evidence, never a finished build. Each chunk must show authored local detail. Rework the inferred brick façades, supply real finish details on at least a third of shells, or add appropriate site-specific gameplay, props or surfaces. All mapped buildings and street features still need independent review. Use redistributable references, preserve the included map credits and state what you authored or inferred in each work.credit. Mark approximations honestly. Verify omitted outlines. Use the actual game’s shared materials, props, traversal, interactions, NPCs, vehicles, activities, doors, interiors, rooftop access and localized glass, masonry, floor and roof damage. Follow the supplied building schedule and play budgets. Keep simulation and detail local. Do not include executable code, external dependencies or a standalone game.',
     '## 3. Checkpoint and resume',
-    'For each completed chunk run `node city.mjs check N` replacing N with its number. This validates it, saves checked.json next to the work and stages a copy at the root for the offline viewer. Never edit the temporary root copies. Review buildings.review.json in that chunk. Run `python3 view-draft.py --tag chunk-N` and `python3 test-draft.py --tag chunk-N`. Inspect the renders, test approaches and interactions, then recheck and rerender after changes. Keep an evidence and unresolved issues log per chunk. If rendering is unavailable, state that explicitly. Never claim untested quality.',
+    'For each completed chunk run `node city.mjs check N` replacing N with its number. This validates it, saves checked.json next to the work and stages a copy at the root for the offline viewer. Never edit the temporary root copies. Review buildings.review.json in that chunk. Run `python3 view-draft.py --tag chunk-N` and `python3 test-draft.py --tag chunk-N`. Inspect the renders, test approaches and interactions, then recheck and rerender after changes. Read street.review.json for each chunk and seams.review.json after assembly. Resolve warnings against local evidence, check approach and return in the game and repeat the same commands after repairs. Keep an evidence and unresolved issues log per chunk. Keep these reports private. If rendering is unavailable, state that explicitly. Never claim untested quality.',
     'Save the whole working directory after every meaningful step. To resume, run `node city.mjs status` and continue unfinished or changed chunks. For an existing reservation, `node city.mjs progress` produces progress.br.json from completed checked chunks. Give that file privately to the builder only when they need to demonstrate progress. A downloaded kit or progress file does not create a reservation, found a city or publish a place.',
     '## 4. Deliver once',
-    'Run `node city.mjs finish` to revalidate every chunk and the walkable connections. Test at least one route across every seam. Review all release fingerprints and preserve their source credits. Send only `'+output+'` as an actual downloadable attachment with a working link. Do not send a path, pasted JSON, ZIP, progress report or individual chunk. Keep a copy to reattach on request. Reopen the attachment as JSON and verify it matches the finished file, including the plan and every checked chunk. The game checks again against the current map. Do not send place.br.json, progress.br.json, the ZIP, private notes, previews or scripts.'
+    'Run `node city.mjs finish` to revalidate every chunk and the walkable connections. Review seams.review.json with the neighbouring street.review.json files. Test at least one route across every seam. For a through street check both driving directions, the width, grade and pavements. A pedestrian link alone does not establish a vehicle route. Review all release fingerprints and preserve their source credits. Send only `'+output+'` as an actual downloadable attachment with a working link. Do not send a path, pasted JSON, ZIP, progress report or individual chunk. Keep a copy to reattach on request. Reopen the attachment as JSON and verify it matches the finished file, including the plan and every checked chunk. The game checks again against the current map. Do not send place.br.json, progress.br.json, the ZIP, private notes, previews or scripts.'
   ].join('\n\n')
 }
 
-export async function makeCityKit({plan,maps,atlas,core,snapshot,engine=engines[0],progress=()=>{}}){
+import {directionsForWorld} from './region-guide.js'
+export async function makeCityKit({plan,maps,atlas,core,snapshot,world,engine=engines[0],progress=()=>{}}){
   const verified=verifyPlan(atlas,plan),{sites}=verified
   plan=verified.plan
   if(!maps||sites.length!==maps.length||maps.some(m=>!Array.isArray(m?.vectors)||
@@ -84,7 +91,7 @@ export async function makeCityKit({plan,maps,atlas,core,snapshot,engine=engines[
     progress('Preparing chunk '+(i+1)+' of '+sites.length)
     await new Promise(resolve=>setTimeout(resolve,0))
     const path='chunks/'+(i+1)+'/'
-    const local=kitFiles({site,atlas,core,snapshot,map:maps[i],engine,name:plan.name.slice(0,40)+' · '+(i+1)},i>0)
+    const local=kitFiles({site,atlas,core,snapshot,world,map:maps[i],engine,name:plan.name.slice(0,40)+' · '+(i+1)},i>0)
     for(const name of individual){
       if(local[name])files[path+name]=local[name]
       delete local[name]
@@ -96,7 +103,7 @@ export async function makeCityKit({plan,maps,atlas,core,snapshot,engine=engines[
     if(!i)Object.assign(files,local)
   }
   const estimate=maps.some(m=>m.guide)
-  files['START.md']=instructions(plan,output,engine,estimate)
+  files['START.md']=instructions(plan,output,engine,estimate)+(world?'\n\n## Connected streets\n\n'+directionsForWorld+'\n':'')
   files['area.geojson']=JSON.stringify({type:'FeatureCollection',features:sites.map((site,i)=>({
     type:'Feature',properties:{chunk:i+1,name:plan.name,cityId:plan.cityId,estimated:estimate},
     geometry:{type:'Polygon',coordinates:[[...site.ring.slice().reverse(),site.ring.at(-1)]]}

@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[2]
 SOURCE="""
 export * from './src/creator/build-saves.js'
-export {groupDrafts,previewName,revisionTarget} from './src/creator/build-path.js'
+export {areaVersions,groupDrafts,previewName,revisionTarget} from './src/creator/build-path.js'
 export {checkPackage} from './src/creator/contract.js'
 export {siteFor,selectionKey} from './src/creator/site.js'
 export {template,sampleSelections} from './src/creator/examples.js'
@@ -225,6 +225,35 @@ FAILURES="""async()=>{
   finally{IDBFactory.prototype.open=open}
 }"""
 
+REMOVE="""async()=>{
+  const kit=await S.saveKit({...meta,name:'Same city'},bytes)
+  const another=await S.saveKit({...meta,name:'Same city',selection:{...meta.selection,lon:123}},bytes)
+  const copy={...kit,id:'oneVersion',kit:false,playable:true,raw:'one'}
+  const other={...copy,id:'twoVersions',date:1001,name:'Renamed',raw:'two'}
+  await S.drafts('batch',[copy,other])
+  const grouped=S.areaVersions([kit,another,copy,other])
+  expect(grouped.length===2&&grouped[0].length===3&&grouped[0][0]===copy,'same label, distinct area')
+  expect(S.areaVersions([kit,{...another,selection:kit.selection,room:{house:1,entrance:2}}]).length===2,'door slot')
+  const ids=['a-first','a-second']
+  const root={id:'a-root',ids,cityPlan:{scale:'centre'},date:9000}
+  const children=ids.map((id,ordinal)=>({id,cityRoot:root.id,place:{batch:root.id,ordinal}}))
+  await S.drafts('batch',[root,...children])
+  const api=IDBObjectStore.prototype,remove=api.delete
+  api.delete=function(id){if(id===ids[1])throw new DOMException('fault','AbortError');return remove.call(this,id)}
+  try{await rejects(()=>S.removeVersion(root),'AbortError')}finally{api.delete=remove}
+  expect(await S.drafts('get',ids[0])&&await S.drafts('get',root.id),'aborted delete rolled back')
+  await S.removeVersion(root)
+  expect(!await S.drafts('get',root.id)&&!await S.drafts('get',ids[1]),'only owned sections deleted')
+  await S.removeVersion(copy)
+  expect((await S.drafts('get',other.id)).raw==='two'&&await same(kit,bytes),'sibling and ZIP intact')
+  await S.markBuild(other.id,{shared:'live',sharedRev:2})
+  await rejects(()=>S.removeVersion(other),'Error')
+  expect((await S.drafts('get',other.id)).sharedRev===2,'published row protected')
+  await S.removeVersion(kit)
+  await rejects(()=>S.kitBytes(kit),'Error')
+  expect(await same(another,bytes),'distinct same-name kit retained')
+}"""
+
 def serve(route):
     path=route.request.url.split('guest.invalid')[-1]
     if path=='/':
@@ -261,6 +290,8 @@ with sync_playwright() as pw:
     page.evaluate(HELPERS)
     page.evaluate(REOPEN,receipts)
     print('PASS tab progress, reload, V60 rollback, metadata listing, recovery, published ZIP only')
+    page.evaluate(REMOVE)
+    print('PASS stable area grouping, atomic scope, sibling, publication and unrelated ZIP protection')
     page.evaluate(FAILURES)
     print('PASS storage refusal, transaction rollback, retry and original retention')
     context.close()

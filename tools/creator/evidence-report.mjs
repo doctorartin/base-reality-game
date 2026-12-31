@@ -17,9 +17,12 @@ function summary(data){
   const kits={},nk=total(data.kits)
   for(const field of ['mature','resumedLater','chooser','chosen','matched','playable','published'])
     kits[field]=metrics(total(data.kits,r=>r[field]),nk)
-  const codes=new Map()
-  for(const r of data.stages)if(r.error)codes.set(r.step,(codes.get(r.step)||0)+r.hits)
-  return {attempts:total(data.attempts),kits,breakdown,failures:Array.from(codes).sort((a,b)=>b[1]-a[1])}
+  const codes=new Map(),navigation={}
+  for(const r of data.stages){
+    if(r.flow==='navigation')navigation[r.step]=(navigation[r.step]||0)+r.hits
+    else if(r.error)codes.set(r.step,(codes.get(r.step)||0)+r.hits)
+  }
+  return {attempts:total(data.attempts),kits,breakdown,navigation,failures:Array.from(codes).sort((a,b)=>b[1]-a[1])}
 }
 export function evidenceReport(input,options={}){
   if(!Array.isArray(input))throw Error('Use an array of builder_attempts pages or rows.')

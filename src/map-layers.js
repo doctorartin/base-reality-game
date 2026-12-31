@@ -106,13 +106,24 @@ function streetNames(c, v, ways, fallback) {
     if (!name || (fallback ? m>19||w<8&&m>5 : m>8) || (w<5&&m>1)) continue
     let best,
       score = Infinity
+    // A name anchored to the last vertex can straddle the junction and
+    // appear on the next road. Keep the text inside its own mapped run.
+    const inset=fallback&&m<=1 ? c.measureText(name).width*.5+4 : 0
+    let total=0,offset=0
+    if(inset){
+      for(let j=1;j<p.length;j++)total+=hypot(p[j][0]-p[j-1][0],p[j][1]-p[j-1][1])
+      if(total<inset*2)continue
+    }
     for (let i = 1; i < p.length; i++) {
       const [x, y] = p[i - 1],
         dx = p[i][0] - x,
         dy = p[i][1] - y
       const len = hypot(dx, dy)
-      if (len < 1) continue
-      const f = fade(((v.mid[0] - x) * dx + (v.mid[1] - y) * dy) / (len * len))
+      const start=offset
+      offset+=len
+      if (len < 1 || inset&&(offset<inset||start>total-inset)) continue
+      let f = fade(((v.mid[0] - x) * dx + (v.mid[1] - y) * dy) / (len * len))
+      if(inset)f=Math.max((inset-start)/len,Math.min(f,(total-inset-start)/len))
       const u = x + dx * f,
         t = y + dy * f
       const dist = hypot(u - v.mid[0], t - v.mid[1])

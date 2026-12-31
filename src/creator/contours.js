@@ -14,16 +14,59 @@ export const bounds2=loop=>{
   return [l,t,r,b]
 }
 export const apart=([l,t,r,b],[x,z,u,v])=>l>=u||x>=r||t>=v||z>=b
-export function clipContours(subject,clip,subtract=false){
-  if(apart(bounds2(subject[0]),bounds2(clip)))return subtract?[subject]:[]
+export function clipContours(subject,clip,subtract=false,narrow=false){
+  const outer=bounds2(subject[0]),cut=bounds2(clip)
+  if(apart(outer,cut))return subtract?[subject]:[]
+  // A road can have hundreds of strips. In a narrow intersection only
+  // edges which span the strip's vertical interval can affect a ray cast.
+  // Leave their original coordinates and crossing order unchanged.
+  let rows
+  if(narrow&&!subtract&&subject.length===1){
+    const l=outer[0]-.0001,t=outer[1]-.0001,r=outer[2]+.0001,b=outer[3]+.0001
+    rows=[]
+    let touches=false
+    for(let i=0,j=clip.length-1;i<clip.length;j=i++){
+      const a=clip[j],c=clip[i]
+      if(max(a[1],c[1])<t||min(a[1],c[1])>b||max(a[0],c[0])<l)continue
+      rows.push(a,c)
+      if(min(a[0],c[0])<=r)touches=true
+    }
+    const ring=subject[0]
+    if(!touches){
+      if(!contains(clip,ring[0]))return []
+      // A regular clockwise/anticlockwise rectangle with no clip edge
+      // in its bounds cannot lose a corner or contain an inner cut.
+      if(ring.length===4&&signed(ring)>.003&&ring.every(([x,z],i)=>{
+        const [u,v]=ring[(i+1)%4],[a,b]=ring[(i+2)%4]
+        return cross(u-x,v-z,a-u,b-v)>.003&&hypot(u-x,v-z)>.001
+      }))return [subject]
+    }
+  }
+  function insideClip(p){
+    if(!rows)return contains(clip,p)
+    const [x,z]=p
+    // Trace also tests the midpoint of longer clip edges which extend
+    // beyond the strip. Only use the index in its proved interval.
+    if(x<outer[0]-.0001||z<outer[1]-.0001||z>outer[3]+.0001)return contains(clip,p)
+    let hit=false
+    for(let i=0;i<rows.length;i+=2){
+      const [a,b]=rows[i],[c,d]=rows[i+1]
+      if((b>z)!==(d>z)&&x<a+(z-b)*(c-a)/(d-b))hit=!hit
+    }
+    return hit
+  }
   const edges=new Map()
-  const keep=p=>contains(subject[0],p)&&!subject.slice(1).some(q=>contains(q,p))&&(contains(clip,p)!==subtract)
+  const keep=p=>contains(subject[0],p)&&(subject.length===1||!subject.slice(1).some(q=>contains(q,p)))&&(insideClip(p)!==subtract)
   // Split each edge at crossings (including the end of a shared edge).
   // Keep only boundaries of the result, with the filled side on the left.
-  function trace(ring,others){
+  function trace(ring,others,window){
     for(let i=0;i<ring.length;i++){
       const a=ring[i],b=ring[(i+1)%ring.length],dx=b[0]-a[0],dz=b[1]-a[1],l=hypot(dx,dz)
       if(l<1e-6)continue
+      // Only a narrow street strip opts in. A long enclosing edge
+      // outside its whole box cannot contribute to this intersection.
+      if(window&&(max(a[0],b[0])<window[0]-.0001||min(a[0],b[0])>window[2]+.0001||
+        max(a[1],b[1])<window[1]-.0001||min(a[1],b[1])>window[3]+.0001))continue
       const times=[0,1],add=t=>{if(t>0&&t<1)times.push(t)}
       for(const row of others)for(let j=0;j<row.length;j++){
         const c=row[j],d=row[(j+1)%row.length],u=d[0]-c[0],v=d[1]-c[1],den=cross(dx,dz,u,v)
@@ -51,7 +94,7 @@ export function clipContours(subject,clip,subtract=false){
     }
   }
   for(const ring of subject)trace(ring,[clip])
-  trace(clip,subject)
+  trace(clip,subject,narrow&&!subtract?outer:null)
   const next=new Map(),parts=[],courts=[]
   for(const {p,q} of edges.values()){
     const k=key(p)

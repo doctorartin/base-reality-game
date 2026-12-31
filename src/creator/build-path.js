@@ -55,7 +55,7 @@ export function groupDrafts(rows){
   const markers=playable.filter(unique)
   // Receipts have a yellow outline, but are never playable markers. Keep
   // published entries and receipts superseded by a package out of this set.
-  const started=choices.filter(d=>d.kit&&!d.shared&&!d.legacy&&d.ring?.length&&unique(d))
+  const started=choices.filter(d=>d.kit&&!d.shared&&!d.stale&&!d.legacy&&d.ring?.length&&unique(d))
   return {choices,newest,markers,started}
 }
 export function previewName(row){
@@ -64,4 +64,23 @@ export function previewName(row){
   if(row.kit&&Number.isInteger(row.room?.house)&&Number.isInteger(row.room.entrance))
     return label+' · Building '+(row.room.house+1)+' · Door '+(row.room.entrance+1)
   return label
+}
+
+// Group by the complete submitted selection, including the entrance and
+// original perimeter. Names, approximate centres and file names are not IDs.
+const ordered=value=>value&&typeof value==='object'&&!Array.isArray(value)?
+  Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])):value
+export function areaVersions(rows){
+  const groups=new Map()
+  for(const d of rows){
+    const plan=d.cityPlan||d.expectedPlan
+    const site=plan?.chunks?.length?[plan.cityId,plan.scale,plan.chunks.map(ordered)]:
+      d.selection?[ordered(d.selection),d.room?.house,d.room?.entrance]:null
+    const key=site&&!d.error&&!d.pending&&!d.stale&&!d.shared&&!d.renewCity&&!d.trial?
+      JSON.stringify([site,d.ring]):'single:'+d.id
+    if(!groups.has(key))groups.set(key,[])
+    groups.get(key).push(d)
+  }
+  return [...groups.values()].map(group=>group.sort((a,b)=>
+    Number(!!a.kit)-Number(!!b.kit)||(b.date||0)-(a.date||0)))
 }

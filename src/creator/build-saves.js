@@ -230,3 +230,32 @@ export async function matchKit(pkg,preferredBuild){
     return old?.kit&&matchesKit(old,pkg)?describe(old):null
   })
 }
+
+// A list entry is a snapshot, not authority to delete. Recheck the root
+// inside the same transaction that removes its private parts and index.
+export async function removeVersion(meta){
+  return access('readwrite',async store=>{
+    const reject=()=>{throw Error('This draft changed. Reopen Your drafts before deleting.')}
+    const row=await request(store.get(meta.id))
+    const d=row?.summary||row
+    if(!d||d.id!==meta.id||d.shared||d.cityRoot||d.build!==meta.build||
+       !!d.kit!==!!meta.kit||describe(d).date!==meta.date||JSON.stringify(d.ids)!==JSON.stringify(meta.ids))reject()
+    if(row.summary){
+      if(!d.kit||!validBuild(d.build)||row.id!==kitKey(d.build))reject()
+      store.delete(zipKey(d.build))
+    }else{
+      if(d.id.startsWith('saved/')||d.id.startsWith('~zip/'))reject()
+      if(d.ids){
+        if(!Array.isArray(d.ids)||d.ids.length>12||!d.cityPlan)reject()
+        for(const [i,id] of d.ids.entries()){
+          const part=await request(store.get(id))
+          if(!part)continue
+          if(part.cityRoot!==d.id||part.place?.batch!==d.id||part.place.ordinal!==i||part.shared)reject()
+          store.delete(id)
+        }
+      }
+      store.delete(indexKey(d.id))
+    }
+    store.delete(d.id)
+  })
+}

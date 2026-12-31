@@ -49,12 +49,15 @@ class Buffer{
     g.setAttribute('position',new T.Float32BufferAttribute(this.p,3))
     // Linear colours, tile numbers and normals need fewer than 32 bits.
     // Keep positions and tiled UV coordinates at full precision.
-    g.setAttribute('color',new T.Uint8BufferAttribute(Uint8Array.from(this.c,x=>Math.min(255,Math.round(255*Math.max(0,x)))),3,true))
+    const colors=new Uint8Array(this.c.length)
+    for(let i=0;i<colors.length;i++)colors[i]=Math.min(255,Math.round(255*Math.max(0,this.c[i])))
+    g.setAttribute('color',new T.BufferAttribute(colors,3,true))
     g.setAttribute('uv',new T.Float32BufferAttribute(this.uv,2))
     if(mat.onBeforeCompile!==T.Material.prototype.onBeforeCompile)g.setAttribute('tileId',new T.Int8BufferAttribute(this.tile,1))
     g.setIndex(this.idx);g.computeVertexNormals();g.computeBoundingSphere()
-    const n=Int8Array.from(g.attributes.normal.array,x=>Math.round(x*127))
-    g.setAttribute('normal',new T.Int8BufferAttribute(n,3,true))
+    const normals=g.attributes.normal.array,n=new Int8Array(normals.length)
+    for(let i=0;i<n.length;i++)n[i]=Math.round(normals[i]*127)
+    g.setAttribute('normal',new T.BufferAttribute(n,3,true))
     return new T.Mesh(g,mat)
   }
 }
@@ -119,7 +122,7 @@ export class Batch{
     if(d<.003)return
     this.box((a[0]+b[0])/2,y,(a[1]+b[1])/2,d,height,width,color,-atan2(b[1]-a[1],b[0]-a[0]),tile,4,bottom)
   }
-  surface(rings,y,color=white,tile=-1,sx=5,sz=sx,origin=[0,0]){
+  surface(rings,y,color=white,tile=-1,sx=5,sz=sx,origin=this.surfaceOrigin||[0,0]){
     const buf=this.buffer(tile),i=buf.p.length/3,tone=rgb(color)
     const coords=rings.map(r=>r.map(([x,z])=>new T.Vector2(x,z)))
     const faces=T.ShapeUtils.triangulateShape(coords[0],coords.slice(1))

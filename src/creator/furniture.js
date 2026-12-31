@@ -3,14 +3,37 @@
 // per prop for the native focus outline, split bench and pane helpers.
 import * as T from 'three'
 import {Batch,from} from '../stockholm/geometry.js'
+import {stopFurniture} from '../malmo/hallplats.js'
+import {A} from '../malmo/materials.js'
 import {bench} from '../malmo/furniture.js'
 import {tree} from '../malmo/lund.js'
 import {paneState} from '../glass.js'
-import {cityProps,streetBox,touches} from './contract.js'
+import {installed,cityProps,streetBox,touches} from './contract.js'
 import {local} from './site.js'
 const {abs,cos,sin,PI}=Math
 
+// The stop and seat are the same Malmö models. Do not invent a real
+// route, stop name or departures for a shelter placed by a builder.
 function draw(b,kind,i){
+  if(kind==='shelter')return stopFurniture(b,{x:0,z:0,a:0,L:3.8,name:'BUS',letter:'B'})
+  if(kind==='fence'){
+    for(const x of [-1.23,1.23])b.post(x,0,0,1.08,.063,0x293d3c,6)
+    for(const y of [.15,.965])b.box(0,y,0,2.5,.061,.079,0x465854,0,A.cast)
+    for(let j=-6;j<=6;j++)b.box(j*.175,.56,0,.026,.81,.032,0x394b48)
+    return
+  }
+  if(kind==='umbrella'){
+    b.post(0,0,0,.11,.26,0x5d5c59,10)
+    b.post(0,.1,0,2.63,.036,0x746047,7)
+    const rim=j=>[cos(j*PI/6)*1.21,2.26,sin(j*PI/6)*1.21]
+    for(let j=0;j<12;j++){
+      const a=rim(j),d=rim(j+1),tint=j%2?0xede4c9:0x9a3931
+      b.face([0,2.735,0],d,a,null,tint)
+      b.face(a,d,[d[0],2.14,d[2]],[a[0],2.14,a[2]],tint)
+      b.link([0,2.677,0],a,.011,0x604e3c,4)
+    }
+    return
+  }
   if(kind==='bench')return bench(b,0,0,0,i%3===0?0x876142:0x366351)
   if(kind==='tree')return tree(b,{x:0,z:0,h:5.46+(i%4)*.39,i:i+5,garden:true},true)
   if(kind==='lamp'){
@@ -38,17 +61,33 @@ function draw(b,kind,i){
     for(const y of [.12,1.18,2.14])b.box(0,y,0,1.56,.032,.054,0x819297)
   }
 }
+export const livingTree=(o,pkg)=>o.mesh==='br/tree@1'&&pkg.street.version===3
 export function furniture(pkg,site,group,blocks,mats,world){
   const built=new Batch(mats),items=[],root=new T.Group()
   const angle=group.rotation.y
   let index=0
   for(const o of pkg.objects){
-    if(!Object.hasOwn(cityProps,o.mesh))continue
+    if(!Object.hasOwn(cityProps,o.mesh)&&!livingTree(o,pkg))continue
     const a=streetBox(o),[x,z]=world(o.x,o.z),yaw=angle+o.turn*PI/180
-    const [w,d]=cityProps[o.mesh],kind=o.mesh.split('/')[1].split('@')[0]
+    const [w,d]=installed[o.mesh],kind=o.mesh.split('/')[1].split('@')[0]
     const b={creatorId:o.id,kind,x,z,w:w*abs(cos(yaw))+d*abs(sin(yaw)),d:d*abs(cos(yaw))+w*abs(sin(yaw)),h:a.h}
     Object.defineProperty(b,'broken',{enumerable:true,get:()=>!!a.broken,set:v=>{a.broken=v}})
-    if(kind==='bench')b.seat=yaw
+    if(kind==='bench'||kind==='shelter')b.seat=yaw
+    if(kind==='fence'){b.rail=true;b.faceYaw=yaw}
+    if(kind==='umbrella')b.fold=folded=>{
+      // Stay in the shared vertex batch. Do not allocate a mesh per toggle.
+      for(const q of b.parts){
+        const {src,offset,attr}=q
+        for(let i=0;i<src.length;i+=3){
+          const X=src[i],Y=src[i+1],Z=src[i+2]
+          if(Y<2.1||Math.hypot(X-b.x,Z-b.z)<.2)continue
+          attr.setXYZ(offset+i/3,folded?b.x+(X-b.x)*.13:X,folded?Y-.62:Y,folded?b.z+(Z-b.z)*.13:Z)
+        }
+        attr.needsUpdate=true
+      }
+      b.folded=folded
+      b.releaseMask?.();b.releaseMask=null
+    }
     if(kind==='tree')b.tree=true
     if(kind==='sign')Object.assign(b,{faceYaw:yaw,signY:1.66,inkWidth:.665,inkHeight:.56,inkOffset:.078})
     const parts=[],single=new Batch(mats)
@@ -99,5 +138,8 @@ export function furniture(pkg,site,group,blocks,mats,world){
   return items
 }
 export function resetFurniture(items){
-  for(const b of items)if(b.pane&&b.broken)paneState(b,false)
+  for(const b of items){
+    if(b.pane&&b.broken)paneState(b,false)
+    if(b.folded)b.fold(false)
+  }
 }

@@ -236,7 +236,7 @@ function fittings(b,p,price,seams){
   if(p.pattern==='grid')for(let j=1;j<rows;j++)bar(0,j,cols,j)
   bar(0,0,cols,0);bar(0,rows,cols,rows)
 }
-export function cladding(parent,mats,sky,panels,view){
+export function* cladding(parent,mats,sky,panels,view){
   if(!panels?.length)return
   const shell=new Batch(mats),positions=[],indices=[],tones=[],finish=[],uv=[]
   const {map,update}=profiles(panels),seams=sharedSides(panels),offsets=new Map()
@@ -256,6 +256,7 @@ export function cladding(parent,mats,sky,panels,view){
     }
     offsets.set(p,{base,nu,nv})
     fittings(shell,p,budget,seams.get(p))
+    yield
   }
   const geo=new T.BufferGeometry(),angle=parent.rotation.y,c=cos(angle),s=sin(angle)
   geo.setAttribute('position',new T.Float32BufferAttribute(positions,3))
@@ -271,6 +272,20 @@ export function cladding(parent,mats,sky,panels,view){
   mesh.name='Formed surfaces'
   mesh.castShadow=true
   parent.add(mesh)
+  // At street scale physical mullions and window reveals matter. Far
+  // away the same glazing shader already paints its anti-aliased grid.
+  // Cull the sub-pixel fittings only. The panes, solid shell, collision
+  // and all interaction indices remain in place.
+  const start=parent.children.length
   shell.finish(parent,'Mullions')
-  return {refresh,mesh,dispose(){map.dispose()}}
+  const bars=parent.children.slice(start)
+  for(const o of bars)o.geometry.computeBoundingBox()
+  function detail(x,z){
+    for(const o of bars){
+      const {min:a,max:c}=o.geometry.boundingBox
+      const dx=Math.max(0,a.x-x,x-c.x),dz=Math.max(0,a.z-z,z-c.z)
+      o.visible=dx*dx+dz*dz<(o.visible?104:91)**2
+    }
+  }
+  return {refresh,mesh,detail,dispose(){map.dispose()}}
 }

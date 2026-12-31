@@ -99,7 +99,12 @@ assert.equal((await lookup(lost)).reservation.own,false)
 assert.equal((await lookup()).founder,null)
 await ask(409,'release',lost,claim)
 await ask(409,'reserve',won,claim)
-await ask(200,'release',won,claim)
+const held=(await lookup(won)).reservation.expires
+await ask(409,'release',won,{...claim,expires:held-1})
+await ask(409,'release',lost,{...claim,expires:held})
+await ask(400,'release',won,{...claim,expires:'stale'})
+assert.equal((await lookup(won)).reservation.expires,held)
+await ask(200,'release',won,{...claim,expires:held})
 const active=await ask(200,'reserve',other,claim)
 assert.equal(active.expires,time+72*3600000)
 time=active.expires

@@ -78,7 +78,7 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
     if(inWater(x,z)||personAt(x,z,r+.33))return false
     if(m.place){
       if(!m.place.roomClear(x,z,null,r)||m.place.clearance(x,z)<r)return false
-    }else if(m.stock?!outside.stockholm.street(x-S,z-S,r):outside.malmo?.nav.safe(x,z,0,r)===false)return false
+    }else if(m.stock?!outside.stockholm.street(x-S,z-S,r):outside.malmo?.nav.safe(x,z,0,r,null,true)===false)return false
     loadContact=boxes.find(b=>!b.broken&&b!==obj&&b!==obj.wall&&b.vehicle!==m&&
       abs(b.x-x)<(b.w+obj.w)*.5&&abs(b.z-z)<(b.d+obj.d)*.5)
     if(loadContact)loadContact={obstacle:loadContact,x,z}
@@ -103,7 +103,7 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
   const rollBus=busController(boxes,people,stairs,breakPane,busContact,passPerson,(m,p,forecast,probeOnly)=>
     m.place?m.place.clearance(p.x,p.z)>1.59&&m.place.roomClear(p.x,p.z,null,1.59):
     m.stock?outside.stockholm.street(p.x-S,p.z-S,1.59):
-    !outside.malmo||outside.malmo.nav.safe(p.x,p.z,0,1.59,probeOnly?null:districtImpact(m,!forecast)),busStrike)
+    !outside.malmo||outside.malmo.nav.safe(p.x,p.z,0,1.59,probeOnly?null:districtImpact(m,!forecast),true),busStrike)
   let support=0
   function toss(m,force,side,lever=0){
     if(kick(m,force,side,lever)){
@@ -135,7 +135,7 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
       const c=cos(m.angle),s=sin(m.angle)
       if((m.place||m.stock||outside.malmo)&&vehicleMargin(m,end.x,end.z,c,s)<.02)return false
       if(m.place?packageBlocked(m,end.x,end.z,c,s):m.stock?outside.stockholm.blockedCar(m,end.x,end.z,c,s):
-        outside.malmo?.nav.car(m,end.x,end.z,c,s))return false
+        outside.malmo?.nav.car(m,end.x,end.z,c,s,null,true))return false
       if(!supported(end.x,end.z)||personAt(end.x,end.z,1.2)||intersects(end,stairs))return false
       // Keep the landing out of the moving vehicle's path even when an
       // oblique front corner made first contact.
@@ -351,7 +351,7 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
     return true
   }
   function displace(m,p,side){
-    const onDeck=(x,z,r=.39)=>supported(x,z)&&(m.stock?outside.stockholm.street(x-S,z-S,r):outside.malmo?.nav.safe(x,z,0,r)!==false)
+    const onDeck=(x,z,r=.39)=>supported(x,z)&&(m.stock?outside.stockholm.street(x-S,z-S,r):outside.malmo?.nav.safe(x,z,0,r,null,true)!==false)
     bumpPath(p,m,side,(x,z)=>onDeck(x,z)&&!boxes.some(b=>b.vehicle!==m&&!b.broken&&intersects({x,z,w:.68,d:.68},b)))
     if(p.vehicleHit)p.vehicleHit.onDeck=onDeck
     bumped.push(p)
@@ -496,7 +496,7 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
   }
   function clearAt(m,x,z,candidates=boxes){
     probe.x=x;probe.z=z
-    return supported(x,z)&&(m.place?m.place.clear(x,z):m.stock?outside.stockholm.street(x-S,z-S):outside.malmo?.nav.safe(x,z,0,.39)!==false)&&!personAt(x,z,.66)&&
+    return supported(x,z)&&(m.place?m.place.clear(x,z):m.stock?outside.stockholm.street(x-S,z-S):outside.malmo?.nav.safe(x,z,0,.39,null,true)!==false)&&!personAt(x,z,.66)&&
       !candidates.some(b=>b!==m.wall&&b.vehicle!==m&&b.responseUnit!==m&&!b.broken&&intersects(probe,b))
   }
   function route(m,x,z,from=player,candidates=boxes){
@@ -631,7 +631,7 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
       if(!clearAt(bike,x,z,close)||!route(bike,x,z,player,close))continue
       for(const angle of [a,a+PI/2,a-PI/2]){
         bounds(bike,x,z,angle,next)
-        if(close.some(o=>intersects(next,o))||outside.malmo.nav.car(bike,x,z,cos(angle),sin(angle))||personAt(x,z,.94))continue
+        if(close.some(o=>intersects(next,o))||outside.malmo.nav.car(bike,x,z,cos(angle),sin(angle),null,true)||personAt(x,z,.94))continue
         bike.x=rack.x;bike.z=rack.z;bike.angle=yaw
         bike.dock={x:x-rack.x,z:z-rack.z,angle}
         attachFleet({vehicles:[bike]},barriers)
@@ -740,7 +740,7 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
     if((m.place||m.stock||outside.malmo)&&vehicleMargin(m,x,z,c,s)<.02)return true
     if(m.place){
       if(packageBlocked(m,x,z,c,s))return true
-    }else if(m.stock?outside.stockholm.blockedCar(m,x,z,c,s):outside.malmo?.nav.car(m,x,z,c,s,active&&abs(m.speed)>.001?districtImpact(m,true):null))return true
+    }else if(m.stock?outside.stockholm.blockedCar(m,x,z,c,s):outside.malmo?.nav.car(m,x,z,c,s,active&&abs(m.speed)>.001?districtImpact(m,true):null,true))return true
     if(overlaps(m,next,stairs,c,s))return stairs
     if(!active&&inWater(x,z))return true
     for(const b of boxes){

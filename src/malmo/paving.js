@@ -1,5 +1,6 @@
 import {DynamicDrawUsage} from 'three'
 import {A} from './materials.js'
+import region from './region-route.json' with {type:'json'}
 import {staircase} from './sodertull.js'
 import {bankFlight} from './stair-profile.js'
 import {strand} from './strand.js'
@@ -112,6 +113,10 @@ function groundPass(district,data,mats){
       decks.surface(p,level??y,color,tile,w,d)
     }
   }
+  // Same atlas and draw as the city. These polygons stop at actual
+  // asphalt edges, mapped sidewalks, other land uses and all footprints.
+  for(const p of region.verge.walk)decks.surface(p,.006,0xded7c8,A.pavement,4.5,3.8)
+  for(const p of region.verge.edge)decks.surface(p,.006,0xa9a197,A.dressed,2.4)
   const n=district.children.length
   decks.finish(district,'Street surface',false,true)
   const slab=district.children[n]
@@ -172,7 +177,7 @@ export function crossingPaint(crossings){
   return rows
 }
 
-export function hardscape(district,data,mats,nav,roads){
+export function hardscape(district,data,mats,nav,roads,dryEdges=[]){
   const update=groundPass(district,data,mats)
   const crossings=crossingPaint(data.crossings)
   const cap=0xaba395
@@ -188,7 +193,7 @@ export function hardscape(district,data,mats,nav,roads){
     const [u,v]=xz(...a)
     return u>69&&u<101&&v>=-43.1&&v<=59.1||u>-54&&u<=71.1&&v>85.8&&v<114.2
   }
-  for(const [i,line] of data.banks.entries())lineMap(line,(a,c,j)=>{
+  for(const [i,line] of data.banks.entries())if(!dryEdges.includes(i))lineMap(line,(a,c,j)=>{
     const l=length(a,c)
     if(l<.1)return
     const b=batch(a)

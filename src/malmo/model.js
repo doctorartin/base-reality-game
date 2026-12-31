@@ -10,6 +10,11 @@ import {glaze} from './hall-glass.js'
 import {paint} from './materials.js'
 import {bearing,scale,es,xz} from './places.js'
 import {within} from '../areas.js'
+import {protectBoundary,registerField} from './region-boundary.js'
+import {makeField,fieldIndex} from './field.js'
+import {regionStream} from './region-stream.js'
+import {A} from './materials.js'
+import {unpack} from './data.js'
 import {navigation} from './navigation.js'
 import {prepareHouses,paintHouse} from './facades.js'
 import {kerbSigns,segmentIndex,hardscape} from './paving.js'
@@ -27,9 +32,18 @@ function dispose(g){
     for(const obj of g.children)obj.geometry.dispose()
   }
 }
+function plainHouse(b,q,rings=q.poly,base=q.base,h=q.h,finish=true){
+  const color=finish?[0xd6d2c7,0xbdbfbc,0xc9cbc5,0xe3ded3,0xbac2c2,0xc6beb1][abs(q.id)%6]:0xd2d5ce
+  for(const ring of rings){
+    b.extrude(ring,base,h-base,color,finish?A.plaster:-1,10,color,false)
+    if(finish&&h-base>3)b.extrude(ring,base,.38,0x928d88,A.dressed,4,0,false)
+  }
+  b.surface(rings,h,0x948e89)
+}
 function draw(group,mats,tile,near){
   const g=new T.Group(),b=new Batch(mats)
   for(const q of tile.houses)if(!q.covered){
+    if(tile.plain?.has(q.id)){plainHouse(b,q);continue}
     if(near)captureBalconies(b,q,group,g)
     mats.access.visit(b,q,paintHouse,near)
   }
@@ -40,19 +54,53 @@ function draw(group,mats,tile,near){
   return g
 }
 
+// The emergency envelope and the verified shell share the collider's exact
+// footprint. Only the regional packet adds the finish and parapet. Inner
+// courts stay empty. No furniture, door registration or actors on shells.
+function outlineHomes(group,mats,t,packet){
+  const g=new T.Group(),b=new Batch(mats)
+  for(const [i,q] of t.houses.entries()){
+    if(q.covered)continue
+    const row=packet?.buildings[i]
+    const rings=row?row[1].map(unpack):q.poly
+    const base=row?.[2]??q.base,h=row?.[3]??q.h
+    plainHouse(b,q,rings,base,h,!!row)
+  }
+  b.finish(g,packet?'Unbuilt area':'Approach outline',false)
+  group.add(g)
+  return g
+}
+
+// Native rendering and the original door identities win on the authored
+// side. Restore native attributes after meshing so an eviction, rollback or
+// later replacement never mutates the immutable city data.
+function land(group,mats,t,packet){
+  const original=[]
+  try{
+    for(const [i,h] of packet.buildings.entries()){
+      const q=t.houses[i],{open,front,shops,hip,upper,plates}=q
+      original.push({open,front,shops,hip,upper,plates})
+      const [labels=[],addresses=[]]=h[10]
+      Object.assign(q,{open:h[6],front:h[7],shops:h[8],hip:h[9].map(poly=>poly.map(unpack)),
+        upper:Object.fromEntries(labels),plates:Object.fromEntries(addresses)})
+    }
+    return draw(group,mats,t,true)
+  }finally{original.forEach((value,i)=>Object.assign(t.houses[i],value))}
+}
+
 // All footprints and collision are present at once. Only visible geometry
 // is paged. Bins grow to the actual bounds, so a long frontage gets the
 // same close version from either end. No location-specific detail radius.
-function tiles(group,mats,data,props){
+function tiles(group,mats,data,props,region,plain){
   const cells=new Map()
   function bin({x,z,l=x,t=z,r=x,d=z}){
     const id=floor(x/55)+floor(z/55)*256
-    if(!cells.has(id))cells.set(id,{l,t,r,d,houses:[],props:[],near:null,shell:null,floor:0})
+    if(!cells.has(id))cells.set(id,{l,t,r,d,plain,houses:[],props:[],near:null,shell:null,floor:0})
     const t0=cells.get(id)
     t0.l=min(t0.l,l);t0.t=min(t0.t,t);t0.r=max(t0.r,r);t0.d=max(t0.d,d)
     return t0
   }
-  for(const q of data.houses)if(!q.old&&!q.custom){
+  for(const q of data.houses)if(!q.old&&!q.custom&&!region.ids.has(q.id)){
     const cell=bin(q)
     cell.houses.push(q)
     cell.floor=max(cell.floor,q.h)
@@ -112,7 +160,7 @@ function tiles(group,mats,data,props){
   return {list,update,invalidate}
 }
 
-export async function district(outside){
+export async function district(outside,atlas=null){
   const data=await load(),group=new T.Group()
   group.name='Malmö · sammanhängande stad'
   group.position.set(-15,0,25)
@@ -123,7 +171,8 @@ export async function district(outside){
   const nav=navigation(data),roads=segmentIndex(data)
   mats.leaf=foliage()
   kerbSigns(mats)
-  const paving=hardscape(group,data,mats,nav,roads)
+  const index=atlas?await fieldIndex(atlas).catch(()=>null):null
+  const paving=hardscape(group,data,mats,nav,roads,index?.rails)
   const sea=horizon(group)
   const access=mats.access=entrances(nav,roads)
   const sights=install(group,data,mats,nav,access)
@@ -132,7 +181,23 @@ export async function district(outside){
   const shade=localShadows(group,props,data.detailPads,mats.ao)
   prepareHouses(data,mats)
   mats.letters.lock()
-  const stream=tiles(group,mats,data,props)
+  let region
+  try{
+    region=regionStream({data,nav,dispose,base:t=>outlineHomes(group,mats,t),
+      detail:(t,packet)=>packet.kind==='landing'?land(group,mats,t,packet):outlineHomes(group,mats,t,packet)})
+  }catch{
+    protectBoundary()
+    region={ids:new Set(),cells:[],update(){},clear(){},observe(f){f('ghost.failed')}}
+  }
+  let field=null
+  if(index&&region.cells.length)try{
+    field=await makeField({index,atlas,group,mats,nav,dispose})
+  }catch{
+    // Do not block starting the city or claim coverage without its index.
+    console.warn('Regional travel index unavailable')
+  }
+  registerField(field)
+  const stream=tiles(group,mats,data,props,region,field?.plain)
   const items=fittings(group,mats,nav,props,seats,stream)
   const range=group.children.filter(o=>o.userData.range).map(o=>{
     const {x,z}=o.geometry.boundingSphere.center
@@ -161,6 +226,8 @@ export async function district(outside){
     shade(x,z,all||items.shadow||lastX===Infinity)
     items.shadow=false
     sights(x,z,dt,all)
+    field?.update(x,z,all)
+    region.update(x,z,dt)
     stream.update(x,z,all)
     if(all||abs(p.x-lastX)+abs(p.z-lastZ)>6){
       for(const {o,x:u,z:v,d} of range)o.visible=(u-x)**2+(v-z)**2<d*d
@@ -206,7 +273,7 @@ export async function district(outside){
       }
       return inside>n*.45
     }
-    for(const t of stream.list){
+    for(const t of [...stream.list,...region.cells]){
       for(const q of [...t.houses,...t.props]){
         const hide=test(q)
         if(hide!==!!q.covered){q.covered=hide;t.dirty=true}
@@ -223,5 +290,5 @@ export async function district(outside){
     for(const seat of seats)if(!seat.districtProp?.covered&&!seat.districtProp?.broken&&abs(x-seat.x)<6&&abs(z-seat.z)<6)benchList.push(seat)
     return benchList.length?boxes.concat(benchList):boxes
   }
-  return {group,nav,roads,access,items,stream,update,cover,core:legacyPass(outside),mats,data,props,seats,street,nearby}
+  return {group,nav,roads,access,items,stream,region,field,update,cover,core:legacyPass(outside),mats,data,props,seats,street,nearby}
 }

@@ -34,6 +34,7 @@ export function shrubs(player,items,scene){
       const {box:b,item}=p
       if(locked&&item!==locked)continue
       if(b){
+        if(b.available&&!b.available(player))continue
         if(b.broken||b.districtProp?.covered||Math.abs(player.x-b.x)>range+b.w||Math.abs(player.z-b.z)>range+b.d)continue
         const dx=player.x-b.x,dz=player.z-b.z
         p.x=b.x+Math.max(-b.w/2-.06,Math.min(b.w/2+.06,dx))
@@ -109,6 +110,12 @@ export function shrubs(player,items,scene){
     planters(boxes=[]){
       plants=plants.filter(p=>p.box?.kind!=='planter')
       for(const b of boxes)if(b.kind==='planter')spot(b.x,b.z,b)
+    },
+    attach(bins){
+      if(!originals.length||!bins.length)return
+      const mounted=new Set(bins)
+      for(const b of bins)spot(b.x,b.z,b)
+      return ()=>{plants=plants.filter(p=>!mounted.has(p.box))}
     },
     park(points,bins=[]){
       for(const [x,z,mask] of points)spot(x,z,null,mask)

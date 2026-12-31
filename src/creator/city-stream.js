@@ -3,6 +3,7 @@
 // subtract the small tolerance used to weld independently rounded outlines.
 import {project,local,wrap,selectionKey} from './site.js'
 import {buffer,joinedWalls} from './block-geometry.js'
+import {nearbySolids} from './streetscape.js'
 import {edgeDistance,touches} from './contract.js'
 import {cityFormat,checkCityPackage} from './city-contract.js'
 
@@ -136,7 +137,7 @@ export function cityBounds(assets){
     for(const m of assets){
       if(Math.abs(x-m.cx)>m.radius+r||Math.abs(z-m.cz)>m.radius+r)continue
       const [u,v]=m.here(x,z)
-      for(const b of m.blocks)if(!(home===m&&house!=null&&b.houseIndex===house)&&touches(b,u,v,r))return true
+      for(const b of nearbySolids(m,u,v,r))if(!(home===m&&house!=null&&b.houseIndex===house)&&touches(b,u,v,r))return true
     }
     return false
   }

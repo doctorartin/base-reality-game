@@ -188,7 +188,7 @@ function ownerInsights({el,add,call,table}){
     }
     const browser=el('linkBrowser').value,resumed=el('linkReturn').value
     const accept=r=>(!platform||platform===r.platform)&&(!scale||scale===r.scope)&&(!release||release===r.release)&&
-      (!browser||browser===r.browser)&&(!resumed||resumed===String(r.resumed))
+      (!browser||browser===r.browser)&&(!resumed||r.flow!=='navigation'&&resumed===String(r.resumed))
     const attempts=report.attempts.filter(accept),kits=report.kits.filter(accept)
     const stages=report.stages.filter(accept),outcomes=report.outcomes.filter(accept)
     const reasons=(checks.reasons||[]).filter(r=>!release||release===r.release)
@@ -199,7 +199,9 @@ function ownerInsights({el,add,call,table}){
       (report.fullDays.length?'Daily limit reached on '+report.fullDays.join(', ')+'. ':'')+
       (n?n+' voluntary '+(n===1?'attempt':'attempts')+' · '+nk+' '+unit+' with a ZIP trigger · '+total(kits,r=>r.mature)+' triggered at least 24 h ago.':
         'No linked attempts observed with these filters.')
-    el('linkBody').hidden=!n
+    const navigation=stages.filter(r=>r.flow==='navigation')
+    if(navigation.length)status.textContent+=' Navigation is counted once per step per page, separately from attempts.'
+    el('linkBody').hidden=!n&&!navigation.length
     const funnel=el('linkFunnel')
     funnel.replaceChildren()
     const sample=!!(report.partial||report.fullDays.length)
@@ -235,14 +237,14 @@ function ownerInsights({el,add,call,table}){
       add(card,'p',nextAction(step,checks.outcomes[step]?.[1]))
       add(card,'code',step)
     }
-    table('linkRows',['Step','Attempts','Since prior step','Flow','Work','Scale','Platform','Browser','File','Size','Schema','Release'],
-      stages.map(r=>[label(r.step),r.hits,timingNames[r.latency],r.flow,r.resumed?'Resumed':'First',r.scope,r.platform,r.browser,
+    table('linkRows',['Step','Observations','Since prior step','Flow','Work','Scale','Platform','Browser','File','Size','Schema','Release'],
+      stages.map(r=>[label(r.step),r.hits,timingNames[r.latency],r.flow,r.flow==='navigation'?'—':r.resumed?'Resumed':'First',r.scope,r.platform,r.browser,
         r.file==='br_json'?'.br.json':r.file,sizeLabel[r.size],r.version,r.release]))
     table('linkReasons',['Builder’s answer','Linked attempts','One-off answers'],
       Object.keys(labels).filter(k=>k.startsWith('help.')).map(k=>[label(k),total(stages,r=>r.step===k),total(reasons,r=>r.step===k)]))
-    button.disabled=!n&&!reasons.length
+    button.disabled=!n&&!reasons.length&&!navigation.length
     button.onclick=()=>save('builder-evidence',{...report,attempts,kits,stages,outcomes,reasons,
-      filters:{platform,scale,release,browser,resumed},note:'Voluntary counts only. Rates are unknown where outcomes are missing. One-off answers use date and release only.'})
+      filters:{platform,scale,release,browser,resumed},note:'Voluntary counts only. Navigation counts pages with a step, separately from attempts. Rates are unknown where outcomes are missing. One-off answers use date and release only.'})
   }
   function renderChecks(){
     if(!checks)return

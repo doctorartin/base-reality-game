@@ -91,6 +91,12 @@ export function paintEnvelope(b,home,q){
       b.rail(c,a,.095,.19,.139,0x383538,A.copper)
     }else if(!rows?.[0])b.wall(c,a,0,lobby,tint,tile,[0,0,d/5,lobby/5],.76)
     if(!rows)b.wall(c,a,lobby,q.h-lobby,tint,tile,[0,0,bays/4,Math.max(1,q.floors-1)/2],.79)
+    // Give repeated engine skins a ground contact, reveal and lintel.
+    // Never draw through a custom row, shop fascia or an authored opening.
+    if(!rows&&!open&&!home.fascia&&d>2.7&&q.h>4.5){
+      b.rail(c,a,.01,.32,.115,0x99938c,A.dressed)
+      if(!dark&&home.skin!=='curtain')b.rail(c,a,lobby-.125,.14,.132,0xe0d5c1,A.lintel)
+    }
     b.rail(c,a,q.h-.091,.18,.13,0x595454,A.cast)
   }
   b.surface(q.poly,q.h,home.terrace?paint(home.terrace):q.appearance.cover,home.terrace?A[home.terrace]:q.appearance.roofTile,4)

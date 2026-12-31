@@ -12,7 +12,7 @@ start=time.time()
 def log(*args):print(round(time.time()-start,1),*args,flush=True)
 origin='https://playtest.invalid'
 stepper=Path('tools/discovery-check.py').read_text().split('stepper = """')[1].split('"""')[0]
-def instrument(probe=''):
+def instrument(probe='',timing=False):
  s=Path('src/game.js').read_text()
  marker='  renderer.setAnimationLoop((now) => {'
  assert s.count(marker)==1
@@ -31,14 +31,16 @@ def instrument(probe=''):
       badge:el('buildBadge').hidden?'':el('buildBadge').innerText,hint:el('hint').innerText,notice:el('toast').textContent}}
  }
 """+marker)
- s=s.replace("const renderer = new T.WebGLRenderer({ canvas,","const renderer = new T.WebGLRenderer({ canvas,preserveDrawingBuffer:true,")
+ if timing:
+  s=s.replace("try{runFrame(now);failures=0}","try{const start=performance.now();runFrame(now);G.measure?.(start,performance.now()-start);failures=0}")
+ else:s=s.replace("const renderer = new T.WebGLRenderer({ canvas,","const renderer = new T.WebGLRenderer({ canvas,preserveDrawingBuffer:true,")
  marker='drawPeople(renderer,inside ? room.scene : outside.scene, camera)'
  assert s.count(marker)==1
  s=s.replace(marker,'if(!window.skipPaint)'+marker+';else player.g.updateMatrixWorld()')
  s=s.replace('journey.ready()', '''if(created.primary?.pkg.street)
         G.firstStreet=!!created.primary.asset.group.getObjectByName('Reference only · outside the claim')?.children.length
       journey.ready()''')
- s="window.skipPaint=true;\n"+s
+ s=("window.skipPaint=false;\n" if timing else "window.skipPaint=true;\n")+s
  if probe:
   head,body=probe.split('// in scene\n',1)
   slot='  renderer.setAnimationLoop((now) => {'
@@ -107,7 +109,7 @@ class Session:
   def route(r):
    u=urlparse(r.request.url)
    if u.hostname!='playtest.invalid':return r.abort()
-   if u.path.startswith('/api/') or u.path in ('/session-active','/cities.gz'):return worker.respond(r,self.fixture)
+   if u.path.startswith(('/api/','/regions/')) or u.path in ('/session-active','/cities.gz'):return worker.respond(r,self.fixture)
    if not release and u.path=='/game.js':return r.fulfill(body=app,content_type='text/javascript')
    if release and u.path in ('/','/game.js','/style.css','/interiors','/play'):return worker.respond(r)
    path=Path('dist')/(u.path.lstrip('/') or 'index.html')
@@ -779,7 +781,7 @@ def door_room(s):
  s.click('#findAddress');s.click('#buildList')
  door_kit=s.at('#sheetContent .br-item').filter(has_text=' · Door 1').filter(has_text='Builder kit')
  door_kit.wait_for(timeout=24000)
- assert s.at('#sheetContent .br-item').filter(has_text='Earlier private preview').count()==1
+ assert s.at('#sheetContent .draft-row select option').filter(has_text='Private preview').count()>=2
  s.click(door_kit)
  s.click('.notice-info > summary')
  s.click('#reopenArea')

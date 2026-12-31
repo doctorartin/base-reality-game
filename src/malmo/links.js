@@ -1,0 +1,88 @@
+// Only surveyed public footprints can replace the regional layer. A changed
+// revision, draft, study, mismatched pin or unavailable build stays isolated.
+import {xz,es} from './places.js'
+import {localPoint} from '../exterior.js'
+import {selectionKey} from '../creator/site.js'
+import {nearbySolids} from '../creator/streetscape.js'
+import {touches} from '../creator/contract.js'
+import {travelEdge} from './region-boundary.js'
+import {rectLoop} from '../creator/contours.js'
+
+export const crossings=[
+  {id:'emporia-entrance',revision:1,selection:{kind:'area',lon:12.9742853,lat:55.5636425,size:120},trip:'emporia'},
+  {id:'349a4d15-34eb-41a1-a09d-a9a20621a309',revision:1,selection:{kind:'area',lon:12.9265432,lat:55.5869147,size:120},trip:'ovagen'}
+]
+export function crossingOf(meta){
+  if(!meta?.selection||meta.kind!=='area'||meta.draft||meta.batch||meta.study||meta.legacy)return
+  return crossings.find(c=>meta.id===c.id&&meta.rev===c.revision&&selectionKey(c.selection)===selectionKey(meta.selection))
+}
+export function localBuild(res){
+  if(!res||res.draft||res.pkg?.street?.version!==3||!crossingOf(res.place))return false
+  return res.site.kind==='area'&&selectionKey(res.site.selection)===selectionKey(res.place.selection)&&
+    JSON.stringify(res.site.ring)===JSON.stringify(res.place.ring)
+}
+export function locate(res){
+  if(!localBuild(res))throw Error('This area needs a new road check.')
+  const game=res.site.geo.map(localPoint)
+  const cut=rectLoop(res.site.bounds).map(([a,b])=>{
+    const [o,u,v]=game
+    return es(o[0]+a*(u[0]-o[0])+b*(v[0]-o[0]),o[1]+a*(u[1]-o[1])+b*(v[1]-o[1]))
+  })
+  return {...res,site:{...res.site,game,regional:cut}}
+}
+
+// An arrival that finishes late can safely replace the surrounding street if
+// the moving body and the next short stretch of travel are still unobstructed.
+// Never resolve an overlap by moving the player, clearing a wall or braking.
+export function clearArrival(asset,player,car){
+  const {x,z}=car||player
+  if(!asset.contains(x,z,-18))return true
+  const c=Math.cos(car?.angle||0),s=Math.sin(car?.angle||0)
+  const radius=car?Math.max(.5,(car.width||1.93)/2)+.18:.45
+  const span=car?Math.max(0,(car.length||4.54)/2-radius):0
+  const parked=asset.street?.car
+  const v=car?.vx||0,w=car?.vz||0
+  const steps=Math.max(1,Math.ceil(Math.hypot(v,w)*.25/radius))
+  const n=Math.max(1,Math.ceil(span/radius))
+  for(let i=0;i<=steps;i++)for(let j=-n;j<=n;j++){
+    const [u,q]=asset.here(x+v*.25*i/steps+c*span*j/n,z+w*.25*i/steps-s*span*j/n)
+    if(parked&&Math.hypot(u-parked.x,q-parked.z)<2.54+radius)return false
+    for(const block of nearbySolids(asset,u,q,radius)){
+      if(!block.broken&&block.h>=.07&&(block.base??0)<=(car?.height||1.8)&&touches(block,u,q,radius))return false
+    }
+  }
+  return true
+}
+
+// Register exactly the visible authored solids. The travelling car stays
+// in the Malmö frame. A car picked up *inside* the same building area must
+// be able to leave it through the same street without changing controllers.
+export function joinStreet(asset,malmo){
+  const {nav,field}=malmo
+  const {site,here}=asset
+  if(!site.regional||!field)throw Error('The local map has not loaded.')
+  const [[l,t],,[r,b]]=site.regional
+  const solid={type:'published'}
+  function probe(e,s,top,base,radius,except){
+    if(e<l-radius||e>r+radius||s<t-radius||s>b+radius)return
+    const [u,v]=here(...xz(e,s))
+    for(const block of nearbySolids(asset,u,v,radius)){
+      if(except?.asset===asset&&except?.house!=null&&block.houseIndex===except.house)continue
+      if(block.broken||block.h<base||block.base>top)continue
+      if(touches(block,u,v,radius))return solid
+    }
+  }
+  const unplug=field.link(site.regional,probe)
+  const clearance=(x,z)=>travelEdge(x,z)
+  function room(x,z,house=null,radius=.315){
+    return clearance(x,z)>=radius&&!nav.test(...es(x,z),1.75,.12,radius,house==null?null:{asset,house})
+  }
+  asset.clearance=clearance
+  asset.roomClear=room
+  asset.clear=(x,z)=>room(x,z)
+  asset.citySolid=(x,z,radius)=>!room(x,z,null,radius)
+  const car={length:4.54,height:1.6,width:1.93}
+  asset.carBlocked=(x,z,c,s)=>nav.car(car,x,z,c,s,null,true)
+  asset.regional=true
+  return unplug
+}

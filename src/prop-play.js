@@ -80,6 +80,8 @@ export function propPlay({p,outside,gesture,seat,vehicle,streetFX,props,balance,
  function actions(focus){
   if(focus.p)return propChoice(focus,wall(focus)?'wall':'chalk',false)
   const b=focus.object,k=b.kind==='sign'?'sign':type(b)
+  if(b.kind==='shelter')return choice(focus,action('sit','Sit'))
+  if(b.fold)return choice(focus,action('canopy',b.folded?'Open umbrella':'Fold umbrella'))
   if(b.mount)return choice(focus,action('bike','Ride bike'))
   if(b.guide){
     if(!b.guide.available)return null
@@ -129,6 +131,8 @@ export function propPlay({p,outside,gesture,seat,vehicle,streetFX,props,balance,
   const begin=(motion,effect,opts={})=>{
    if(!gesture.start(motion,aim,obstacles,effect,opts))notify('Move closer to the clear side',1000)
   }
+  if(b.fold)return begin('wipe',()=>b.fold(!b.folded),{distance:.59,reach:1.04})
+  if(b.kind==='shelter'&&!single)return
   if(k==='glass')return begin(single?'wipe':'smash',()=>{
    if(!single&&vehicle.punchPane(b)){balance.social(false);updateStats()}
    respond()
@@ -211,9 +215,10 @@ export function propPlay({p,outside,gesture,seat,vehicle,streetFX,props,balance,
     const face={x,z,signY:y,normal:new T.Vector3(nx,0,nz),inkOffset:.012,inkWidth:width*.94,inkHeight:.22}
     const ink=inkSurface(host,face)
     b.plate={plate,ink}
-    broken.push({update(){plate.visible=!b.broken;face.broken=b.broken;ink.update()},reset(){
-      ink.reset();plate.removeFromParent();plate.geometry.dispose();plate.material.dispose();delete b.plate
-    }})
+    b.plateEffect={update(){plate.visible=!b.broken;face.broken=b.broken;ink.update()},reset(){
+      ink.reset();plate.removeFromParent();plate.geometry.dispose();plate.material.dispose();delete b.plate;delete b.plateEffect
+    }}
+    broken.push(b.plateEffect)
   }
   const {plate,ink}=b.plate
   if(single)return begin('wipe',()=>{ink.reset();plate.material.color.setHex(0x83eac3);respond()},{distance:.65,reach:1.5})
@@ -223,7 +228,7 @@ export function propPlay({p,outside,gesture,seat,vehicle,streetFX,props,balance,
  }
  function release(b){
   b.releaseCuts?.()
-  for(const effect of [b.tag,b.split]){
+  for(const effect of [b.tag,b.split,b.plateEffect]){
    const i=broken.indexOf(effect)
    if(i>=0){broken.splice(i,1);effect.reset()}
   }

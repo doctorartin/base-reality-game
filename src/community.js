@@ -18,12 +18,14 @@ import {activityKinds,inputContext} from './input-context.js'
 export const postal='MMA-REACH-NEPTUNIGATAN-1'
 const find=id=>document.getElementById(id)
 const query=new URLSearchParams(location.search)
+const driveOnly=document.body.dataset.pilot!==undefined&&['streets','emporia','ovagen'].includes(query.get('drive'))
 const stage=document.body.dataset.replayStage==='1'
 const testing=stage?{active:true}:testBrowser(query)
+if(driveOnly)testing.active=true
 // This opt-in encounter link cannot take over an area, draft or invitation.
 export const escapeTest=location.search==='?playtest=escape'&&!location.hash
 let device=crypto.randomUUID(),previous=false
-if(!escapeTest&&!stage)try{
+if(!escapeTest&&!stage&&!driveOnly)try{
   const saved=localStorage.getItem('junction.visitor')
   previous=!!saved
   device=saved||device
@@ -35,7 +37,7 @@ const headers={'X-Junction':'16','X-Visit':device,...(testing.active?{'X-BR-Test
 export const controlsUsed=inputContext(navigator,matchMedia('(pointer: coarse)').matches===true)
 const playtest=document.body.dataset.playtest==='first-three'
 export const entryPlan=landingPlan(escapeTest?new URLSearchParams('opening=classic'):query,document.body.dataset.previewArea,device,location.hash)
-const collect=!stage&&productionTraffic(location,query,navigator,playtest)
+const collect=!driveOnly&&!stage&&productionTraffic(location,query,navigator,playtest)
 export const journey=firstPlay({query,plan:entryPlan,platform:controlsUsed.platform,previous,send:record=>{
   if(!collect||testing.active)return
   if(record.step==='tap')record.channel=campaign(query)
@@ -43,7 +45,7 @@ export const journey=firstPlay({query,plan:entryPlan,platform:controlsUsed.platf
     credentials:'same-origin',referrerPolicy:'origin',redirect:'error',body:JSON.stringify(record)})
 }})
 const preview=document.body.dataset.creatorPreview!==undefined
-const measurementPage=!stage&&(collect||preview&&!excluded(query)&&!playtest&&!['drive','try','rooms','trial'].some(key=>query.has(key))&&location.protocol!=='file:')
+const measurementPage=!driveOnly&&!stage&&(collect||preview&&!excluded(query)&&!playtest&&!['drive','try','rooms','trial'].some(key=>query.has(key))&&location.protocol!=='file:')
 export const track=startJourney({active:measurementPage,
   query,run:journey.run,platform:controlsUsed.platform,city:entryPlan.city,previous,headers,testing:stage?null:testing})
 export const builderChecks=createChecks({active:measurementPage,platform:controlsUsed.platform,testing,trace:track})
@@ -77,6 +79,7 @@ async function readReply(res){
   return data
 }
 export function event(kind,area=''){
+  if(driveOnly)return Promise.resolve()
   if(testing.active){
     // Keep daily rewards working for signed-in testers. The Worker
     // validates and applies them without writing an activity event.

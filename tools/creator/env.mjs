@@ -4,17 +4,23 @@ import {readFileSync as file} from 'node:fs'
 import {gunzipSync} from 'node:zlib'
 import {createHash} from 'node:crypto'
 import {api} from '../../worker/api.js'
-export function setup(){
+export function setup({asyncRun=false}={}){
   const db=new DatabaseSync(':memory:')
+  // D1 standalone writes return promises, including lifecycle cleanup in
+  // waitUntil. SQLite still executes each batch in one synchronous transaction.
+  const batchWrites=new WeakMap()
   for(const {tag} of JSON.parse(file('drizzle/meta/_journal.json')).entries)db.exec(file('drizzle/'+tag+'.sql','utf8'))
   const prep=(sql,args=[])=>{
     const stmt=db.prepare(sql)
-    return {bind:(...params)=>prep(sql,params),first:async()=>stmt.get(...args)||null,all:async()=>({results:stmt.all(...args)}),run:()=>({meta:stmt.run(...args)})}
+    const execute=()=>({meta:stmt.run(...args)})
+    const query={bind:(...params)=>prep(sql,params),first:async()=>stmt.get(...args)||null,all:async()=>({results:stmt.all(...args)}),run:asyncRun?async()=>execute():execute}
+    if(asyncRun)batchWrites.set(query,execute)
+    return query
   }
   const store=new Map(),metadata=new Map()
   const env={DB:{prepare:prep,batch(qs){
     db.exec('BEGIN')
-    try{const changes=qs.map(q=>q.run());db.exec('COMMIT');return changes}
+    try{const changes=qs.map(q=>batchWrites.has(q)?batchWrites.get(q)():q.run());db.exec('COMMIT');return changes}
     catch(e){db.exec('ROLLBACK');throw e}
   }},BUCKET:{
     get:key=>store.has(key)?{body:store.get(key)}:null,

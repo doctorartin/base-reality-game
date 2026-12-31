@@ -5,6 +5,7 @@ import {playSymbols} from '../play/symbols.js'
 import {blockHandles,cityHandle,cityArea} from './area-controls.js'
 import {streetTiles} from './street-tiles.js'
 import {regionalScene,regionAt,regionalMatches,exactCoordinates} from './reference.js'
+import {crossingOf} from '../malmo/links.js'
 import {regionalLayer} from '../map-layers.js'
 import countries from '../atlas.gz'
 import neighbourhoods from '../city-maps.gz'
@@ -415,8 +416,20 @@ export function chart(canvas,model,pick){
   function invalidate(){if(!frame)frame=requestAnimationFrame(()=>paint())}
   function setMarkers(area){
     const {w,h}=v,drawn=new Set(),occupied=[],localCities=new Set()
+    const widths=new Map()
+    const labelWidth=(text,city)=>{
+      const key=(city?'c':'l')+text
+      if(!widths.has(key)){
+        c.font=city?'680 12px system-ui':'680 13px system-ui'
+        const measured=c.measureText?.(text)?.width||text.length*7
+        widths.set(key,Math.min(105,w*.26,Math.ceil(measured/2)+(city?12:15)))
+      }
+      return widths.get(key)
+    }
     const put=(id,kind,ll,label,action,text='',force=false)=>{
-      const [x,y]=v.project(ll),wide=kind==='label'?Math.min(112,16+text.length*3.4):21
+      const [x,y]=v.project(ll)
+      if(!force&&!inside(x,y,w,area.h,-9))return false
+      const wide=kind==='label'?labelWidth(text,!!action.globalCity):21
       const labelMark=kind==='label'
       const shift=labelMark?Math.max(wide+5,Math.min(w-wide-5,x))-x:0
       // Landmarks can share a corner with a real street end. Place the
@@ -485,7 +498,7 @@ export function chart(canvas,model,pick){
           drawn.add(id)
         }
       }
-      if(model.stage==='city'&&model.cityStep==='preview'){
+      if(model.stage==='city'&&model.cityStep==='preview'||model.stage==='build'&&model.areaPlan?.mode==='street'){
         cityHandle(area,v,model,marks,buttons,drawn,pick)
       }else if(model.stage==='build'&&model.areaPlan?.directional){
         blockHandles(area,v,model,marks,buttons,drawn,pick)
@@ -493,26 +506,31 @@ export function chart(canvas,model,pick){
         put('door','door',model.point,model.doorLabel,{door:model.door},model.stage==='entrances'?'':model.doorLabel,true)
         if(model.stage==='entrances')for(const [i,d] of model.doors.entries())
           if(d!==model.door)put('door'+i,'door',d.ll,d.caption,{door:d})
-      }else if(model.stage==='browse'&&v.metres>55){
+      }else if(model.stage==='browse'&&v.metres>8){
+        // Keep verified public destinations visible at regional zoom.
+        // Draft labels and occupied rectangles still win collisions.
+        if(v.metres<=34&&!model.building)for(const item of model.live){
+          if(!item.mark||!crossingOf(item))continue
+          put('shared-'+item.id,'label',item.mark,'Play '+item.name,{place:item},item.name.split(' · ')[0])
+        }
         if(!model.cityLabels?.length){
           for(const [city,a] of Object.entries(model.atlas.cities))put(city,'label',a.geo[0],cityNames[city],{city},cityNames[city])
-        }else for(const globalCity of model.cityLabels){
+        }else for(const priority of [true,false])for(const globalCity of model.cityLabels){
           if(model.spawn&&!globalCity.founder)continue
-          if(globalCity.status==='Unfounded'&&!density(globalCity,v.metres))continue
+          if((globalCity.status!=='Unfounded'||density(globalCity,v.metres))!==priority)continue
           const {name,country,id,ll,status}=globalCity
           if(!globalCity.founder&&localCities.has(id))continue
           const action=globalCity.founder?'Play':globalCity.built.length?'Play or build':'Build'
           put('city-'+id,'label',ll,name+', '+country+' · '+action,{globalCity},name)
         }
       }else if(model.stage==='browse'){
-        let count=0
         for(const q of model.landmarks){
-          if(v.metres>3&&tagPriority(q.stop.id)>10||count>=(w<650?5:9))continue
+          if(v.metres>3&&tagPriority(q.stop.id)>10)continue
           const label=q.stop.id==='MMA-TRIANGELN'?'Triangeln':q.label
-          if(put(q.stop.id,'label',q.ll,'Play '+q.label,{stop:q.stop,ll:q.ll},label))count++
+          put(q.stop.id,'label',q.ll,'Play '+q.label,{stop:q.stop,ll:q.ll},label)
         }
         for(const item of model.live){
-          if(!item.mark||item.legacy||item.sample&&v.metres>3)continue
+          if(!item.mark||item.legacy||item.sample&&v.metres>3&&!crossingOf(item))continue
           const label=item.name+(item.detail==='approximate'?' · Approx.':'')
           put('shared-'+item.id,'label',item.mark,'Play '+label,{place:item},label)
         }
@@ -581,6 +599,7 @@ export function chart(canvas,model,pick){
     }
     if(v.metres<30)for(const p of live)if(p.kind!=='interior'&&p.ring?.length)
       border(c,p.ring,v,'#29bd8061','#007b5f',1.9)
+    if(!model.building&&stage==='browse')regionalScene()?.guide?.chart(c,v)
     if(!model.drag)highlight(c,v,model)
     if(model.stage==='city'&&model.proposal){
       // A kit must still be inspectable when street tiles are unavailable.
@@ -612,7 +631,13 @@ export function chart(canvas,model,pick){
       const kit=stage==='downloaded'
       border(c,model.buildArea.ring,v,kit?'#ffcb264a':'#5ee3a966',kit?'#dca000':'#006547',2.8)
     }
-    const point=model.buildArea||model.proposal||model.cityStep==='custom'?null:model.drag||model.point
+    const street=model.areaPlan?.mode==='street'
+    if(street){
+      const [x,y]=v.project(model.areaPlan.here)
+      c.beginPath();c.arc(x,y,6,0,Math.PI*2);c.fillStyle='#1356c4';c.fill()
+      c.lineWidth=2;c.strokeStyle='#fff';c.stroke()
+    }
+    const point=street||model.buildArea||model.proposal||model.cityStep==='custom'?null:model.drag||model.point
     if(point&&(!model.site?.entry&&!model.room||model.published)){
       const [x,y]=v.project(point)
       if(inside(x,y,w,h,50))locationPin(c,x,y,model.drag||stage==='pending'?'#485a55':stage==='play'?'#006a50':'#e6b000')

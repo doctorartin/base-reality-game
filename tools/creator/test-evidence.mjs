@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {setup} from './env.mjs'
 import {api} from '../../worker/api.js'
 import {createChecks} from '../../src/creator/checks.js'
-import {linkedSteps,linkPermission,helpAnswer,validCheck} from '../../src/creator/check-codes.js'
+import {linkedStage,linkedSteps,linkPermission,helpAnswer,validCheck} from '../../src/creator/check-codes.js'
 import {perDay} from '../../src/creator/builder-evidence.js'
 import {encodeEvent,decodeEvent} from '../../src/replay/wire.js'
 import {evidenceReport} from './evidence-report.mjs'
@@ -100,10 +100,30 @@ assert.equal(traceRows.pop()[0],'check')
 checks.set(false)
 assert(checks.setLinked(true))
 assert(!checks.enabled()&&createChecks(config).linked())
+// The previous link choice did not describe the new draft and street
+// navigation. It may keep its old scope without opting in to new steps.
+{
+  const k='br.builder-links.1',before=win.localStorage.getItem(k)
+  const old=JSON.parse(before)
+  delete old.navigation
+  win.localStorage.setItem(k,JSON.stringify(old))
+  const prior=createChecks({...config,win:{...win,addEventListener(){}}})
+  assert(prior.linked()&&!prior.navigation())
+  const n=traceRows.length,packets=requests.length
+  for(const step of ['street.shown','ghost.enter','draft.open'])
+    prior.record(step,{...local,flow:'navigation',scope:'unknown',resumed:false,file:'unknown',size:'unknown',version:'unknown'})
+  prior.flush()
+  assert.equal(traceRows.length,n)
+  assert.equal(requests.length,packets)
+  assert.deepEqual(JSON.parse(win.localStorage.getItem(k)),old)
+  win.localStorage.setItem(k,before)
+  assert(checks.navigation())
+}
+
 assert(!await checks.reason('help.other',local))
 assert(!await checks.once('file.zip',local))
 for(const step of Object.keys(linkedSteps)){
-  const context=step==='publish.attempt'?{...local,flow:'publish'}:local
+  const context=linkedStage(step,'navigation','unknown')?{...local,flow:'navigation',scope:'unknown',resumed:false,file:'unknown',size:'unknown',version:'unknown'}:step==='publish.attempt'?{...local,flow:'publish'}:local
   checks.record(step,context)
   const stage={step,flow:context.flow,scope:context.scope}
   assert(!validCheck({...stage,file:'unknown',size:'unknown',version:'unknown'}))
@@ -112,7 +132,7 @@ for(const step of Object.keys(linkedSteps)){
   const row=encodeEvent(1,1,'builder',{...local,...stage,permission:linkPermission})
   if(helpAnswer(step))assert(!row)
   else{
-    assert.deepEqual(row,[1,1,'builder',linkPermission,step,stage.flow,'block'])
+    assert.deepEqual(row,[1,1,'builder',linkPermission,step,stage.flow,stage.scope])
     assert.equal(decodeEvent(row).step,step)
     assert(!decodeEvent([...row,privacyCanary]))
   }
@@ -248,6 +268,25 @@ console.log('PASS failures, cancellation, interruption, explicit abandonment and
 
 // An unrelated standalone package can arrive through a resumed receipt's
 // picker. Its file metadata wins even when the selection packet arrives late.
+const navigation={attempt:id(901),build:id(902),flow:'navigation',scope:'unknown',
+  resumed:false,file:'unknown',size:'unknown',version:'unknown'}
+const trials=evidenceReport(all()).summary
+for(const bad of [{flow:'import'},{file:'br_json'},{scope:'centre'},{resumed:true},{count:true}]){
+  assert.equal((await query(packet(['draft.open'],{...navigation,...bad})))[0],400)
+}
+await send(['draft.open','draft.cancel','street.tap','street.found','ghost.failed','interior.kit'],navigation)
+const afterNav=evidenceReport(all())
+assert.deepEqual(afterNav.summary.breakdown,trials.breakdown)
+assert.deepEqual(afterNav.summary.kits,trials.kits)
+assert.deepEqual(afterNav.summary.failures,trials.failures)
+assert.equal(afterNav.summary.navigation['ghost.failed'],1)
+assert.equal(afterNav.summary.navigation['draft.open'],1)
+assert(!afterNav.attempts.some(r=>r.flow==='navigation'))
+const navSteps=afterNav.stages.filter(r=>r.flow==='navigation')
+assert.equal(navSteps.length,6)
+assert(navSteps.find(r=>r.step==='ghost.failed')?.error)
+console.log('PASS linked navigation stages stay redacted and out of established conversion denominators')
+
 const swapped=id(89)
 await send(['chooser.open'],{attempt:swapped,build:primary,resumed:true,scope:'unknown'})
 await send(['package.valid','package.unmatched'],{attempt:swapped,build:provisional,resumed:false})

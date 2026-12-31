@@ -1,9 +1,11 @@
 import {edge as southEdge} from './malmo/places.js'
+import {unbuiltStreet} from './malmo/region-boundary.js'
 import {inStockholm} from './stockholm/places.js'
 import { planner, greenAreas, overlay } from './planner.js'
 import * as T from 'three'
 import packed from './malmo.gz'
-import {registerRegionalMap} from './creator/reference.js'
+import regionPacked from './malmo/region-field.gz'
+import {registerRegionalMap,streetIndex} from './creator/reference.js'
 
 const water = '#85c2dd',
   ink = '#21405b'
@@ -54,26 +56,7 @@ function distance(path, x, z) {
 export async function makeMap(scene,spawnHere) {
   const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))
   const { roads, land, buildings } = await new Response(stream).json()
-  const index = new Map()
-  const key = (a, b) => a * 10000 + b
-  function subscribe(obj, path) {
-    const [l, t, r, b] = bounds(path)
-    for (let i = Math.floor(l / 150); i <= Math.floor(r / 150); i++)
-      for (let j = Math.floor(t / 150); j <= Math.floor(b / 150); j++) {
-        const id = key(i, j)
-        if (!index.has(id)) index.set(id, [])
-        index.get(id).push(obj)
-      }
-  }
-  for (const r of roads) subscribe(r, r[3])
-  for (const p of buildings) subscribe(p, p)
-  function nearby(x, z, d) {
-    const set = new Set()
-    for (let i = Math.floor((x - d) / 150); i <= Math.floor((x + d) / 150); i++)
-      for (let j = Math.floor((z - d) / 150); j <= Math.floor((z + d) / 150); j++)
-        for (const obj of index.get(key(i, j)) || []) set.add(obj)
-    return [...set]
-  }
+  const nearby=streetIndex(roads,buildings)
   function paint(canvas, x, z, size, pick, heading = 0) {
     const ctx = canvas.getContext('2d',{willReadFrequently:true}),
       w = canvas.width,
@@ -176,16 +159,17 @@ export async function makeMap(scene,spawnHere) {
     cx = Infinity,
     cz = Infinity
   floor.addEventListener('contextrestored',()=>{cx=Infinity})
-  const source={land,canals,nearby,roads}
+  const source={land,canals,nearby,roads,buildings,regionalData:{atlas:packed,field:regionPacked}}
   registerRegionalMap(source)
   const open = planner(source,spawnHere)
   return {
+    regional:source,sparse:{buildings,roads},
     terrain:(canvas,x,z,size)=>paint(canvas,x,z,size,null),
     update(x, z, yaw, overhead = false,driving=false) {
       // Do not lay the old sheet over rendered pavements or the harbour.
       // Keep it for pinch-overview and legacy off-map community parcels.
       const here=this.south&&southEdge(x,z)>-.04
-      mesh.visible=!this.places?.added&&!inStockholm(x,z)&&(overhead||!here)
+      mesh.visible=!this.places?.added&&!inStockholm(x,z)&&(overhead||!here&&!unbuiltStreet(x,z))
       if(!mesh.visible)return
       // One reusable floor follows the vehicle. Repaint only on cell change.
       const size=driving?340:200
@@ -210,9 +194,4 @@ export async function makeMap(scene,spawnHere) {
     invalidate(){cx=Infinity},
     open,
   }
-}
-function bounds(path) {
-  const a = path.map((p) => p[0]),
-    b = path.map((p) => p[1])
-  return [min(...a), min(...b), max(...a), max(...b)]
 }

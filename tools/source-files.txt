@@ -119,7 +119,11 @@ src/creator/native-plan.js
 src/creator/occupancy.js
 src/creator/picker.js
 src/creator/preview-map.js
+src/creator/quality.js
+src/creator/quay.js
 src/creator/reference.js
+src/creator/region-guide.js
+src/creator/region-plan.js
 src/creator/registry.gz
 src/creator/runtime.js
 src/creator/scene.js
@@ -130,6 +134,7 @@ src/creator/street-plan.js
 src/creator/street-scene.js
 src/creator/street-surfaces.js
 src/creator/street-tiles.js
+src/creator/streetscape.js
 src/creator/studio.js
 src/creator/surround.js
 src/creator/survey.js
@@ -148,9 +153,11 @@ src/districts.js
 src/districts.json
 src/downpipes.js
 src/draft.js
+src/drive-check.js
 src/drive-effects.js
 src/drive-feel.js
 src/drive-ruler.js
+src/drive-sample.js
 src/drive-sticks.js
 src/ebba-vehicles.js
 src/ebbas-candidate.js
@@ -238,6 +245,7 @@ src/malmo/elevated.js
 src/malmo/ellenbogen.js
 src/malmo/expo.js
 src/malmo/facades.js
+src/malmo/field.js
 src/malmo/fliten.js
 src/malmo/flow.js
 src/malmo/forstad.js
@@ -271,6 +279,7 @@ src/malmo/lettering.js
 src/malmo/life.js
 src/malmo/lilla.js
 src/malmo/lindh.js
+src/malmo/links.js
 src/malmo/lund.js
 src/malmo/magistrat.js
 src/malmo/malmohus.js
@@ -300,6 +309,12 @@ src/malmo/posten.js
 src/malmo/priorn.js
 src/malmo/promenaden.js
 src/malmo/reflection.js
+src/malmo/region-boundary.js
+src/malmo/region-cells.json
+src/malmo/region-field.gz
+src/malmo/region-fronts.json
+src/malmo/region-route.json
+src/malmo/region-stream.js
 src/malmo/retail.js
 src/malmo/ridhuset.js
 src/malmo/roofs.js
@@ -324,6 +339,7 @@ src/malmo/steps.js
 src/malmo/stock.js
 src/malmo/stortorget.js
 src/malmo/strand.js
+src/malmo/street-test.js
 src/malmo/streetcraft.js
 src/malmo/sundet.js
 src/malmo/torso-profile.js
@@ -331,6 +347,9 @@ src/malmo/torso.js
 src/malmo/tradgard.js
 src/malmo/trains.js
 src/malmo/triangeln.js
+src/malmo/trip-fronts.json
+src/malmo/trip-guide.js
+src/malmo/trips.json
 src/malmo/tullen.js
 src/malmo/universitetet.js
 src/malmo/varvet.js
@@ -581,6 +600,7 @@ tools/creator/city-plan-test.mjs
 tools/creator/city-ui-test.mjs
 tools/creator/district-sample.mjs
 tools/creator/district-test.mjs
+tools/creator/draft-navigation.py
 tools/creator/env.mjs
 tools/creator/evidence-report.mjs
 tools/creator/fixtures.mjs
@@ -593,7 +613,11 @@ tools/creator/occupancy-test.mjs
 tools/creator/parity-probe.js
 tools/creator/parity.py
 tools/creator/portable.mjs
+tools/creator/region-browser.py
+tools/creator/region-selection-test.mjs
 tools/creator/saves-test.py
+tools/creator/street-perf.py
+tools/creator/street-quality-test.mjs
 tools/creator/street-test.mjs
 tools/creator/survey.mjs
 tools/creator/test-blocks.mjs
@@ -616,12 +640,17 @@ tools/malmo-areas.py
 tools/malmo/access.mjs
 tools/malmo/build.py
 tools/malmo/colonnades.py
+tools/malmo/field-check.mjs
+tools/malmo/frontages.py
 tools/malmo/gameplay.py
 tools/malmo/geography.py
 tools/malmo/ground.py
 tools/malmo/headless.mjs
 tools/malmo/houses.py
 tools/malmo/push5.json.gz
+tools/malmo/reach.py
+tools/malmo/region-check.mjs
+tools/malmo/region.py
 tools/malmo/review.mjs
 tools/malmo/seam-source.mjs
 tools/malmo/seams.py
@@ -630,6 +659,8 @@ tools/malmo/stops.py
 tools/malmo/supplement.py
 tools/malmo/terrace.mjs
 tools/malmo/tiles.json
+tools/malmo/trip-fronts.py
+tools/malmo/trips.py
 tools/malmo/underpasses.py
 tools/object-cuts.mjs
 tools/people/cost.mjs

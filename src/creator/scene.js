@@ -2,6 +2,7 @@
 // URLs, load shaders or mutate source meshes. Colliders use the checked bounds.
 import * as T from 'three'
 import {action,choice} from '../interaction.js'
+import {finishStreet,nearbySolids} from './streetscape.js'
 import {renderStreet} from './street-scene.js'
 import {checkPackage,prefabs,edgeDistance,strip,installed,touches,currentFormat,districtFormat} from './contract.js'
 import {drawMesh,detailBatch} from './living.js'
@@ -155,7 +156,8 @@ function groundShadows(group,blocks,site,moving=false){
   g.setIndex(indices)
   group.add(new T.Mesh(g,new T.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1})))
 }
-export function attach(site,pkg,scene,place,sky,surround,preview){
+export function attach(...args){return finishStreet(attachSteps(...args))}
+export function* attachSteps(site,pkg,scene,place,sky,surround,preview){
   // Only an exact, in-memory site/package pair from the complete private
   // city check can reuse its proof. Every other source takes the normal path.
   const checked=(preview&&checkedPart(site,pkg))||checkPackage(pkg,site,false)
@@ -166,8 +168,8 @@ export function attach(site,pkg,scene,place,sky,surround,preview){
   const arrival=checked.arrival||site.spawn
   const [startX,startZ]=world(...arrival),[cx,cz]=world(0,(t+b)/2)
   group.name='Shared · '+pkg.name
-  group.position.set(origin[0],0,origin[1]);group.rotation.y=angle;group.scale.set(scale,1,scale)
-  const street=pkg.street?renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surround,preview):null
+  group.position.set(origin[0],0,origin[1]);group.rotation.y=angle;group.scale.set(scale,1,site.regional?Math.hypot(frame[2][0]-origin[0],frame[2][1]-origin[1]):scale)
+  const street=pkg.street?yield* renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surround,preview):null
   if(!street)paving(site,group)
   const modern=pkg.format===currentFormat||pkg.format===districtFormat
   const mats=street?.mats||(pkg.meshes.some(m=>m.vertices)?cityMaterials(site,pkg,sky):null)
@@ -214,12 +216,16 @@ export function attach(site,pkg,scene,place,sky,surround,preview){
     target.menu=choice(target,action('make',o.primary.label),o.alternate?action('change',o.alternate.label):null)
     actors.push(target)
   }
+  yield
   batch.finish(group,surface())
+  yield
   detail?.finish(group,'Local detail')
+  yield
   if(!street)groundShadows(group,blocks,site)
   const pulse=new T.Mesh(new T.RingGeometry(.8,1,32),new T.MeshBasicMaterial({color:0xffe299,transparent:true,side:T.DoubleSide,depthWrite:false}))
   pulse.rotation.x=-Math.PI/2;pulse.visible=false;group.add(pulse)
   scene.add(group);group.updateMatrixWorld(true)
+  const grid={blocks}
   function inBounds(x,z,e=0){
     return site.outline?edgeDistance(site.outline,x,z)>=e:x>=l+e&&x<=r-e&&z>=t+e&&z<=b-e
   }
@@ -234,14 +240,14 @@ export function attach(site,pkg,scene,place,sky,surround,preview){
     if(site.kind==='infill'||site.entry)return blocks.some(a=>touches(a,u,v,.315))?false:null
     if(v>-.3&&site.joins.length&&v<=.42&&opening(u,v))return true
     if(v>0&&site.joins.length)return null
-    return inBounds(u,v,.3)&&!blocks.some(a=>a.houseIndex!==houseIndex&&touches(a,u,v,Math.max(.315,r)))
+    return inBounds(u,v,.3)&&!nearbySolids(grid,u,v,Math.max(.315,r)).some(a=>a.houseIndex!==houseIndex&&touches(a,u,v,Math.max(.315,r)))
   }
   const clear=(x,z)=>roomClear(x,z)
   function focus(p,camera,yaw,aim){
     let best=null,score=Infinity
     const [px,pz]=here(p.x,p.z)
     for(const target of actors){
-      if(target.broken)continue
+      if(target.broken||target.bin?.searchable)continue
       const {x,y,z,a}=target,dx=x-p.x,dz=z-p.z,dist=Math.hypot(dx,dz)
       if(dist>2.66||dist<.001)continue
       const dot=-(dx*Math.sin(yaw)+dz*Math.cos(yaw))/dist
@@ -358,7 +364,7 @@ export function attach(site,pkg,scene,place,sky,surround,preview){
       const steps=Math.ceil(Math.hypot(dx,dy,dz)/.14)
       for(let i=1;i<=steps;i++){
         const f=i/steps,[x,z]=here(p.x+dx*f,p.z+dz*f)
-        if(blocks.some(b=>b.h>base+dy*f-.14&&touches(b,x,z,.15))){
+        if(nearbySolids(grid,x,z,.15).some(b=>b.h>base+dy*f-.14&&touches(b,x,z,.15))){
           cam.set(p.x+dx*(i-1)/steps,base+dy*(i-1)/steps,p.z+dz*(i-1)/steps)
           break
         }

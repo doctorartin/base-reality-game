@@ -98,9 +98,10 @@ export function cityArea(area){
 // A single, stable control for a city or a custom district. Attaching
 // the measured area to the buttons distinguishes resizing from map zoom.
 export function cityHandle(area,v,model,marks,buttons,drawn,pick){
-  const p=model.proposal
-  const [min,max]=model.cityRange
-  if(min===max||area.h<102)return
+  const street=model.areaPlan?.mode==='street'?model.areaPlan:null
+  const p=street?{sites:[model.site],stats:{area:model.chosen.area}}:model.proposal
+  const [min,max]=street?[0,street.choices.length-1]:model.cityRange
+  if(!street&&min===max||area.h<102)return
   const [l,t,r,b]=bounds2(p.sites.flatMap(s=>s.ring.map(ll=>v.project(ll))))
   if(r<area.left||l>area.left+area.w||t>area.h||b<0||Math.max(r-l,b-t)<30)return
   const id='city-size'
@@ -120,20 +121,26 @@ export function cityHandle(area,v,model,marks,buttons,drawn,pick){
   if(output.textContent!==label)output.textContent=label
   const x=clamp((l+r)/2,area.left+90,area.left+area.w-90)
   const top=document.getElementById('atlasFallback').hidden?26:64
-  const y=clamp((t+b)/2,Math.min(top,area.h/2),area.h-56)
+  let y=clamp((t+b)/2,Math.min(top,area.h/2),area.h-56)
+  if(street){
+    const [,at]=v.project(street.here)
+    if(Math.abs(y-at)<36)y=at+45<=area.h-56?at+45:Math.max(top,at-45)
+  }
   group.style.left=Math.max(area.left+90,Math.min(x,area.left+area.w-(y>=area.h-160?151:90)))+'px'
   group.style.top=y+'px'
   for(const [button,delta] of [[less,-1],[more,1]]){
     const remove=delta<0
-    const name=p.plan.scale==='centre'?'city centre':'district'
+    const name=street?'street area':p.plan.scale==='centre'?'city centre':'district'
     button.type='button'
     button.textContent=remove?'−':'+'
-    button.disabled=model.adjusting||model.cityOptions.adjust===(remove?min:max)
+    button.disabled=model.adjusting||!!street&&!model.survey||(street?street.index:model.cityOptions.adjust)===(remove?min:max)
     button.title=(remove?'Shrink ':'Expand ')+name
     button.setAttribute('aria-label',button.title)
     button.onclick=e=>{
       e.preventDefault();e.stopPropagation()
-      if(!button.disabled&&model.proposal===p&&model.cityStep==='preview')pick({resize:delta})
+      if(button.disabled)return
+      if(street&&model.areaPlan===street&&model.stage==='build')pick({streetResize:delta})
+      else if(model.proposal===p&&model.cityStep==='preview')pick({resize:delta})
     }
   }
   drawn.add(id)

@@ -1,9 +1,34 @@
 // The walk map, pin picker, export and non-playable scenery use the same
 // spatial index. This is reference geometry and never grants a claim.
 import {localPoint,geographic} from '../exterior.js'
-import {clipContours,rectLoop} from './contours.js'
+import {clipContours,rectLoop,bounds2} from './contours.js'
 import {local,contains} from './site.js'
 export const malmoExtent=[-3900,-8400,9200,6900]
+// Keep street kits, overview and the playable floor on the same road query.
+// Preserve insertion order across the spatial index and all offline checks.
+export function streetIndex(roads,buildings){
+  const index = new Map()
+  const key = (a, b) => a * 10000 + b
+  function subscribe(obj, path) {
+    const [l, t, r, b] = bounds2(path)
+    for (let i = Math.floor(l / 150); i <= Math.floor(r / 150); i++)
+      for (let j = Math.floor(t / 150); j <= Math.floor(b / 150); j++) {
+        const id = key(i, j)
+        if (!index.has(id)) index.set(id, [])
+        index.get(id).push(obj)
+      }
+  }
+  for (const r of roads) subscribe(r, r[3])
+  for (const p of buildings) subscribe(p, p)
+  function nearby(x, z, d) {
+    const set = new Set()
+    for (let i = Math.floor((x - d) / 150); i <= Math.floor((x + d) / 150); i++)
+      for (let j = Math.floor((z - d) / 150); j <= Math.floor((z + d) / 150); j++)
+        for (const obj of index.get(key(i, j)) || []) set.add(obj)
+    return [...set]
+  }
+  return nearby
+}
 let scene
 export const regionalScene=()=>scene
 export function registerRegionalMap(source){scene=source}

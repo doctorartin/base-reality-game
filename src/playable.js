@@ -1,6 +1,7 @@
 // Both the atlas and the play controller consume the same edges. These
 // boundaries never grant build rights, and the atlas never modifies them.
-import {outline,ll,edge} from './malmo/places.js'
+import {travelEdge} from './malmo/region-boundary.js'
+import {outline,ll} from './malmo/places.js'
 import {S,lonLat} from './stockholm/places.js'
 import {perimeter,edgeDistance} from './stockholm/streets.js'
 
@@ -12,7 +13,7 @@ export const cityLimits={malmo:south,stockholm:north}
 // the two stunt vehicles. Clipping a rectangle corner over a diagonal
 // boundary would still leave part of the player on the wrong side.
 export function vehicleMargin(m,x=m.x,z=m.z,c=Math.cos(m.angle),s=Math.sin(m.angle)){
-  const clearance=(u,v)=>m.place?m.place.clearance(u,v):m.stock?edgeDistance(u-S,v-S):edge(u,v)
+  const clearance=(u,v)=>m.place?m.place.clearance(u,v):m.stock?edgeDistance(u-S,v-S):travelEdge(u,v)
   const d=clearance(x,z),front=m.length*.5,side=m.width*.5
   if(d>front+side+24)return d
   let gap=d

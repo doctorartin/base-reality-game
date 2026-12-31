@@ -15,7 +15,7 @@
 <body>
 <div id="loadingScreen" role="status" aria-live="polite">
   <div class="loadingArt"><strong>Base Reality</strong><picture><source media="(orientation: portrait)" srcset="/api/loading?shape=tall"><img src="/api/loading?shape=wide" alt="" fetchpriority="high"></picture></div>
-  <div class="loadingTrack"><span id="loadPhase">Loading Malmö Junction…</span></div>
+  <div class="loadingTrack"><span id="loadPhase">Loading Base Reality…</span></div>
   <a id="startupCredit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Map data © OpenStreetMap contributors</a>
 </div>
 <svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
@@ -124,6 +124,7 @@
 </div>
 <button class="glass" id="quayHud" hidden>Börshuset · A</button>
 <div id="recovery" role="alert" hidden><span id="recoveryText"></span><button id="retryScene">Reload game</button></div>
+<div id="streetCrossing" role="status" hidden></div>
 <div id="playLimit" class="glass" hidden><svg width="20" height="18" viewBox="0 0 20 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 2v14M16 2v14M4 5h12M4 11h12M4 10l5-5m1.5 6L16 5.5"/></svg><span></span></div>
 <div id="toast" class="glass" role="status">Loading Skeppsbron…</div>
 <div id="actions">
@@ -487,8 +488,8 @@
           </nav>
           <div id="findResults"></div>
           <div id="findFoot">
-            <button type="button" id="buildList"><svg viewBox="0 0 24 24"><path d="M3 19V5h6l2 3h10v11z"/></svg>My drafts</button>
-            <button type="button" id="allBuilds"><svg viewBox="0 0 24 24"><path d="M3 19h18M5 19V7h8v12m0-9h6v9M9 10v1m0 3v1m7-2v1M4 7l5-4 5 4"/></svg>Shared places</button>
+            <button type="button" id="buildList"><svg viewBox="0 0 24 24"><path d="M3 19V5h6l2 3h10v11z"/></svg>Your drafts</button>
+
           </div>
         </div>
       </form>

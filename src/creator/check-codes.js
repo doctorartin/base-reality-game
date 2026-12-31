@@ -85,7 +85,19 @@ export function validCheck(row){
 // Additional stages require the separate, versioned permission. Never add
 // these to outcomes or validCheck: that would silently widen V60 consent.
 export const linkPermission='builder-link-1'
+const navigationSteps={
+  'ghost.ready':'Unbuilt street layer ready','ghost.failed':'Street detail unavailable',
+  'ghost.enter':'Entered unbuilt street','ghost.leave':'Returned to authored street',
+  'authored.ready':'Authored approach ready','street.shown':'Build here shown',
+  'street.tap':'Build here tapped','street.found':'Street fit verified',
+  'street.blocked':'No eligible street','interior.kit':'Interior building opened',
+  'draft.list':'Your drafts viewed','draft.open':'Version opened','draft.delete':'Delete tapped',
+  'draft.confirm':'Delete confirmed','draft.cancel':'Delete cancelled','draft.failed':'Local deletion failed',
+  'draft.deleted':'Version deleted','reservation.failed':'Reservation check or release unconfirmed',
+  'reservation.released':'Reservation released','hud.build':'HUD changed to Build','hud.resume':'HUD changed to Resume build'
+}
 export const linkedSteps={
+  ...navigationSteps,
   'build.open':'Build opened',
   'area.selected':'Area selected',
   'area.resized':'Area resized',
@@ -116,9 +128,10 @@ export const linkedSteps={
 export const browserClasses=['chromium','firefox','safari','other','unknown']
 export const latencyBuckets=['under1s','1to5s','5to30s','30to120s','over120s','unknown']
 export const alias=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value)
-export const linkedFailure=step=>failure(step)||['kit.storage_failed','kit.prepare_failed','kit.download_failed'].includes(step)
+export const linkedFailure=step=>failure(step)||['ghost.failed','draft.failed','reservation.failed','kit.storage_failed','kit.prepare_failed','kit.download_failed'].includes(step)
 export function linkedStage(step,flow,scope){
   if(typeof step!=='string'||!Object.hasOwn(linkedSteps,step)||!scopes.includes(scope))return false
+  if(Object.hasOwn(navigationSteps,step))return flow==='navigation'&&scope==='unknown'
   if(step==='publish.attempt')return flow==='publish'
   return flow==='import'||flow==='retry'||flow==='publish'&&step==='draft.recovered'
 }
@@ -132,6 +145,7 @@ export function validLinkedCheck(check){
   if(Object.keys(check).length!==11||!alias(build)||!alias(attempt)||attempt===build||
      typeof resumed!=='boolean'||typeof count!=='boolean'||!latencyBuckets.includes(latency)||
      flow==='renew'||!files.includes(file)||!sizes.includes(size)||!versions.includes(version))return false
+  if(flow==='navigation'&&(resumed||file!=='unknown'||size!=='unknown'||version!=='unknown'))return false
   if(linkedStage(step,flow,scope))return !count
   return validCheck({step,flow,scope,file,size,version})
 }

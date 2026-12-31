@@ -56,7 +56,20 @@ function cast(g,key){
     }
     if(mat===enamel){
       const tint=new Float32Array(geo.attributes.position.count*3)
-      for(let j=0;j<tint.length;j+=3)src.color.toArray(tint,j)
+      const p=geo.attributes.position,tone=new T.Color()
+      for(let j=0;j<tint.length;j+=3){
+        const y=p.getY(j/3),x=p.getX(j/3),z=p.getZ(j/3)
+        // Keep lights, badges and tires intact. A soft shoulder highlight
+        // and road dust use existing body vertices and no extra textures.
+        tone.copy(src.color)
+        if(key&&y>.21&&y<1.6&&Math.abs(z)>.2&&tone.g<.88&&tone.r+tone.g+tone.b>.1){
+          const shoulder=Math.max(0,1-Math.abs(y-.83)*3.2)
+          tone.multiplyScalar(.82+.23*Math.min(1,y)+.095*shoulder)
+          tone.r+=.013*shoulder;tone.g+=.021*shoulder;tone.b+=.032*shoulder
+          if(y<.48)tone.addScalar((.48-y)*(.035+.009*Math.cos(x*7)))
+        }
+        tone.toArray(tint,j)
+      }
       geo.setAttribute('color',new T.BufferAttribute(tint,3))
     }
     if(!geo.index)geo.setIndex(Array.from({length:geo.attributes.position.count},(_,i)=>i))

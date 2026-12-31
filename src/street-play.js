@@ -288,7 +288,9 @@ export function streetPlay(outside,player){
       // graspable trunk and limbs, never those rectangular card borders.
       if(best.tree&&(part.src.length===12||part.src.length===18||part.src[1]<.04&&part.src.every((v,i)=>i%3!==1||v<.05)))continue
       const start=vertices.length/3
-      for(const v of part.src)vertices.push(v)
+      if(best.folded){
+        for(let i=0;i<part.src.length;i++)vertices.push(part.attr.array[part.offset*3+i])
+      }else for(const v of part.src)vertices.push(v)
       for(const i of part.indices)indices.push(i+start)
     }
     const geometry=new T.BufferGeometry()

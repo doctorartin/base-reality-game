@@ -10,7 +10,7 @@ const js=source('game.js').replace(/<\/script/gi,m=>'<\\/'+m.slice(2))
 const hash=s=>createHash('sha256').update(s).digest('base64')
 const css=source('style.css')+'\n#invite,#shareHere,#shareBuild,#shareRoof,#profileButton{display:none!important}'
 const html=source('index.html')
-  .replace('<body data-creator-preview>','<body>')
+  .replace(/<body data-creator-preview(?: data-pilot)?>/,'<body>')
   .replace('<body>',process.argv.includes('--stockholm')?'<body data-preview-area="STO-SERGELS-TORG">':'<body>')
   .replace('<title>Base Reality · Explore and build','<title>Base Reality · Offline playtest')
   .replace(/<picture><source[^>]*><img[^>]*><\/picture>/,'')

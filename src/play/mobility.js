@@ -1,6 +1,8 @@
 import * as T from 'three'
 import {S} from '../stockholm/places.js'
 import {busParts,copyVehicle} from '../malmo/parking.js'
+import {approachCars} from '../malmo/region-boundary.js'
+import {xz} from '../malmo/places.js'
 import {cityRuns} from '../malmo/flow.js'
 import {curbParking} from '../street-parking.js'
 import {touches} from '../creator/contract.js'
@@ -123,6 +125,14 @@ export function districtFleet(ride,city,stock,lists){
   }
   ride.marina.native(city,stock,install)
   city.curb=curbParking(city,stock,install)
+  if(!stock&&city.region&&!city.regionalCars){
+    city.regionalCars=[]
+    for(const {e,s,u,v,id} of approachCars()){
+      const [x,z]=xz(e,s),[a,b]=xz(e+u,s+v)
+      const car=install('compact',{id,x,z,angle:atan2(z-b,a-x)})
+      if(car)city.regionalCars.push(car)
+    }
+  }
 }
 
 export function startPoint(ride,outside,kind,safe){

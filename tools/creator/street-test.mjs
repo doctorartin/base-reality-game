@@ -78,6 +78,13 @@ try{
   assert.deepEqual(readdirSync(cwd).filter(p=>p.endsWith('.br.json')),['place.br.json'])
   const pkg=read('place.br.json'),checked=checkPackage(pkg,site,false)
   assert.deepEqual(pkg,read('work.json'))
+  if(pkg.street.version===3){
+    const advice=read('street.review.json')
+    assert.equal(advice.counts.buildings,pkg.street.houses.length)
+    assert.equal(advice.counts.bytes,checked.stats.bytes)
+    for(const id of ['shelter','umbrella','fence'])assert(read('assets.json').street.actions['br/'+id+'@1'].primary)
+    assert(!JSON.stringify(pkg).includes('street.review'))
+  }
   assert.equal(checked.repairs.length,0)
   assert.equal(pkg.detail,'approximate')
   assert.equal(pkg.street.houses.length,4)

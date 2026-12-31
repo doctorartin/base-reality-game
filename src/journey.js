@@ -178,6 +178,15 @@ export function startJourney({active,query,run,platform,city,previous,headers,te
       bindJourney(track,replay)
       return track
     }
+    // A login that returns to the plain owner page is still excluded.
+    // The owner can reopen the explicit invitation without a second upload.
+    const host=document.getElementById('testStatus')
+    if(testing.owner&&host?.append&&document.createElement){
+      const a=document.createElement('a')
+      a.href='/?qa=builder-replay'
+      a.textContent='Start a private builder test'
+      host.append(a)
+    }
     // The test preference never opts the owner into capture. If this browser
     // has old receipts, withdrawal is still available here.
     try{if(localStorage.getItem('br.replay.erase.1'))connectReplay({run,query,headers,testing,testingOnly:true})}catch{}

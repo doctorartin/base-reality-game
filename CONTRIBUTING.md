@@ -1,6 +1,6 @@
 # Contribute to Base Reality
 
-[Play](https://playbasereality.com/) · [V61 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+[Play](https://playbasereality.com/) · [V62 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
 
 For replay changes, use synthetic data in a local test database. Run `npm run test:replay` with Python, Playwright and Chromium available. For the in-game path, build a local preview with `BR_CREATOR_PREVIEW=1 npm run build`, then run `python3 -B tools/replay/entry-test.py --decline --owner`. The test uses an isolated site and a fixture owner. A normal production bundle keeps the invitation off on local test domains. Run `npm run build` again for the standard build. Verify a fresh decline, a separate opt-in and deletion. Test recovery after a missing chunk. Keep private samples and deletion receipts out of commits. Public clones do not grant access to the hosted owner viewer.
 
@@ -25,7 +25,13 @@ Use the standard walker in a community street. The game supplies its pickup and 
 5. Walk the whole area in one private preview. Check both sides of each street, the connections, doors, stairs, damage and activity prompts. Tap the minimap, pick a spot within the saved outline and choose **Spawn here**. Back keeps your position. **Leave preview** returns to the main Play map. From the game, **Resume build** returns to the last area you worked on. The locked **Preview** label is yours. Choose **Continue preview**, upload a revision or open **All drafts** to recover an earlier working copy. A failed replacement leaves your earlier file intact. To start another area, use the map in the main game and switch to **Build**.
 6. Only publish work you have rights to share. **Review & publish** shows the checks for your entire area. **Publish displayed area** requires ChatGPT sign-in and a public profile. Publication makes the contribution and attribution visible to others. A city centre needs a complete, validated combined file. A signed-in centre reservation lasts 72 hours and only covers the founder submission. Separate district and block contributions remain open and are checked at publication.
 
+### Connect your street
+
+If the kit contains `world/map.svg`, open it for context. Check `world/index.json` and `world/edges.json` before laying out streets, crossings and both sides of each frontage. Keep the exact selected boundary and respect neighbouring contributions. Test the approaches in both directions. Check buildings, pavement, cars, waterfronts and usable street props in the private preview.
+
 ### Keep your work
+
+Open **Your drafts** in Build to focus a saved area. Choose the revision you need and keep a copy of the kit and finished package before removing anything.
 
 Kits and private previews stay in this browser on this site. Playing, getting a ZIP, uploading and previewing are available to guests. Keep copies outside the browser before clearing data, switching devices or leaving a private tab. **Download ZIP again** uses the saved bytes. Older versions only saved the selected area. To reuse an old ZIP, choose **Restore original ZIP** and pick the original download. If you have lost it, reopen the area for a current kit.
 

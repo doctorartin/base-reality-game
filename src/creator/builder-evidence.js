@@ -121,7 +121,7 @@ export function builderReport(rows,{now=Date.now(),from='',to='',partial=false}=
     seen.add(id)
     if(row.slot%perDay===perDay-1)full.add(row.day)
     const {steps,times,group,flow,file,size,version}=data
-    attempts.add({...group,flow})
+    if(flow!=='navigation')attempts.add({...group,flow})
     for(const step of Object.keys(steps))stages.add({...group,flow,step,file,size,version,
       latency:times[step]||'unknown',error:linkedFailure(step)&&!['package.interrupted','publish.network'].includes(step)})
     for(const [key,entry,targets,errors] of transitions){

@@ -23,9 +23,18 @@ const notices=['@mapbox/vector-tile/LICENSE.txt','@mapbox/point-geometry/LICENSE
 const game=file('dist/game.js','utf8').split('/* Base Reality vector decoder notices')[0]
 writeFileSync('dist/game.js',game+'/* Base Reality vector decoder notices\n'+notices.replaceAll('*/','* /')+'*/\n')
 const assets={}
+const region=JSON.parse(file('src/malmo/region-route.json'))
+const cells=JSON.parse(file('src/malmo/region-cells.json'))
+for(const {hash,bytes} of region.cells){
+  const content=cells[hash]
+  if(!content||Buffer.byteLength(content)!==bytes||createHash('sha256').update(content).digest('hex')!==hash)
+    throw Error('Recompile the pinned region')
+  assets['/regions/'+region.region+'/'+hash+'.json']=['application/json',content,'"'+hash+'"']
+}
 await build({entryPoints:['src/replay/desk.js'],bundle:true,minify:true,outfile:'dist/admin-replay.js',target:'es2022'})
 const preview=process.env.BR_CREATOR_PREVIEW==='1'
-if(preview)writeFileSync('dist/index.html',file('web/index.html','utf8').replace('<body>','<body data-creator-preview>'))
+const pilot=preview&&process.env.BR_KEEP_TRIALS==='1'&&process.env.BR_PILOT_FRAMES==='1'
+if(preview)writeFileSync('dist/index.html',file('web/index.html','utf8').replace('<body>',pilot?'<body data-creator-preview data-pilot>':'<body data-creator-preview>'))
 // The title images are licensed separately and never bundled into game.js or source.zip.
 // A checkout without the artwork gets the same progress UI with a text title.
 const covers={}
@@ -84,6 +93,22 @@ if(preview){
   atlas.examples=previewPlaces()
   atlas.study=streetStudy()
 }
+// In the restricted drive build only, mirror these exact published
+// revisions as read-only catalog items. Never seed the private database.
+// The production game continues to use the live public catalog.
+if(pilot){
+  const {items}=JSON.parse(file('worker/approved-places.json','utf8'))
+  const pinned=[
+    ['emporia-entrance',file('worker/emporia.br.json'),'74e45eccbab590633e987fc96367168984d6ed49813ad89ac19c9135ef308617'],
+    ['349a4d15-34eb-41a1-a09d-a9a20621a309',gunzipSync(file('worker/ovagen.br.json.gz')),'f7d1fb728ce2cd6a3c01492a5255a4976ef47cb8459aa58645b447bc306e8c17']
+  ]
+  for(const [id,body,sha] of pinned){
+    const {meta,by,rev,created}=items.find(row=>row.id===id)
+    const pkg=JSON.parse(body)
+    if(rev!==1||createHash('sha256').update(JSON.stringify(pkg)).digest('hex')!==sha)throw Error('Recheck the public street before staging.')
+    atlas.examples.push({place:{...meta,id,rev,by,created,own:false,sample:true},package:pkg})
+  }
+}
 // Approved public content is independent of demo fixtures and private studies.
 // Omit the site-specific account binding and release records from source.zip.
 if(!preview&&existsSync('worker/approved-places.json')){
@@ -98,7 +123,7 @@ const reference=['malmo/facades','malmo/addresses','malmo/roofs','malmo/access',
   'malmo/lund','malmo/streetcraft','malmo/life','malmo/paving','malmo/flow','malmo/furniture',
   'stockholm/geometry','stockholm/public-space','stockholm/surfaces','people','central/field-motion',
   'motion','interaction','ride','boarding','evasion','prop-play','creator/living','creator/street-scene',
-  'creator/scene','creator/cladding','creator/horizon','creator/surround','creator/survey','creator/contours','creator/decks','creator/furniture','creator/directions','creator/native-plan','creator/contract','creator/site','creator/runtime','creator/city-stream','creator/street-surfaces',
+  'creator/quality','creator/streetscape','creator/quay','malmo/hallplats','creator/scene','creator/cladding','creator/horizon','creator/surround','creator/survey','creator/contours','creator/decks','creator/furniture','creator/directions','creator/native-plan','creator/contract','creator/site','creator/runtime','creator/city-stream','creator/street-surfaces',
   'malmo/model','malmo/detail','malmo/housing','malmo/parking','stockholm/model','stockholm/streets',
   'commuter','commuter-finish','seat','entrances','central/crowd-pass','game',
   'creator/construction','creator/window-rows','creator/house','rooms/balconies','rooms/break-ring','rooms/cut-volume',
@@ -207,11 +232,15 @@ if(preview&&process.env.BR_KEEP_TRIALS==='1'||driveLab){
   const path='dist/drizzle/meta/_journal.json'
   const journal=JSON.parse(file(path))
   journal.entries.splice(4,0,{idx:4,version:'6',when:1798333200001,tag:'0004_drive_trials',breakpoints:true})
+  if(pilot){
+    journal.entries.push({idx:11,version:'6',when:1798711200000,tag:'0011_pilot_frames',breakpoints:true})
+    cpSync('tools/drive-lab/0011_pilot_frames.sql','dist/drizzle/0011_pilot_frames.sql')
+  }
   journal.entries.forEach((e,i)=>e.idx=i)
   writeFileSync(path,JSON.stringify(journal,null,2)+'\n')
   cpSync('tools/drive-lab/0004_drive_trials.sql','dist/drizzle/0004_drive_trials.sql')
 }
-await build({entryPoints:[driveLab?'tools/drive-lab/server.js':'worker/index.js'],outfile:'dist/server/index.js',bundle:true,minify:true,format:'esm',target:'es2022',plugins:[{name:'junction',setup(ctx){
+await build({entryPoints:[pilot?'tools/drive-lab/pilot-server.js':driveLab?'tools/drive-lab/server.js':'worker/index.js'],outfile:'dist/server/index.js',bundle:true,minify:true,format:'esm',target:'es2022',plugins:[{name:'junction',setup(ctx){
  ctx.onResolve({filter:/generated\.js$/},()=>({path:'generated',namespace:'junction'}))
  ctx.onLoad({filter:/.*/,namespace:'junction'},()=>({contents:areaModule+Object.entries(data).map(([k,v])=>'export const '+k+'='+JSON.stringify(v)).join(';')+stockRange}))
 }}]})

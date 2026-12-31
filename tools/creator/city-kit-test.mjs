@@ -76,6 +76,7 @@ try{
     assert(p.street.houses.length,'Expected an urban survey with buildings')
     write(path+'work.json',p)
     run('check',n)
+    assert.equal(read(path+'street.review.json').counts.buildings,p.street.houses.length)
     assert.deepEqual(read('place.br.json'),read(path+'checked.json'))
     console.log('Checked',n,p.street.houses.length,'houses,',p.street.lanes.length,'lanes')
     if(n===1){
@@ -94,6 +95,7 @@ try{
     }
   }
   run('finish')
+  assert(Array.isArray(read('seams.review.json').tasks))
   const pkg=read(output),result=checkCityPackage(pkg,atlas)
   const compact=await proposeCity(atlas,city,{adjust:-1})
   const compactPkg={...pkg,plan:compact.plan,chunks:[0,1,3,4].map(i=>pkg.chunks[i])}

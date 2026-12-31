@@ -1,3 +1,4 @@
+import {streetApproach} from './malmo/region-boundary.js'
 import {xz,stops as southStops,walks} from './malmo/places.js'
 import {S,inStockholm,stops as northStops} from './stockholm/places.js'
 import {along,roadY,zebras} from './stockholm/streets.js'
@@ -67,7 +68,7 @@ function reserved(city,stock){
   const crossings=stock?zebras.map(([x,z,,w])=>[x+S,z+S,w]):
     city.data.crossings.map(({x,z,w})=>[...xz(x,z),w])
   const stops=stock?northStops:southStops
-  return ({x,z})=>stops.some(({spawn:[u,v]})=>(u-x)**2+(v-z)**2<8**2)||
+  return ({x,z})=>!stock&&streetApproach(x,z)||stops.some(({spawn:[u,v]})=>(u-x)**2+(v-z)**2<8**2)||
     crossings.some(([u,v,w])=>(u-x)**2+(v-z)**2<(w*.5+5)**2)||
     paths.some(p=>p.some((b,i)=>i&&along(x,z,p[i-1],b)<6.4**2))
 }

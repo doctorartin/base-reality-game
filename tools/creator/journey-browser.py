@@ -182,7 +182,7 @@ def guided(s):
  s.main('/')
  resume(s,'downloaded')
  assert values(s)==old
- assert not s.at('#allDrafts').count()
+ assert s.at('#allDrafts').is_visible() and s.at('#allDrafts').count()==1
  assert download(s,'#downloadAgain')==data
  seen(s,'kit.resumed','kit.again')
  s.click('#closeSheet')

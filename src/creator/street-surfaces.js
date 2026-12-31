@@ -7,14 +7,14 @@ import {foliage} from '../malmo/lund.js'
 import {quad} from '../stockholm/geometry.js'
 import {streetBox} from './contract.js'
 
-function contact(site,pkg){
+function contact(site,pkg,sizePx=768){
   const [l,t,r,b]=site.bounds,x=(l+r)/2,z=(t+b)/2
-  const size=Math.max(r-l,b-t)+24,k=768/size
+  const size=Math.max(r-l,b-t)+24,k=sizePx/size
   const paper=document.createElement('canvas')
-  paper.width=paper.height=768
+  paper.width=paper.height=sizePx
   const c=paper.getContext('2d')
-  c.fillStyle='#fff';c.fillRect(0,0,768,768)
-  c.setTransform(k,0,0,k,384-x*k,384-z*k)
+  c.fillStyle='#fff';c.fillRect(0,0,sizePx,sizePx)
+  c.setTransform(k,0,0,k,sizePx/2-x*k,sizePx/2-z*k)
   function patch(ring,alpha,blur,dx=0,dz=0,holes=[]){
     c.beginPath()
     for(const [x,z] of ring)c.lineTo(x+dx,z+dz)
@@ -51,19 +51,40 @@ function contact(site,pkg){
   light.flipY=false;light.generateMipmaps=false;light.minFilter=T.LinearFilter
   return {light,size,x,z}
 }
-// V2 uses the exact city program. Only the AO footprint and sign sheet
-// belong to the draft. The texture atlases remain engine-owned.
+// Combined previews share the metre frame. Bake contacts for both sides
+// of each edge at the same scale. Only the pinned arrival owns this texture.
+// Keep one 1.5k map at most rather than adding a texture on every mount.
+function districtLighting(parts){
+  const houses=[],objects=[]
+  let l=Infinity,r=-Infinity,t=l,b=r
+  for(const {site,pkg} of parts){
+    const [[x,z],[u,v],[p,q]]=site.game
+    if(Math.abs(x+1-u)+Math.abs(z-v)+Math.abs(x-p)+Math.abs(z+1-q)>.001)return
+    const X=site.outline?.map(p=>p[0]),Z=site.outline?.map(p=>p[1])
+    const [a,c,d,e]=X?[Math.min(...X),Math.min(...Z),Math.max(...X),Math.max(...Z)]:site.bounds
+    l=Math.min(l,x+a);r=Math.max(r,x+d);t=Math.min(t,z+c);b=Math.max(b,z+e)
+    const world=([u,v])=>[x+u,z+v]
+    for(const h of pkg.street.houses)houses.push({...h,ring:h.ring.map(world),holes:h.holes?.map(loop=>loop.map(world))})
+    for(const o of pkg.objects)if(o.mesh.startsWith('br/'))objects.push({...o,x:x+o.x,z:z+o.z})
+  }
+  if(Math.max(r-l,b-t)>1080)return
+  return contact({bounds:[l,t,r,b]},{objects,street:{houses}},Math.min(1536,Math.max(768,Math.ceil(Math.max(r-l,b-t)*2))))
+}
+// Sign sheets belong to each street. The texture atlases remain engine-owned.
 export function cityMaterials(site,pkg,sky,atlases){
-  const local=contact(site,pkg)
+  if(atlases?.parts&&!('lighting' in atlases))atlases.lighting=districtLighting(atlases.parts)
+  const shared=atlases?.lighting
+  const local=shared?{...shared,x:shared.x-site.game[0][0],z:shared.z-site.game[0][1]}:contact(site,pkg)
   // Only private parts in this same preview borrow the two seeded atlases.
-  // The pinned arrival owns them. Signs and contact bakes remain per part.
+  // The pinned arrival owns them. Signs stay local. The fallback bake is local too.
   const owner=atlases&&!atlases.leaf
   if(atlases)local.atlases=atlases
   const mats=paint(sky,null,local)
   mats.leaf=atlases?(atlases.leaf??=foliage()):foliage()
   mats.ink.userData.sharedAtlas=true
   mats.dispose=()=>{
-    local.light.dispose();mats.label.map.dispose();mats.label.dispose();mats.glass.dispose()
+    if(!shared||owner)local.light.dispose()
+    mats.label.map.dispose();mats.label.dispose();mats.glass.dispose()
     if(owner){atlases.leaf.map.dispose();atlases.leaf.dispose();atlases.display.dispose()}
   }
   return mats

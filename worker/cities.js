@@ -101,12 +101,14 @@ async function cities({q,rows,uid,now},owner){
 }
 async function claim(ctx,action,index){
   const {request,raw,q,uid,now}=ctx
-  let city
-  try{({city}=await raw(request))}catch{return bad('Select a city.')}
+  let city,expected
+  try{({city,expires:expected}=await raw(request))}catch{return bad('Select a city.')}
   if(!index.has(city))return bad('Select a city on the world map.')
   if(originals.includes(city))return bad('This centre is already playable.',409)
   if(action==='release'){
-    const r=await q('DELETE FROM city_reservations WHERE city=? AND uid=? AND expires>?',city,uid,now).run()
+    if(expected!==undefined&&!Number.isSafeInteger(expected))return bad('Check the current reservation.')
+    const r=await q('DELETE FROM city_reservations WHERE city=? AND uid=? AND expires>? AND (? IS NULL OR expires=?)',
+      city,uid,now,expected??null,expected??null).run()
     return r.meta.changes?json({released:true}):bad('No current reservation of yours here.',409)
   }
   // An ordinary reserve is never a renewal. One conditional write covers both

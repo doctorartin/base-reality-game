@@ -1,10 +1,14 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V61 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V62 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V61 · Build and return
+## Production V62 · Connected Malmö
+
+Drive through the **Unbuilt area** between central Malmö and places such as Emporia and Övägen. Streets and buildings here use simplified map data. Coverage is regional. Where the game can verify a whole street and its frontages, **Build here** opens the same builder map at your location.
+
+Choose **Your drafts** to find a saved area in this browser, switch versions or remove a local draft. Deleting a local copy leaves published work intact.
 
 Open [Build](https://playbasereality.com/?create=area) from the minimap or the Play / Build switch. Pick an area, download its kit and give the ZIP to an assistant. Already have a finished `.br.json`? Upload it directly. The map shows where it belongs. Confirm the location to play privately.
 
@@ -151,6 +155,15 @@ Malmö C and Ebbas hus are built in. Neptunigatan joins the station at the origi
 Buildings with generated layouts use their own floor plans, lift stops and roof routes. Authored interiors preserve their own paths. See [entrances and game interiors](docs/creator-occupancy.md) for floor support, doors and interaction behavior.
 
 ## Malmö map data
+
+The Malmö travel index, reference drives, street proposals and regional kit maps use the ODbL 1.0 extracts below. These derivatives include `src/malmo/region-field.gz`, the `region-*.json` files, `trips.json` and `trip-fronts.json`. To verify the data against the pinned road and footprint extracts, use Python with Shapely 2 and run the following checks. Use `npm run test:connected` to test the bundled region without downloading extracts.
+
+```sh
+python3 tools/malmo/region.py roads.json --check
+python3 tools/malmo/reach.py roads.json --check
+python3 tools/malmo/trips.py roads.json --check
+python3 tools/malmo/trip-fronts.py roads.json foot.json --check
+```
 
 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The derived street, land, footprint and project polygon datasets are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Use the three files below in one directory and run `python tools/malmo-areas.py /path/to/data` with Shapely 2. The resulting gzip JSON files in src are bundled offline. Roads and footprints reflect the source snapshots and are incomplete, particularly outside central Malmö.
 - [roads.json](https://github.com/Mulmen65/vagvis/blob/2ddd4fbf1f0c57f374a4fac67f96b7330e9ec825/kallkod/underlag/osm/vagnat_1280_malmo.json) is a 2026-10-20 Overpass snapshot.

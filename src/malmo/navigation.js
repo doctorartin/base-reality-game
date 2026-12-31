@@ -2,6 +2,7 @@ import {mill,course} from './kvarnplan.js'
 import {descent} from './stair-profile.js'
 import {bounds,quad} from '../stockholm/geometry.js'
 import {inside,along,collider} from '../stockholm/streets.js'
+import {travelEdge} from './region-boundary.js'
 import {edge,es,xz} from './places.js'
 
 const {min,max,floor,abs,hypot}=Math
@@ -9,17 +10,37 @@ const cell=v=>floor(v/23)
 const key=(x,z)=>x+z*1024
 
 export function navigation(data){
-  const cells=new Map(),objects=[]
-  function insert(poly,low,high,type='mass',house=null){
+  const cells=new Map(),objects=[],overlays=new Set()
+  function mountPlace(test){
+    overlays.add(test)
+    return ()=>overlays.delete(test)
+  }
+  function insert(poly,low,high,type='mass',house=null,mounted=null){
     const [l,t,r,b]=bounds(poly[0])
     const item={l,t,r,b,poly,low,high,type,house,hit:collider(poly[0])}
-    objects.push(item)
+    if(!mounted)objects.push(item)
     for(let x=cell(l-4);x<=cell(r+4);x++)for(let y=cell(t-4);y<=cell(b+4);y++){
       const k=key(x,y)
       if(!cells.has(k))cells.set(k,[])
-      cells.get(k).push(item)
+      const list=cells.get(k)
+      list.push(item)
+      if(mounted)mounted.push([k,list,item])
     }
     return item
+  }
+  // The regional atlas owns no doors or prop identities. Add these solid
+  // walls only to local probes, never to the permanent authored object list.
+  function mountFootprints(outlines){
+    const mounted=[]
+    for(const [ring,h] of outlines)insert([ring],-.1,h,'outline',null,mounted)
+    return ()=>{
+      for(const [k,list,item] of mounted){
+        const i=list.indexOf(item)
+        if(i>=0)list.splice(i,1)
+        if(!list.length)cells.delete(k)
+      }
+      mounted.length=0
+    }
   }
   for(const h of data.houses)if(!h.old){
     if(h.id===422855){
@@ -31,13 +52,20 @@ export function navigation(data){
     insert(h.poly,floor-.06,h.h+h.rise*.5,'house',h)
     if(h.pass)for(const piece of h.pass.walls)insert(piece,h.base-.06,floor,'arcade',h)
   }
-  for(const p of data.ground.closed)insert(p,-6,.68,'bank')
+  const banks=data.ground.closed.map(p=>insert(p,-6,.68,'bank'))
+  function restoreLand(indices){
+    for(const i of indices)banks[i].surveyEdge=true
+  }
   function test(e,s,top=1.77,base=.07,radius=.29,ignore=null,original=false,lens=false){
+    if(!original&&overlays.size)for(const probe of overlays){
+      const hit=probe(e,s,top,base,radius,ignore)
+      if(hit)return hit
+    }
     const set=cells.get(key(cell(e),cell(s)))
     if(!set)return
     for(const item of set){
       const {l,t,r,b,low,high,house,poly,hit}=item
-      if(e<l-radius||s<t-radius||e>r+radius||s>b+radius||top<low||base>high||!original&&(house?.covered||item.prop?.covered||item.prop?.broken))continue
+      if(item.surveyEdge||e<l-radius||s<t-radius||e>r+radius||s>b+radius||top<low||base>high||!original&&(house?.covered||item.prop?.covered||item.prop?.broken))continue
       if(ignore&&(item.prop===ignore||!original&&(house===ignore||item.entryHouse===ignore)))continue
       if(!hit(e,s,radius,lens))continue
       let open=false
@@ -54,18 +82,18 @@ export function navigation(data){
     }
   }
   const solid=(x,z,top,bottom,r,ignore)=>!!test(...es(x,z),top,bottom,r,ignore)
-  const safe=(x,z,y=0,r=.29,ignore=null)=>{
+  const safe=(x,z,y=0,r=.29,ignore=null,travelling=false)=>{
     const level=descent(x,z)??y
-    return edge(x,z)>=r&&!solid(x,z,level+1.75,level+.12,r,ignore)
+    return (travelling?travelEdge:edge)(x,z)>=r&&!solid(x,z,level+1.75,level+.12,r,ignore)
   }
   const block=(x,z,w,d,a=0,h=1.35)=>insert([quad(x,z,w,d,a)],0,h,'fixture')
-  function car(m,x,z,c,s,ignore){
+  function car(m,x,z,c,s,ignore,travelling=false){
     const radius=m.kind?max(.31,m.width*.5):m.bike?.34:m.bus?1.18:.91
     const limit=max(0,(m.length||(m.bike?1.79:4.5))*.5-radius)
     const n=max(1,Math.ceil(limit/radius))
     for(let j=-n;j<=n;j++){
       const i=limit*j/n
-      if(descent(x+i*c,z-i*s)!=null||!safe(x+i*c,z-i*s,0,radius,ignore))return true
+      if(descent(x+i*c,z-i*s)!=null||!safe(x+i*c,z-i*s,0,radius,ignore,travelling))return true
       if(m.height>1.8&&solid(x+i*c,z-i*s,m.height,1.74,radius,ignore))return true
     }
     return false
@@ -109,5 +137,5 @@ export function navigation(data){
     return true
   }
   const fixtures=(e,s)=>cells.get(key(cell(e),cell(s)))||[]
-  return {fixtures,insert,test,solid,safe,car,block,sight,objects,protect,ground:descent}
+  return {restoreLand,mountPlace,fixtures,insert,mountFootprints,test,solid,safe,car,block,sight,objects,protect,ground:descent}
 }

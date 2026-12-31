@@ -9,6 +9,7 @@ import {local,mDist,overlaps} from './site.js'
 import {regionalReference} from './reference.js'
 import {bounds2,rectLoop,apart,signed,clipContours} from './contours.js'
 import {mergeSurvey,carveBackdrop} from './surround.js'
+import {quay,quayDepth} from './quay.js'
 import {streetLimits} from './contract.js'
 const {abs,min,max,sin,cos,hypot,atan2,round,PI}=Math
 
@@ -122,12 +123,32 @@ export function horizon(parent,mats,site,pkg,sun,surround,preview){
     const tile=A[base],color=urban?0xebe8e2:0xe0dcba,scale=urban?3.1:6.7
     // The below-grade substrate closes cracks at claim edges. Clip all
     // visible paint, walls and vegetation, even across a partial overlap.
+    const wet=p=>p.kind==='canal'||p.kind==='water'
+    const lower=!connected&&!!(quayDepth(site,pkg)||preview?.atlases.parts?.some(q=>quayDepth(q.site,q.pkg))||
+      urban&&items.some(wet))
     const ground=connected?rectLoop([-590,-590,590,0]):rectLoop([-590,-590,590,590])
-    // No substrate under native tunnels, canals or the sunken square.
-    for(const shape of connected?carveBackdrop({ring:ground},targets):[[ground]])
+    // Only the water is sunken. Preserve the land just beyond every
+    // other street and the original grade of native junctions.
+    const basins=[]
+    if(lower){
+      if(urban)for(const p of items.filter(wet))for(const [ring, ...holes] of carveBackdrop(p,masks))
+        basins.push({ring,box:bounds2(ring),holes})
+      const [x0,z0]=site.game[0]
+      for(const q of preview?.atlases.parts||[{site,pkg}])if(quayDepth(q.site,q.pkg)){
+        const [u,v]=q.site.game[0]
+        for(const patch of q.pkg.street.patches)if(patch.surface==='water'){
+          const ring=patch.ring.map(([x,z])=>[x+u-x0,z+v-z0])
+          basins.push({ring,box:bounds2(ring)})
+        }
+      }
+      b.surface([ground],-1.12,0x829eae,A.water,7)
+    }
+    const baseLand=connected?carveBackdrop({ring:ground},targets):lower?carveBackdrop({ring:ground},basins):[[ground]]
+    if(lower)for(const basin of basins)for(const h of basin.holes||[])baseLand.push([h])
+    for(const shape of baseLand)
       b.surface(shape,-.11,regional?.shore?0x829eae:color,regional?.shore?A.water:tile,regional?.shore?7:scale)
     if(regional?.shore)for(const ring of regional.shore){
-      const parts=carveBackdrop({ring},masks)
+      const parts=carveBackdrop({ring},lower?masks.concat(basins):masks)
       for(const poly of parts)b.surface(poly,-.082,color,tile,scale)
     }
     const logs=[],rendered=[]
@@ -151,7 +172,9 @@ export function horizon(parent,mats,site,pkg,sun,surround,preview){
             const street=p.kind==='street',wet=p.kind==='water'||p.kind==='canal',square=p.kind==='square'
             const finish=street?A[p.finish||'road']:wet?A.water:square?A.stone:A.lawn
             const tint=wet?0x7192a6:street?(finish===A.road?0xe4e1dd:0xe9e6dc):square?0xe2e1d7:p.kind==='field'?0xd1c698:0xc8d299
-            patch.surface(poly,wet?-.048:street?-.034:portalHeight(p),tint,finish,wet?5:street?(finish===A.road?3.3:finish===A.brick?2.4:2.38):6.7)
+            const sunken=lower&&wet&&urban
+            if(sunken&&detail)for(const loop of poly)quay(patch,loop,.97,site,true)
+            patch.surface(poly,sunken?-.97:wet?-.048:street?-.034:portalHeight(p),tint,finish,wet?5:street?(finish===A.road?3.3:finish===A.brick?2.4:2.38):6.7)
           }
         }
         if(detail)streetSides(patch,p,masks)

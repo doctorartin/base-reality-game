@@ -293,6 +293,14 @@ def ownerExercise(browser,folder):
   s.at('#traceYes').wait_for(timeout=16000)
   assert 'Record my builder test?' in s.at('#traceInvite').inner_text() and not w.posts
   s.shot('builder-test-consent',False)
+  for width,height in [(412,430),(800,360),(412,840)]:
+   s.p.set_viewport_size(dict(width=width,height=height))
+   for name in ['traceYes','traceNo']:
+    assert s.at('#'+name).evaluate('''b=>{
+      const r=b.getBoundingClientRect()
+      return r.height>=44&&r.top>0&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth&&
+        b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+    }'''),(name,width,height,s.at('#'+name).bounding_box())
   if '--decline' in sys.argv:
    s.click('#traceNo')
    s.click('#help')

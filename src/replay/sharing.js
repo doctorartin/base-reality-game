@@ -121,7 +121,7 @@ export function connectReplay({track,run,headers,query,testing,testingOnly=false
     const entries=book()
     if(toggle){
       toggle.setAttribute('aria-pressed',String(enabled()))
-      toggle.disabled=blocked||excluded()||!!noTracking()||!available||closed
+      toggle.disabled=!release||blocked||excluded()||!!noTracking()||!available||closed
       toggle.textContent=enabled()?'Stop and delete replays':closed?'Replay off for this visit':'Allow replay for 30 min'
     }
     if(erase)erase.hidden=!entries.length||enabled()
@@ -131,7 +131,7 @@ export function connectReplay({track,run,headers,query,testing,testingOnly=false
       status.textContent=message
       status.hidden=false
       clearTimeout(flash)
-      flash=setTimeout(()=>{status.hidden=true},5500)
+      if(/^(Recording|Replay off\.|Replay ended)/.test(message))flash=setTimeout(()=>{status.hidden=true},6500)
     }
     if(blocked&&entries.length&&el('testStatus')){
       // Owner preference never prevents the removal of previously shared
@@ -155,7 +155,7 @@ export function connectReplay({track,run,headers,query,testing,testingOnly=false
     }
     old.stop()
     if(reason==='limits')display('Replay limit reached. Play continues.')
-    else if(reason==='unavailable')display('Replay paused. This page can’t share more data.')
+    else if(reason==='unavailable')display(review?'Test stopped. No more data can be saved. Check Help before uploading.':'Replay paused. This page can’t share more data.')
     else if(reason==='expired')display('Replay ended after 30 minutes.')
   }
   async function erasePending(){
@@ -215,12 +215,19 @@ export function connectReplay({track,run,headers,query,testing,testingOnly=false
         if(!allowedUntil)control(headers,'delete',receipt).catch(()=>{})
         return
       }
-      if(value.excluded||status===403||status===400||status===429||status===503)return halt('unavailable')
+      if(value.excluded||[400,401,403,429,503].includes(status)){
+        halt('unavailable')
+        if(review)display(value.excluded?'Replay off. Browser privacy settings prevent recording.':
+          status===401||status===403?'Test off. Reopen the test link while signed in as owner.':
+          status===429||status===503?'Test off. Recording service unavailable. Try later.':
+          'Test off. Reload the current game and try again.')
+        return
+      }
       if(status===409)return
       if(!value.ok||!release||value.release!==release)return halt('unavailable')
       grant=value.release
-      display(review?'Recording builder test · Excluded from campaigns':'Sharing this tab’s game replay. It ends within 30 minutes.')
-      session.flush(false,false)
+      display(review?'Checking that the server can save your test…':'Sharing this tab’s game replay. It ends within 30 minutes.')
+      session.flush(false,!!review)
     }catch{}finally{grantInFlight=false}
   }
   function start(expiry){
@@ -245,7 +252,9 @@ export function connectReplay({track,run,headers,query,testing,testingOnly=false
           'X-BR-Key':receipt.key,'X-BR-Run':run,'X-BR-Part':String(part),'X-BR-Release':grant,
           ...(raw?{'X-BR-Flush':'1'}:{})},body)
         if(value.excluded||[400,403,413,429,503].includes(status))return 'stop'
-        return value.ok&&value.part===part
+        const acknowledged=value.ok&&value.part===part
+        if(acknowledged&&review&&part===1&&enabled())display('Recording builder test · Excluded from campaigns')
+        return acknowledged
       }
     })
     const draft=query.has('draft')||query.has('build')
@@ -327,7 +336,7 @@ export function connectReplay({track,run,headers,query,testing,testingOnly=false
   }
   if(track)track.replay={enabled,event}
   if(get(receipts))save(book())
-  display(noTracking()?'Sharing is disabled by this browser’s privacy setting.':
+  display(review&&!release?'Test off. Reload to check the game version.':noTracking()?'Sharing is disabled by this browser’s privacy setting.':
     !available?'This browser cannot share replays.':'')
   if(!blocked&&(!review||link)&&until())start(until())
   if(book().some(r=>r.pending))erasePending()

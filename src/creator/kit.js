@@ -16,11 +16,12 @@ import {regionalReference,extractReference,focusSurvey,roundMetric} from './refe
 import {vectorExtract} from './extract.js'
 import {reviewViews} from './survey.js'
 import {evidence,evidenceCounts} from './evidence.js'
+import {directionsForWorld} from './region-guide.js'
 import {storeZip} from '../world-kits.js'
 const offline = [
- "import {readFileSync as file,writeFileSync as save} from 'node:fs'",
+ "import {readFileSync as file,writeFileSync as save,existsSync as exists} from 'node:fs'",
  "import {isDeepStrictEqual as same} from 'node:util'",
- "import {checkPackage,panelDiagnostics,buildingSchedule} from './contract.mjs'",
+ "import {checkPackage,panelDiagnostics,buildingSchedule,reviewStreet} from './contract.mjs'",
  "import {createHash} from 'node:crypto'",
  "const read=p=>JSON.parse(file(p,'utf8'))",
  "const name=process.argv[2]||'work.json'",
@@ -40,6 +41,9 @@ const offline = [
  "save('place.br.json',output)",
  "checkPackage(read('place.br.json'),site,false)",
  "if(res.package.street?.version===3){",
+ "  const review=reviewStreet(res,site,exists('map.json')&&!process.argv[3]?read('map.json'):{})",
+ "  save('street.review.json',JSON.stringify(review,null,2))",
+ "  for(const t of review.tasks)console.warn('Review',t.code,t.action)",
  "  const buildings=res.package.street.houses.map(buildingSchedule)",
  "  save('buildings.review.json',JSON.stringify(buildings,null,2))",
  "  console.info('Check',buildings.length,'wings in buildings.review.json. Return only the finished .br.json.')",
@@ -224,10 +228,10 @@ export function makeKit(options){
 }
 // City workspaces share a single copy of the exact offline engine, assets,
 // checker and examples. Geometry, surveys and build records stay per site.
-export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,original,edit,scope,onFormat},chunkOnly=false){
+export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,original,edit,scope,onFormat,world},chunkOnly=false){
   if(original&&edit)site={...site,update:{id:edit.id,revision:edit.rev}}
   const point=map.room?.mark||site.mark,[lon,lat]=point,output={},audit=evidence(site,map)
-  const references={coordinates:pp(point),
+  const references={coordinates:pp(point),...(map.streetArea?{streetArea:true}:{}),
     summary:audit.source+' · '+evidenceCounts(audit)+'. No verified aerial or street-level views or measured heights supplied.'+
       (audit.heights.renderHints?' '+audit.heights.renderHints+' estimated rendering heights.':''),
     approachWarning:audit.approachWarning,densityWarning:audit.densityWarning,
@@ -281,7 +285,12 @@ export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,orig
   if(!map.room)references.review=reviewViews(site,map,work,coverage)
   if(checked.arrival)references.approach=checked.arrival
   const put=(name,data,pretty=false)=>{output[name]=typeof data==='string'?data:JSON.stringify(data,null,pretty?2:undefined)}
-  put('START.md',directions(site,engine,deadline,name,references,!!original,work))
+  if(world&&!map.room){
+    map={...map,world:world.reference}
+    references.world=world.reference
+    if(!chunkOnly)Object.assign(output,world.files)
+  }
+  put('START.md',directions(site,engine,deadline,name,references,!!original,work)+(references.world?'\n\n## Connected streets\n\n'+directionsForWorld+'\n':''))
   put('FORMAT.md',formatGuide(site,work))
   put('TESTING.md',testGuide)
   if(work.street?.version===3){

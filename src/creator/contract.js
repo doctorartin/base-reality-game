@@ -443,6 +443,9 @@ export const livingAssets={
 // Prior versions keep their exact prop identities, costs and verbs. The
 // active kinds below bind to propPlay, including contextual availability.
 export const cityProps={
+  'br/shelter@1':[4.24,1.12,3.38,1450,95,'Sit'],
+  'br/umbrella@1':[.54,.54,2.77,248,20,'Fold umbrella'],
+  'br/fence@1':[2.6,.18,1.08,390,32,'Clean','Tag'],
   'br/bench@2':[2,.55,.95,240,11,'Sit','Break bench'],
   'br/lamp@2':[.23,.23,5.1,300,12,'Swing','Slam'],
   'br/tree@2':[.48,.48,7.1,1800,42,'Pick fruit','Take branch'],
@@ -461,7 +464,8 @@ export function capabilities(format){
   const catalog=format===currentFormat?installed:format===districtFormat?districts:streetAssets
   return Object.fromEntries(Object.entries(catalog).map(([id,[width,depth,height,triangles,parts,primary,alternate]])=>[id,{
     size:[width,depth,height],triangles,parts,mode:primary?'native':'scenery',primary:primary||null,alternate:alternate||null,
-    clearance:primary==='Swing'?'Keep a 1 m circle clear for a full turn.':id==='br/bench@2'?'Keep the front (+Z before rotation) clear for sitting.':null,
+    clearance:primary==='Swing'?'Keep a 1 m circle clear for a full turn.':id==='br/umbrella@1'?'Leave 1.24 m of clear canopy space around the pole.':
+      id==='br/shelter@1'?'Align +Z to the pavement. Leave a clear approach to the bench and room for the overhanging canopy.':id==='br/bench@2'?'Keep the front (+Z before rotation) clear for sitting.':null,
     condition:alternate==='Slam'?'Alternate only with an eligible bystander nearby.':id==='br/walker@1'?'Native context and player state determine actions.':id==='br/directory@1'?'Requires door:[building ID, entrance index]. Places a local marker or walking line to the doorway. Use again to cancel.':null
   }]))
 }
@@ -977,8 +981,19 @@ function actionSpace(site,o,a,box,active){
   const [l,t,r,d]=site.bounds,angle=o.turn*Math.PI/180
   const clear=(x,z,e)=>x>=l+e&&z>=t+e&&x<=r-e&&z<=d-e&&
     box.every(b=>b===a||!on(b,x,z,e))&&site.reserve.every(b=>!on(rect(b),x,z,e))
-  if(o.mesh==='br/bench@2'){
-    const x=o.x+Math.sin(angle)*.89,z=o.z+Math.cos(angle)*.89
+  if(o.mesh==='br/umbrella@1'){
+    check(clear(o.x,o.z,1.24)&&(!site.outline||edgeDistance(site.outline,o.x,o.z)>1.24),
+      o.id+' needs 1.24 m of clear space around the canopy.')
+  }
+  if(o.mesh==='br/shelter@1'){
+    for(const k of [-2.16,0,2.16]){
+      const x=o.x+k*Math.cos(angle)+Math.sin(angle)*.95,z=o.z-k*Math.sin(angle)+Math.cos(angle)*.95
+      check(clear(x,z,.13)&&(!site.outline||edgeDistance(site.outline,x,z)>.13),o.id+' needs space in front of the shelter.')
+    }
+  }
+  if(o.mesh==='br/bench@2'||o.mesh==='br/shelter@1'){
+    const reach=o.mesh==='br/shelter@1'?1.21:.89
+    const x=o.x+Math.sin(angle)*reach,z=o.z+Math.cos(angle)*reach
     check(clear(x,z,.41),o.id+' needs a clear seat front at ['+round(x)+', '+round(z)+'].')
     active.push({id:o.id+' seat front',x,z,door:true,probe:true})
   }
@@ -1492,3 +1507,6 @@ function inspect(pkg,site,allowRepair,trial,inspectEdge){
 // The offline city assembler and the live server share the exact same gates.
 import {validateCityParts} from './city-safety.js'
 export const checkCityParts=(sites,parts,seams,partial=false,scale)=>validateCityParts(checkPackage,sites,parts,seams,partial,scale)
+
+// Offline quality reports never grant publication or change map geometry.
+export {reviewStreet,reviewSeams} from './quality.js'

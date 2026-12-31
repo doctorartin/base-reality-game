@@ -1,6 +1,34 @@
 // Isolated draft.invalid only. A capture changes neither the player's
 // simulation nor the next play camera. Never read a pose from an upload.
 import {roofSet,exposedEdges} from './contract.js'
+// Inventory on request in the offline viewer. Count each allocation only
+// once. Resident resources can be shared or off-camera, so keep these
+// separate from draw submissions, simulation time and phone benchmarks.
+export function sceneInventory(scene,renderer){
+  const buffers=new Set(),textures=new Set(),materials=new Set(),geometries=new Set()
+  const texture=t=>{if(t?.isTexture)textures.add(t)}
+  scene.traverseVisible(o=>{
+    if(!o.isMesh)return
+    if(o.geometry&&!geometries.has(o.geometry)){
+      geometries.add(o.geometry)
+      for(const a of [o.geometry.index,...Object.values(o.geometry.attributes)]){
+        const buffer=a?.array?.buffer
+        if(buffer)buffers.add(buffer)
+      }
+    }
+    for(const m of Array.isArray(o.material)?o.material:[o.material]){
+      if(!m||materials.has(m))continue
+      materials.add(m)
+      for(const v of Object.values(m))texture(v)
+      if(m.uniforms)for(const {value} of Object.values(m.uniforms))texture(value)
+    }
+  })
+  const gl=renderer.getContext()
+  return {buffer:[gl.drawingBufferWidth,gl.drawingBufferHeight],
+    geometryCount:geometries.size,materialCount:materials.size,textureCount:textures.size,
+    geometryBytes:[...buffers].reduce((s,b)=>s+b.byteLength,0),
+    baseTexels:[...textures].reduce((s,m)=>s+(m.image?.width||0)*(m.image?.height||0),0)}
+}
 export function draftViews(asset,{player,camera,renderer,drawPeople,outside,room,inside,play}){
   if(!asset?.place?.draft)throw Error('No validated private draft mounted.')
   const {site,world,angle}=asset,[l,t,r,b]=site.bounds
@@ -53,7 +81,7 @@ export function draftViews(asset,{player,camera,renderer,drawPeople,outside,room
       const gl=renderer.info.render
       return {file:key,point,eye:y,fov:cam.fov,transform:cam.matrixWorld.elements,diagram:top,
         visible:!inside&&!top?asset.street?.bearings?.(u,v,h,2*Math.atan(Math.tan(Math.PI*65/360)*cam.aspect)):undefined,
-        calls:gl.calls,triangles:gl.triangles,image:renderer.domElement.toDataURL('image/jpeg',.95)}
+        calls:gl.calls,triangles:gl.triangles,inventory:sceneInventory(scene,renderer),image:renderer.domElement.toDataURL('image/jpeg',.95)}
     }finally{
       if(skyPos)sky.position.copy(skyPos)
       if(skyScale)sky.scale.copy(skyScale)

@@ -182,12 +182,17 @@ export function playPlan({pkg,site,box,entries,active,walkers,auto=true}){
         if(!add({id:'auto-'+type,kind,x:round(x),z:round(z),turn:round(a*180/PI),auto:true},type))break
       }
     }
-    if(!out.vehicles.some(o=>!watercraft(o.kind))&&!pkg.objects.some(o=>o.mesh==='br/car@1')){
-      for(const [x,z,u,v,w] of street.lanes.slice(0,5)){
+    const roadChoices=street.lanes.map((lane,i)=>({lane,i})).filter(({lane:[x,z,u,v,w],i})=>
+      laneFinish(pkg,i)==='road'&&w>=6.8&&hypot(u-x,v-z)>=33).sort((a,b)=>b.lane[4]-a.lane[4])
+    const hasLand=out.vehicles.some(o=>!watercraft(o.kind))
+    const shouldPark=street.version===3&&roadChoices.length&&!out.vehicles.some(o=>!watercraft(o.kind)&&vehicleSizes[o.kind][0]>=3)
+    if((!hasLand||shouldPark)&&out.vehicles.length<playLimits.vehicles&&!pkg.objects.some(o=>o.mesh==='br/car@1')){
+      const lanes=shouldPark?roadChoices.slice(0,6).map(a=>a.lane):street.lanes.slice(0,5)
+      for(const [x,z,u,v,w] of lanes){
         const d=hypot(u-x,v-z)
         if(d<15)continue
         const turn=round(atan2(z-v,u-x)*180/PI),a=turn*PI/180
-        const kind=w>6.8&&d>36?['compact','estate','ev','petrol','van','sport'][seed%6]:['scooter','bicycle','motorcycle'][seed%3]
+        const kind=shouldPark||w>6.8&&d>36?['compact','estate','ev','petrol','van','sport'][seed%6]:['scooter','bicycle','motorcycle'][seed%3]
         const side=w*.5-vehicleSizes[kind][1]*.5-.36
         for(const at of [.82,.2,.65])if(!add({id:'auto-vehicle',kind,turn,x:round(x+(u-x)*at+sin(a)*side),
           z:round(z+(v-z)*at+cos(a)*side),auto:true},'vehicles'))break

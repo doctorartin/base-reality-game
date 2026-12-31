@@ -419,6 +419,11 @@ def review(practice=False):
                 result['resolution']=shots.get('viewport')
                 result['startupSeconds']=shots.get('loadSeconds')
                 result['peakReportedTriangles']=max(r['triangles'] for r in shots['captures'])
+                result['peakReportedCalls']=max(r.get('calls',0) for r in shots['captures'])
+                resources=[r['inventory'] for r in shots['captures'] if 'inventory' in r]
+                if resources:
+                    result['peakResident']={k:max(r[k] for r in resources) for k in ('geometryCount','materialCount','textureCount','geometryBytes','baseTexels')}
+                    result['drawingBuffers']=[list(p) for p in sorted({tuple(r['buffer']) for r in resources})]
                 result['context']=shots.get('geometry',{}).get('context',{}).get('rendered','not inspected')
             run,reason=evidence_file(target/'inputs.json',sha,m['basis'],['after-input'])
             if run is None:

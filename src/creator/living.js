@@ -3,10 +3,12 @@
 import {captureBalconies} from '../rooms/balconies.js'
 import * as T from 'three'
 import {entry} from '../entrances.js'
+import {localWalkers,finishStreet} from './streetscape.js'
 import {actor} from '../people.js'
 import {A} from '../malmo/materials.js'
 import {prepareHouses,paintHouse} from '../malmo/facades.js'
 import {elevation} from '../malmo/detail.js'
+import {stopFurniture} from '../malmo/hallplats.js'
 import {streetDoor} from '../malmo/addresses.js'
 import {landing} from '../malmo/roofs.js'
 import {stream} from '../malmo/streetcraft.js'
@@ -38,15 +40,19 @@ function glassDoor(f,w,h){
       f.panel(.96+sign*(.09+(w*.5-.18)*i/6),1.45,.08,.046,0xf8f2d6,.10)
   }
 }
-export function frontages(b,site,pkg,group,world){
+export function frontages(...args){return finishStreet(frontageSteps(...args))}
+export function* frontageSteps(b,site,pkg,group,world){
   const mats=b.materials,homes=pkg.street.houses,houses=homes.map(districtHouse)
   prepareHouses({houses},mats)
   for(const {fascia:f} of homes)if(f)mats.letter(f.text,f.back,f.ink,f.width/f.size,'bold',39)
+  if(pkg.objects?.some(o=>o.mesh==='br/shelter@1'))
+    stopFurniture(new Batch(mats),{x:0,z:0,a:0,L:3.8,name:'BUS',letter:'B'})
   mats.letters.lock()
   const doors=[],here=(x,z)=>local(site.game,[x,z])
   const scene={group,mats,here,world}
   const access=pkg.street.version===3?routes(b,site,pkg.street,world,group.rotation.y):null
   for(const [i,q] of houses.entries()){
+    yield
     const home=homes[i]
     captureBalconies(b,home,group,group,world)
     if(home.tint)q.appearance.wall=parseInt(home.tint.slice(1),16)
@@ -93,12 +99,13 @@ export function fountain(b,x,z){
   b.post(x,.456,z,.28,.137,0x504f45,12,.094)
   for(let i=0;i<8;i++)stream(b,x,z,i*PI/4,.72,.46,.68,1.24,.025,10)
 }
-export function installWalkers(asset,outside){
+export function installWalkers(asset,outside,defer=false){
   const people=[]
-  for(const o of asset.pkg.objects)if(o.mesh==='br/walker@1'){
+  const pending=[...asset.pkg.objects.filter(q=>q.mesh==='br/walker@1'),...localWalkers(asset)]
+  function add(o){
     const [x,z]=asset.world(o.x,o.z)
     const p=actor(outside.scene,o.outfit??[9,2,7,10][people.length],x,z,asset.angle+o.turn*PI/180)
-    p.additional=true;p.placeActor=asset
+    p.additional=true;p.placeActor=asset;p.ambient=!!o.ambient
     p.streetClear=(u,v)=>asset.roomStep?.(u,v,p.x,p.z)??(asset.clear(u,v)===true)
     if(o.to){
       const [u,v]=asset.world(...o.to)
@@ -106,6 +113,21 @@ export function installWalkers(asset,outside){
     }
     people.push(p);outside.people.push(p)
   }
+  if(defer&&pending.length)asset.nextWalker=p=>{
+    // Keep registered actors and their state on this asset. Don't
+    // assemble every distant rig in the frame that mounts the street.
+    const [u,v]=asset.here(p.x,p.z)
+    let nearest=Infinity,index=0
+    for(const [i,o] of pending.entries()){
+      const d=Math.hypot(u-o.x,v-o.z)
+      if(d<nearest){nearest=d;index=i}
+    }
+    if(nearest>100)return false
+    add(pending.splice(index,1)[0])
+    if(!pending.length)asset.nextWalker=null
+    return true
+  }
+  else for(const o of pending)add(o)
   return people
 }
 // Indexed architectural detail. Expand one bounded triangle list into
