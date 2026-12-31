@@ -3,6 +3,8 @@ import {portable} from './portable.mjs'
 // no requests to a hosted site, no changes to any shared project.
 import {readFileSync as file,existsSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
+import {Worker as CheckThread} from 'node:worker_threads'
+import {once} from 'node:events'
 import {execFileSync} from 'node:child_process'
 import assert from 'node:assert/strict'
 import {setup} from './env.mjs'
@@ -21,14 +23,17 @@ const pilotTag='0011_pilot_frames'
 assert.equal(actual.entries.some(e=>e.tag===pilotTag),phoneTest)
 if(phoneTest){
   assert.equal(actual.entries[4]?.tag,'0004_drive_trials')
-  assert.equal(actual.entries.at(-1)?.tag,pilotTag)
+  assert.equal(actual.entries[11]?.tag,pilotTag)
+  assert.equal(actual.entries[12]?.tag,'0012_guest_areas')
   assert.deepEqual(file('dist/drizzle/'+pilotTag+'.sql'),file('tools/drive-lab/'+pilotTag+'.sql'))
 }
 
 // npm run test:creator:preview -- path/to/guest.tar checks the immutable
 // artifact too. Sites reads the root journal, never the copy under dist/.
 if(process.argv[2]){
-  const fromTar=entry=>execFileSync('tar',['-xOf',process.argv[2],entry],{maxBuffer:32000000})
+  // Bound each extraction by the checked local file, including the
+  // Worker that now carries the compressed regional street catalogue.
+  const fromTar=(entry,maxBuffer=1024*1024)=>execFileSync('tar',['-xOf',process.argv[2],entry],{maxBuffer})
   const config=JSON.parse(fromTar('.openai/hosting.json'))
   assert.equal(config.d1,'DB')
   assert.deepEqual(config,JSON.parse(fromTar('dist/.openai/hosting.json')))
@@ -37,7 +42,10 @@ if(process.argv[2]){
     expected.entries.splice(4,0,{idx:4,version:'6',when:1798333200001,tag:'0004_drive_trials',breakpoints:true})
     expected.entries.forEach((e,i)=>e.idx=i)
   }
-  if(phoneTest)expected.entries.push({idx:11,version:'6',when:1798711200000,tag:pilotTag,breakpoints:true})
+  if(phoneTest){
+    expected.entries.splice(11,0,{idx:11,version:'6',when:1798711200000,tag:pilotTag,breakpoints:true})
+    expected.entries.forEach((e,i)=>e.idx=i)
+  }
   for(const prefix of ['','dist/']){
     assert.deepEqual(JSON.parse(fromTar(prefix+journal)),expected)
     for(const {tag} of expected.entries){
@@ -45,16 +53,26 @@ if(process.argv[2]){
       assert.deepEqual(fromTar(prefix+path),file(['0004_drive_trials',pilotTag].includes(tag)?'tools/drive-lab/'+tag+'.sql':path))
     }
   }
-  for(const path of ['dist/server/index.js','dist/index.html','dist/game.js','dist/style.css','dist/admin.html','dist/admin.js','dist/admin-insights.js','dist/admin.css'])
-    assert(fromTar(path).equals(file(path)),'Changed artifact '+path)
+  for(const path of ['dist/server/index.js','dist/index.html','dist/game.js','dist/check-street.js','dist/style.css','dist/admin.html','dist/admin.js','dist/admin-insights.js','dist/admin.css']){
+    const expected=file(path)
+    assert(fromTar(path,expected.length+1).equals(expected),'Changed artifact '+path)
+  }
   console.log('PASS hosted archive includes root migration journal, SQL, binding and identical Worker and client')
 }
 const schema=new DatabaseSync(':memory:')
 for(const {tag} of actual.entries){
+  if(tag==='0012_guest_areas'){
+    schema.exec(`INSERT INTO creator_versions (id,rev,uid,created,category,meta,body)
+      VALUES('older',1,'signed-test',1,'area','{}','{"existing":true}')`)
+    assert.equal(schema.prepare('SELECT seq FROM map_revision').get().seq,1)
+  }
   const sql=file('dist/drizzle/'+tag+'.sql','utf8')
   for(const stmt of sql.split('--> statement-breakpoint'))if(stmt.trim())schema.prepare(stmt).run()
 }
-assert.equal(schema.prepare('SELECT count(*) n FROM creator_current').get().n,0)
+assert.equal(schema.prepare('SELECT count(*) n FROM creator_current').get().n,1)
+assert.equal(schema.prepare('SELECT body FROM playable_versions WHERE uid=?').get('signed-test').body,'{"existing":true}')
+assert.equal(schema.prepare('SELECT seq FROM map_revision').get().seq,1)
+console.log('PASS guest migration preserves existing signed edition and does not advance its revision')
 assert.equal(!!schema.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='pilot_frames'").get(),phoneTest)
 schema.close()
 const {db,env,atlas,req}=setup({asyncRun:true})
@@ -70,7 +88,7 @@ try{
   const failure=await cold('catalog')
   assert.equal(failure.status,503)
   assert.equal((await failure.json()).error,'Service unavailable. Try again.')
-  assert(logs.some(line=>line.includes('/api/creator/catalog')&&line.includes('no such table: creator_current')))
+  assert(logs.some(line=>line.includes('/api/creator/catalog')&&line.includes('no such table: map_revision')))
 }finally{console.error=priorError;guest.close()}
 console.log('PASS reproduced catalog 503 without migrations, independent of registry and tiles')
 const kitCore=await (await worker.fetch(req('creator/core'),env)).json()
@@ -187,6 +205,32 @@ assert.equal(study.package.street.version,1)
 assert.deepEqual(study.package.selection,{kind:'area',lat:55.5602497,lon:12.9229224,size:60})
 assert(!listings.places.some(p=>p.id===study.place.id))
 assert.equal(checkPackage(study.package,siteFor(atlas,study.package.selection),false).stats.actions,3)
+{
+  const release=kitCore.basis.source.slice(0,12)
+  const response=await page('check-street.js?v='+release)
+  assert.equal(response.status,200)
+  assert.match(response.headers.get('content-type'),/javascript/)
+  assert.equal(await response.text(),file('dist/check-street.js','utf8'))
+  // Emulate only the Browser Worker transport. Run the exact built file.
+  const test=new CheckThread(`
+    const {parentPort}=require('node:worker_threads')
+    globalThis.self={postMessage:event=>parentPort.postMessage(event)}
+    parentPort.on('message',data=>self.onmessage({data}))
+    import(${JSON.stringify(new URL('../../dist/check-street.js',import.meta.url).href)})
+      .then(()=>parentPort.postMessage('ready'))
+  `,{eval:true})
+  const run=async(body,v=release)=>{
+    test.postMessage({id:3,release:v,body,site:siteFor(atlas,study.package.selection)})
+    return (await once(test,'message'))[0]
+  }
+  try{
+    assert.equal((await once(test,'message'))[0],'ready')
+    assert.deepEqual(await run(study.package,'another-game'),{id:3,stale:true})
+    assert.deepEqual(await run({...study.package,pin:'stale'}),{id:3,invalid:true})
+    assert.deepEqual((await run(study.package)).checked,checkPackage(study.package,siteFor(atlas,study.package.selection),false))
+    console.log('PASS lazily served validator, wrong release, stale pin and matching local checks')
+  }finally{await test.terminate()}
+}
 const unsupported=structuredClone(study.package)
 unsupported.street.houses[0].url='https://example.invalid/image.png'
 assert.equal((await issue(req('creator/publish','builder',{package:unsupported}))).status,400)

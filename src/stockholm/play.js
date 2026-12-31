@@ -65,14 +65,19 @@ export async function districtPlay(outside,camera,vehicle,map){
   function safe(x,z,y){
     return city.nav.clear(x-S,z-S,y)&&!(Math.abs(y)<1&&city.tram?.blocks(x-S,z-S,.33))
   }
+  function terrain(x,z,y){
+    return safe(x,z,y)&&Math.abs(ground(x,z,y)-y)<=.05
+  }
+  function free(x,z,y){
+    return !apron.some(b=>!b.broken&&Math.abs((b.floor||0)-y)<.74&&Math.abs(x-b.x)<b.w*.5+.4&&Math.abs(z-b.z)<b.d*.5+.4)&&
+      !people.some(p=>Math.abs((p.level||0)-y)<.82&&Math.hypot(p.x-x,p.z-z)<.88)
+  }
   function landing(stop){
     // If a vehicle has been left at the pin, use the nearest open same-
     // level point. Never send the player through a floor or into the quay.
-    for(let i=0;i<6;i++)for(let j=0;j<(i?12:1);j++){
+    for(let i=0;i<(stop.exact?1:6);i++)for(let j=0;j<(i?12:1);j++){
       const a=j*Math.PI/6,x=stop.spawn[0]+Math.cos(a)*i*.82,z=stop.spawn[1]+Math.sin(a)*i*.82
-      if(!safe(x,z,stop.y)||Math.abs(ground(x,z,stop.y)-stop.y)>.05)continue
-      if(apron.some(b=>Math.abs((b.floor||0)-stop.y)<.74&&Math.abs(x-b.x)<b.w*.5+.4&&Math.abs(z-b.z)<b.d*.5+.4))continue
-      if(people.some(p=>Math.abs((p.level||0)-stop.y)<.82&&Math.hypot(p.x-x,p.z-z)<.88))continue
+      if(!terrain(x,z,stop.y)||!free(x,z,stop.y))continue
       return {x,z,level:stop.y,angle:stop.yaw+Math.PI,pace:0,dive:0,swimming:false}
     }
     return null
@@ -86,5 +91,5 @@ export async function districtPlay(outside,camera,vehicle,map){
     }
     return true
   }
-  return {city,life,select,update,landing,safe,sight,apron}
+  return {city,life,select,update,landing,terrain,free,safe,sight,apron}
 }

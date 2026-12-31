@@ -889,6 +889,19 @@ header #globe{position:relative;margin-left:auto;overflow:visible;padding:0;widt
 header #globe .mapLabel{position:absolute;bottom:-2px;right:-2px;display:grid;place-items:center;
  width:29px;height:29px;border:2px solid #132635;background:#96f4d8;color:#112e38;
  box-shadow:0 2px 4px #10242c4a;border-radius:50%}
+/* Anonymous bearing to a built edge. This is part of the one map button. */
+#builtCue,#builtCue>span:first-child{position:absolute;inset:-4px;pointer-events:none}
+#builtCue>span:first-child{inset:0;transform-origin:center;z-index:1}
+header #builtCue svg{position:absolute;left:50%;top:-8px;transform:translateX(-50%);width:18px;height:11px;
+ fill:#8affd5;stroke:#0c292a;stroke-width:3;paint-order:stroke fill;stroke-linejoin:round;filter:drop-shadow(0 1px 1px #fff)}
+#builtCue>span:last-child{position:absolute;left:50%;top:50%;width:max-content;padding:0 6px;border-radius:20px;
+ border:1px solid #a6ffdf;background:#063d36;color:white;box-shadow:0 1px 4px #06212266;
+ font:750 12px/17px system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.25px;white-space:nowrap}
+#builtCue.small>span:last-child{padding:0 4px;line-height:16px}
+#globe #builtCue.small:not([hidden])~.mapLabel{width:23px;height:23px}
+#globe #builtCue.small:not([hidden])~.mapLabel svg{width:14px;height:14px}
+#globe #builtCue.topMap:not([hidden])~.mapLabel{top:-2px;bottom:auto}
+#builtCue.overNorth:not([hidden])+b{visibility:hidden}
 header #globe .mapLabel svg{width:16px;height:16px;stroke-width:2.1}
 @media(hover:hover){header #globe:hover .mapLabel{background:#c1ffec}}
 .keys{display:inline-flex;gap:4px;align-items:center}
@@ -1200,11 +1213,11 @@ body:has(#buildBadge:not([hidden])) #playLimit:not([hidden]){width:max-content;m
 @media(max-height:595px){
   #mapSheet .area-key{display:none}
 }
-#placeMarks .map-label{transform:translate(-50%,calc(7px - 100%));padding:0 2px 14px;min-height:40px}
+#placeMarks .map-label{transform:translate(-50%,calc(7px - 100%));padding:0 2px calc(14px + var(--caption-gap,0px));min-height:40px}
 #placeMarks .map-label span{transform:translateX(var(--shift,0px));background:#00463f;color:white;font-size:13px;font-weight:680;letter-spacing:-.2px;border:1.5px solid white;padding:5px 12px;border-radius:18px;box-shadow:0 2px 6px #05382a27;max-width:min(210px,52vw);overflow:hidden;text-overflow:ellipsis}
 #placeMarks .map-label::after{content:"";position:absolute;left:50%;bottom:1px;transform:translateX(-50%);width:10px;height:10px;border:2px solid white;border-radius:50%;background:#06644e}
 #placeMarks .map-label:hover span{background:#00755f}
-#placeMarks .map-label.below{transform:translate(-50%,-7px);padding:14px 2px 0}
+#placeMarks .map-label.below{transform:translate(-50%,-7px);padding:calc(14px + var(--caption-gap,0px)) 2px 0}
 #placeMarks .map-label.below::after{top:1px;bottom:auto}
 #placeMarks .map-plus span,#placeMarks .map-door span{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--gold);border:1.8px solid white;box-shadow:0 1px 5px #142b2540;color:#153a30;transition:scale .16s ease}
 #placeMarks button:is(.map-plus,.map-door):hover span{scale:1.15}
@@ -1700,3 +1713,106 @@ body:has(dialog[open],#picker:not([hidden])) :is(#trialStatus,#streetCrossing){v
  #streetCrossing{animation:crossing-title 3s both}
  @keyframes crossing-title{0%{opacity:0;transform:translate(-50%,7px)}7%,84%{opacity:1;transform:translate(-50%,0)}100%{opacity:0;transform:translate(-50%,-6px)}}
 }
+
+/* Size the map and touch HUD to the usable part of a browser tab. Keep
+   the canvas and its input coordinates in the original layout viewport. */
+:root{
+ --visible-x:0px;--visible-y:0px;--visible-w:100vw;--visible-h:100dvh;
+ --visible-b:0px;--visible-r:0px;
+}
+#creatorMap,#previewMap{
+ inset:var(--visible-y) auto auto var(--visible-x);width:var(--visible-w);height:var(--visible-h)
+}
+#creatorMap #findPanel{max-height:min(465px,65dvh,max(76px,calc(var(--visible-h) - 114px)));overscroll-behavior:contain}
+#creatorMap:has(#findPanel:not([hidden])) #mapSheet{visibility:hidden}
+:root[data-hud]{
+ --grip:clamp(34px,calc(var(--visible-h) * .087),89px);
+ --stick-bottom:calc(var(--visible-b) + max(var(--grip),env(safe-area-inset-bottom) + 32px));
+ --inset-l:calc(var(--visible-x) + max(env(safe-area-inset-left),clamp(22px,7.2vw,66px)));
+ --inset-r:calc(var(--visible-r) + max(env(safe-area-inset-right),clamp(22px,7.2vw,66px)));
+ --rail-x:calc(var(--visible-r) + max(10px,env(safe-area-inset-right)));
+ --rail-b:calc(var(--stick-bottom) + var(--stick) + 16px)
+}
+:root:is([data-hud=short],[data-hud=compact]){
+ --stick:60px;--grip:32px;--row:42px;--rail-b:calc(var(--stick-bottom) + var(--stick) + 14px)
+}
+:root[data-hud=compact]{
+ --stick:51px;--row:40px;--stick-bottom:calc(var(--visible-b) + env(safe-area-inset-bottom) + 24px);
+ --rail-b:calc(var(--stick-bottom) + var(--stick) + 12px)
+}
+:root[data-hud=compact] body>header{--dial:70px;top:calc(var(--visible-y) + max(7px,env(safe-area-inset-top)))}
+#actionHint button{min-height:var(--row);touch-action:none}
+#actionHint[data-input=touch],#leaveCar{bottom:var(--rail-b)}
+body:has(#trueInterior:not([hidden]),#leaveCar:not([hidden]),#aimCue.shown:not([hidden])) #actionHint[data-input=touch]{
+ bottom:calc(var(--rail-b) + var(--row) + 7px)
+}
+#touchGuides .stick.floating{
+ --pad:calc(var(--stick) / 2 + 5px);
+ left:clamp(calc(var(--visible-x) + env(safe-area-inset-left) + var(--pad)),var(--contact-x),calc(100% - var(--visible-r) - env(safe-area-inset-right) - var(--pad)))!important;
+ top:clamp(calc(var(--visible-y) + env(safe-area-inset-top) + var(--pad)),var(--contact-y),calc(100% - var(--visible-b) - env(safe-area-inset-bottom) - var(--pad)))!important
+}
+/* Keep the pad below a live action even if the drag began on the pill.
+   Its input origin and travel never move with this visual constraint. */
+:is(#actionHint,#leaveCar,#trueInterior):not([hidden])~#touchGuides #lookStick.floating{
+ --pad-top:calc(100% - var(--rail-b) + var(--stick) / 2 + 9px);
+ top:clamp(var(--pad-top),var(--contact-y),calc(100% - var(--visible-b) - env(safe-area-inset-bottom) - var(--pad)))!important
+}
+body:has(#touchGuides .stick.shown,.gestureRail[data-input=touch]:not([hidden])) #actions{
+ --gap:calc(var(--stick) + 11px);
+ width:min(440px,calc(100% - var(--inset-l) - var(--inset-r) - 2 * var(--gap)));
+ left:calc((100% + var(--inset-l) - var(--inset-r)) / 2);
+ bottom:calc(var(--stick-bottom) + var(--stick) / 2);
+ transform:translate(-50%,50%)
+}
+body:has(#touchGuides .stick.shown) #speed:not([hidden])~#actions{bottom:calc(var(--stick-bottom) + var(--stick) / 2 + 15px)}
+#actions #hint{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+:root:is([data-hud=short],[data-hud=compact]) #actions #hint{padding:6px 9px;font-size:12px}
+@media (orientation:landscape){
+ :root[data-hud=compact] #actionHint[data-input=touch]:not([hidden]):has(~#trueInterior:not([hidden]),~#leaveCar:not([hidden]),~#touchGuides #aimCue.shown:not([hidden])){right:calc(var(--rail-x) + 188px);bottom:var(--rail-b)}
+}
+/* One horizontal kit journey, including the browser handoff. */
+#mapSheet .build-steps .step-link{display:grid;place-items:center;gap:3px;font:inherit;color:inherit;letter-spacing:inherit;width:100%;padding:0;background:none;border:0;border-radius:12px;box-shadow:none}
+#mapSheet .build-steps .step-link b{text-decoration:underline;text-underline-offset:3px;text-decoration-color:#52857880}
+#mapSheet .build-steps .step-link:hover span{background:#a1f2d5}
+#mapSheet a.external-kit{display:flex;align-items:center;text-align:center;justify-content:center;text-decoration:none}
+#mapSheet #externalKit[aria-disabled=true]{opacity:.64;pointer-events:none}
+#mapSheet .ai-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:9px 0}
+#mapSheet .ai-tiles a{display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;min-height:84px;gap:5px;border:1px solid #bccdc7;border-radius:15px;text-decoration:none;color:var(--ink);font-weight:680;letter-spacing:-.3px;background:white}
+#mapSheet .ai-tiles a:hover,#mapSheet .ai-tiles a:focus-visible{background:#edfcf6;border-color:var(--green)}
+#mapSheet .ai-tiles .outside-arrow{position:absolute;right:9px;top:8px;width:19px;height:19px}
+#mapSheet .ai-tiles .assistant-mark{width:37px;height:37px}
+#mapSheet .handoff-feedback{margin:8px 0;font-size:14px;color:var(--green);line-height:1.35}
+#mapSheet .handoff-feedback input{width:100%;font-size:16px;user-select:text;display:block;margin-top:6px;padding:8px}
+#mapSheet .kit-local{font-size:12px;text-align:center;color:#506963;margin:7px 0 0}
+#creatorMap[data-stage=downloaded] .kit-ready{margin:6px 0 10px}
+#creatorMap[data-stage=downloaded] .journey-links .text-link{display:flex;align-items:center;justify-content:center;min-height:38px}
+#creatorMap[data-stage=downloaded] #sheetContent>.text-link,#creatorMap #sheetContent>#confirmZIP{display:flex;align-items:center;justify-content:center;min-height:40px;margin:1px auto}
+#creatorMap[data-stage=downloaded] #sheetContent #uploadFinished.text-link{margin-block:0;color:var(--green);font-weight:680}
+#creatorMap[data-stage=downloaded] #sheetContent #changeStreet{min-height:32px;margin:0;padding:0;justify-content:flex-start}
+#creatorMap .area-heading:has(#expandStreet){flex-wrap:wrap;gap:5px}
+#creatorMap .area-heading .city-links:has(#expandStreet){gap:14px}
+@media (max-width:740px) and (orientation:portrait){
+ /* Keep both map zoom controls clear of the header on short screens. */
+ #creatorMap[data-stage=downloaded] #mapSheet{max-height:min(65%,max(212px,calc(100% - 240px - env(safe-area-inset-top) - env(safe-area-inset-bottom))));padding-top:20px}
+ #creatorMap[data-stage=downloaded] #mapSheet .ai-tiles a{min-height:72px}
+ #creatorMap[data-stage=downloaded] #mapSheet .ai-tiles .assistant-mark{width:32px;height:32px}
+ #creatorMap[data-stage=downloaded] #mapSheet .build-steps{margin:6px 0}
+ #creatorMap[data-stage=downloaded] #mapSheet #allDrafts{margin-block:0}
+}
+
+/* The player is underneath interactive labels and never intercepts a tap.
+   Selection pins, locked drafts and area handles retain their own styling. */
+#creatorMap .user-bearing,#previewMap .user-bearing{position:absolute;width:34px;height:34px;pointer-events:none;border-radius:50%;background:#1677eb22;box-shadow:0 0 0 1px #1677eb50;z-index:1}
+#creatorMap .user-bearing svg,#previewMap .user-bearing svg{width:100%;height:100%;fill:#0966df;stroke:#fff;stroke-width:2.4;stroke-linejoin:round;filter:drop-shadow(0 1px 2px #04254970)}
+#atlasControls::after{display:none}
+/* A short exposed map still needs three full touch targets above the sheet. */
+#creatorMap[data-short-map] #atlasShell #atlasControls{top:6px;bottom:auto;right:max(9px,env(safe-area-inset-right));flex-direction:row}
+#creatorMap[data-short-map] #atlasControls button{width:37px;min-height:37px}
+#creatorMap[data-short-map] #atlasControls button+button{border-top:0;border-left:1px solid #e1ece7}
+#atlasControls button+button{border-top:1px solid #e1ece7;border-radius:0}
+#previewMap .preview-tools{z-index:2}
+#previewMap .preview-credit{position:absolute;bottom:10px;right:9px;font-size:10px;background:#fffd;color:#234039;border-radius:5px;padding:3px 4px;pointer-events:none}
+@media(max-height:520px){#previewMap .preview-tools{grid-template-columns:repeat(2,1fr)}}
+#buildBody label.publication-rights{display:flex;align-items:center;gap:12px;padding:8px 0;min-height:44px;font-weight:650;cursor:pointer}
+#buildBody .publication-rights input{width:22px;height:22px;flex:none;margin:0;padding:0;accent-color:#005448}
+#buildCommands a.text-link{display:block;text-align:center;padding:11px 6px}

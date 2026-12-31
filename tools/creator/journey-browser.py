@@ -35,7 +35,7 @@ def arrange(s):
   data=json.loads(q.post_data_buffer)
   assert len(q.post_data_buffer)<=4096
   assert 'referer' not in q.headers and 'x-visit' not in q.headers
-  assert not any(word in str(data) for word in ('Allansgatan','Helsinki','private-original','selection":','coordinates','secret-input','contents','credit','creator@example'))
+  assert not any(word in str(data) for word in ('Allansgatan','Helsinki','private-original','selection":','coordinates','secret-input','contents','credit','creator@example','kit1-','ticket','blob:'))
   if data['mode']=='reason':s.steps.append(data);return
   for c in data['checks']:
    if data['mode']=='linked':
@@ -168,7 +168,23 @@ def guided(s):
  old=values(s)
  assert len(old)==1 and old[0]['kit'] and old[0]['selection']==site['selection'] and old[0]['ring']==site['ring'] and old[0]['pin']==site['mark']
  assert 'Saved here' in s.at('#mapSheet').inner_text()
- seen(s,'build.open','area.selected','kit.requested','kit.prepared','kit.saved','kit.triggered','kit.instructions')
+ seen(s,'build.open','area.selected','kit.requested','kit.prepared','kit.saved','kit.triggered')
+ assert 'Download not confirmed' in s.at('#mapSheet').inner_text()
+ assert not any(c['step'] in ('kit.instructions','kit.confirmed') for c in s.links)
+ if s.mobile:
+  s.at('#copyBuildLink:enabled').wait_for()
+  s.e("""()=>document.querySelector('#externalKit').addEventListener('click',e=>e.preventDefault())""")
+  s.click('#externalKit')
+  s.click('#copyBuildLink')
+  seen(s,'kit.handoff','kit.copied')
+  assert not any(c['step']=='kit.confirmed' for c in s.steps)
+ s.click('#stepAI')
+ assert s.at('.ai-tiles a').count()==2
+ assert 'Download not confirmed' in s.at('#mapSheet').inner_text()
+ seen(s,'kit.instructions')
+ s.click('#confirmZIP')
+ seen(s,'kit.confirmed')
+ assert 'You confirmed' in s.at('#mapSheet').inner_text()
  assert len(set(r['build'] for r in s.links if r['step'].startswith('kit.')))==1
  alias=next(c['build'] for c in s.links if c['step']=='kit.triggered')
  assert alias!=old[0]['build']
@@ -181,6 +197,7 @@ def guided(s):
  s.new_tab()
  s.main('/')
  resume(s,'downloaded')
+ assert 'You confirmed' in s.at('#mapSheet').inner_text() and s.at('.ai-tiles a').count()==2
  assert values(s)==old
  assert s.at('#allDrafts').is_visible() and s.at('#allDrafts').count()==1
  assert download(s,'#downloadAgain')==data
@@ -395,7 +412,8 @@ def interrupts(s):
  if s.at('#sheetContent .notice').count():s.click('#kitButton')
  s.at('#uploadFinished').wait_for(timeout=120000)
  seen(s,'kit.storage_failed')
- assert 'Keep your ZIP' in s.at('#mapSheet').inner_text()
+ assert 'The ZIP is available in this tab until you leave this selection' in s.at('#mapSheet').inner_text()
+ assert 'Saved here' not in s.at('#mapSheet').inner_text() and 'Download not confirmed' in s.at('#mapSheet').inner_text()
  assert len([r for r in values(s) if r.get('kit')])==1
  assert finish(download(s,'#downloadAgain'))
  assert not any(c['step'].startswith('preview.') for c in s.links)

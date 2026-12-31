@@ -83,10 +83,12 @@ export function planner(scene,spawnHere) {
     ...(exterior?.bundled||exterior?.loaded?[{id:'ebba',label:'Ebbas hus',ll:geographic(exterior.center),spawn:exterior.center,cityKey:'malmo'}]:[])
   ]
   studioLandings(landings,async (stop,near)=>{
-    if(stop){
-      if(!landings.includes(stop)||!await spawnHere(...stop.spawn))return false
-      event('spawn',stop.id)
-    }else if(!near?.spots.length||!await spawnHere(...near.spots[0],near))return false
+    if(stop&&!landings.includes(stop))return false
+    const location=stop?.spawn||near?.spots[0]||near?.goal
+    if(!location)return false
+    const result=await spawnHere(...location,near?.mapPick?{...near,stop}:stop?undefined:near)
+    if(result!==true)return result
+    if(stop)event('spawn',stop.id)
     track('spawn',{city:stop?.cityKey||near?.city||'malmo'})
     if(!picker.hidden)el('resume').click()
     return true

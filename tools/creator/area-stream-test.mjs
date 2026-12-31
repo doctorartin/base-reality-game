@@ -33,8 +33,8 @@ const {sharedMap}=await import('../../src/creator/runtime.js')
 const {packageBlocked}=await import('../../src/play/mobility.js')
 const atlas=JSON.parse(gunzipSync(file('src/creator/registry.gz')))
 
-function synthetic(atlas,grid=false){
-  const origin=surveyFrame([10,55]).geo
+function synthetic(atlas,grid=false,point=[10,55]){
+  const origin=surveyFrame(point).geo
   const selections=Array.from({length:8},(_,i)=>blockSelection(project(origin,grid?[i%4*100,i<4?0:400]:[i*100,0]),
     [[-50,-200],[50,-200],[50,200],[-50,200]]))
   const plan={name:'Offline approach test',cityId:'1',scale:'centre',chunks:selections}
@@ -66,9 +66,9 @@ const read=(rows,id='d0',reads=[])=>privateCity({draft:rows.get(id),place:{id}},
 const idle=()=>{
   for(let n=0;queue.length;n++){assert(n<500);queue.shift()()}
 }
-function enter(){
+function enter(malmo){
   const scene=new Scene(),sun=new DirectionalLight(),player={x:0,z:0},active=[],mounted=new Map()
-  const outside={scene,people:[],sky:{material:{}}}
+  const outside={scene,people:[],sky:{material:{}},malmo}
   scene.add(sun)
   let occupied=null,mounts=0
   const city=sharedMap(outside,player,p=>active.push(p?.ordinal),asset=>{
@@ -329,6 +329,66 @@ for(const filename of process.argv.slice(2)){
   console.log('PASS private map, eight nonadjacent spawns, solid walls, invalid taps, revalidation and bounded residency')
 }
 assert.deepEqual(requests,[])
+
+// Combined drafts inside the regional field use its true coordinate frame.
+// Keep the original eight-section remote tests to catch false admission.
+{
+  const area=await read(saved(synthetic(atlas,false,[13.015,55.58])))
+  assert.equal(area.area.regional,true)
+  const probes=new Set(),routes=[]
+  const local=enter({
+    field:{link(ring,hit){assert(ring.length>2);probes.add(hit);return ()=>assert(probes.delete(hit))}},
+    nav:{test(){return null},car(){return null}}
+  })
+  const {city,player,mounted}=local
+  const original=city.load(area)
+  const at=x=>{
+    const [u,v]=project(original.site.game,[x,32])
+    Object.assign(player,{x:u,z:v})
+  }
+  async function pump(n=60){
+    for(let i=0;i<n;++i){idle();await new Promise(r=>setImmediate(r))}
+  }
+  at(0)
+  assert(city.mounted('root')&&!city.mounted('d0'))
+  assert(original.regional&&original.startX!==18000)
+  city.tick(.85);local.drive(original)
+  await pump()
+  for(const x of [-80,0,100,200,300,400,500,600,700,780,700,600,500,400,300,200,100,0]){
+    at(x)
+    city.tick(.8)
+    await pump()
+    city.tick(.05)
+    if(x<0||x>700){
+      assert(!city.current&&!city.remote)
+      assert.equal(city.clear(player.x,player.z),null,'no synthetic perimeter across the real street')
+    }else{
+      assert.equal(city.current?.place.ordinal,x/100)
+      assert(city.connected&&!city.remote&&city.current?.place.draft)
+    }
+    assert(mounted.size<=6&&mounted.has('d0')&&probes.size===mounted.size)
+    routes.push(city.current?.place.ordinal??'-')
+  }
+  at(-80);city.tick(.01);await pump()
+  const check=city.ready('root')
+  await pump(500)
+  assert(await check)
+  const members=[...area.area.parts.values()].map(({site,pkg,place})=>({
+    site,pkg,place:{...place,id:'p'+place.ordinal,batch:'p0',draft:false,rev:1,by:''}
+  }))
+  const bad=structuredClone(members)
+  bad.at(-1).place.ordinal=0
+  assert.throws(()=>city.promote('root',bad[0],bad))
+  assert(city.mounted('root')&&city.previewPlan())
+  const live=probes.size,pose={...player}
+  city.promote('root',members[0],members)
+  assert.equal(city.primary.asset,original)
+  assert.equal(city.primary.place.id,'p0')
+  assert(!city.primary.area&&!city.previewPlan()&&!city.mounted('root'))
+  assert.equal(probes.size,live);assert.deepEqual(player,pose)
+  assert.deepEqual(requests,[])
+  console.log('PASS regional combined overlay, bounded residency and in-place promotion',routes.join(' '))
+}
 
 const {quality}=await import('./street-quality-test.mjs')
 await quality(atlas,synthetic(atlas).chunks[0])

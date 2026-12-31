@@ -65,7 +65,8 @@ export const outcomes={
   'renew.complete':['Reservation renewed'],
   'renew.auth':['Renewal needs sign-in','Sign in with the account holding this reservation and try again.'],
   'renew.rejected':['Progress rejected','Check that this reservation is active and supply new checked progress from its kit.'],
-  'renew.network':['Renewal unconfirmed','Reconnect and check your reservation before retrying the checkpoint.']
+  'renew.network':['Renewal unconfirmed','Reconnect and check your reservation before retrying the checkpoint.'],
+  'publish.unverified':['Publication saved, map check incomplete','Check the map again. Do not send another copy.']
 }
 export const flows=['import','retry','renew','publish']
 export const scopes=['unknown','block','interior','centre','district']
@@ -103,7 +104,7 @@ export const linkedSteps={
   'area.resized':'Area resized',
   'kit.requested':'Builder Kit requested',
   'kit.prepared':'ZIP prepared',
-  'kit.saved':'Kit saved on device',
+  'kit.saved':'ZIP saved in this browser',
   'kit.storage_failed':'Could not save kit on device',
   'kit.triggered':'ZIP download triggered',
   'kit.prepare_failed':'ZIP preparation failed',
@@ -123,7 +124,11 @@ export const linkedSteps={
   'upload.interrupted':'Import interrupted',
   'draft.recovered':'Draft reopened',
   'publish.attempt':'Publish tapped',
-  'build.abandoned':'Build explicitly abandoned'
+  'build.abandoned':'Build explicitly abandoned',
+  // Append only. Existing replay packets encode positions in this list.
+  'kit.confirmed':'Builder reports having the ZIP',
+  'kit.handoff':'External browser requested',
+  'kit.copied':'Build link copied'
 }
 export const browserClasses=['chromium','firefox','safari','other','unknown']
 export const latencyBuckets=['under1s','1to5s','5to30s','30to120s','over120s','unknown']

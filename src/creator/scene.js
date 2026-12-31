@@ -10,6 +10,7 @@ import {cityMaterials} from './street-surfaces.js'
 import {partsFor,rigs,clips,pose} from './library.js'
 import {project,local} from './site.js'
 import {checkedPart} from './city-stream.js'
+import {consumeCheck} from './stream-validation.js'
 const cube=new T.BoxGeometry(),cylinder=new T.CylinderGeometry(.5,.5,1,12),sphere=new T.SphereGeometry(.5,8,6)
 const prism=new T.BufferGeometry()
 prism.setAttribute('position',new T.Float32BufferAttribute([
@@ -160,7 +161,7 @@ export function attach(...args){return finishStreet(attachSteps(...args))}
 export function* attachSteps(site,pkg,scene,place,sky,surround,preview){
   // Only an exact, in-memory site/package pair from the complete private
   // city check can reuse its proof. Every other source takes the normal path.
-  const checked=(preview&&checkedPart(site,pkg))||checkPackage(pkg,site,false)
+  const checked=checkedPart(site,pkg)||consumeCheck(site,pkg)||checkPackage(pkg,site,false)
   const group=new T.Group(),batch=new Batch(),blocks=[],actors=[],defs=new Map(pkg.meshes.map(m=>[m.id,m]))
   const [l,t,r,b]=site.bounds,frame=site.game,origin=frame[0],xAxis=frame[1][0]-origin[0],zAxis=frame[1][1]-origin[1]
   const angle=Math.atan2(-zAxis,xAxis),scale=Math.hypot(xAxis,zAxis)

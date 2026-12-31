@@ -6,6 +6,8 @@ import {mkdtempSync,readFileSync as file,writeFileSync as save,rmSync} from 'nod
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {setup} from './env.mjs'
+import {randomBytes} from 'node:crypto'
+import {api} from '../../worker/api.js'
 import {portable} from './portable.mjs'
 import {citySite,cityPoint,cityBounds} from '../../src/creator/city-stream.js'
 import {local} from '../../src/creator/site.js'
@@ -135,6 +137,54 @@ try{
   if(process.env.BR_TEST_FIXTURES){
     for(const [key,data] of Object.entries({centre:pkg,district:districtData,progress:read('progress.br.json')}))
       save(join(process.env.BR_TEST_FIXTURES,key+'.br.json'),JSON.stringify(data))
+  }
+  // Separate disposable database. Do not mix the authenticated founder
+  // with the guest, even when a session cookie happens to be present.
+  {
+    const guest=setup({asyncRun:true})
+    guest.state.atlas.cityIndex=[city]
+    const key=randomBytes(32).toString('hex')
+    const submit=async(data,code,token=key)=>{
+      const r=guest.req('creator/publish-city',null,{package:data})
+      r.headers.set('x-br-edit',token)
+      r.headers.set('x-br-rights','confirmed')
+      const response=await api(r,guest.env,guest.state),out=await response.json()
+      assert.equal(response.status,code,out.error)
+      assert(!JSON.stringify(out).includes(token))
+      return out
+    }
+    const count=table=>guest.db.prepare('SELECT count(*) n FROM '+table).get().n
+    const seq=()=>guest.db.prepare('SELECT coalesce(max(seq),0) n FROM map_revision').get().n
+    // Fail on the second member and prove that the first did not commit.
+    guest.db.exec(`CREATE TRIGGER blocked AFTER INSERT ON city_parts WHEN NEW.ordinal=1
+      BEGIN SELECT RAISE(ABORT,'guest capacity'); END`)
+    await submit(pkg,429)
+    for(const table of ['creator_versions','city_parts','city_builds','guest_volume'])assert.equal(count(table),0)
+    assert.equal(seq(),0)
+    guest.db.exec('DROP TRIGGER blocked')
+    const result=await submit(pkg,200)
+    assert.deepEqual(await submit(pkg,200),result)
+    assert.equal(count('city_builds'),1)
+    assert.equal(seq(),pkg.chunks.length)
+    await submit(districtData,409)
+    await submit(pkg,409,randomBytes(32).toString('hex'))
+    assert.equal(seq(),pkg.chunks.length)
+    const [,publicMap]=await guest.send('creator/catalog')
+    for(const [i,id] of result.ids.entries()){
+      const p=publicMap.places.find(x=>x.id===id)
+      assert(p.anonymous&&!p.by&&!p.own&&!p.builder&&p.batch===result.id&&p.ordinal===i)
+      assert.deepEqual((await guest.send('creator/play?id='+id))[1].package.selection,pkg.chunks[i].selection)
+    }
+    const [,cities]=await guest.send('creator/cities')
+    assert.deepEqual(cities.cities.find(c=>c.city===city.id)?.founder,{anonymous:true})
+    const [code]=await guest.send('creator/moderate?id='+result.ids[1],'curator',{hide:true})
+    assert.equal(code,200)
+    for(const id of result.ids)assert.equal((await guest.send('creator/play?id='+id))[0],404)
+    assert(!(await guest.send('creator/catalog'))[1].places.some(p=>p.batch===result.id))
+    assert(!(await guest.send('creator/cities'))[1].cities.find(c=>c.city===city.id)?.founder)
+    assert.equal(seq(),pkg.chunks.length+1)
+    guest.db.close()
+    console.log('PASS guest combined batch, failure rollback, index, same-key retry, no credit, moderation')
   }
   await status('publish-city',null,{package:pkg},401)
   const {ids}=await status('publish-city',owner,{package:pkg},200)

@@ -11,7 +11,7 @@ const point=p=>es(...localPoint(p))
 const wgs=p=>ll(...p).map(v=>+v.toFixed(7))
 const inBounds=([x,z],[l,t,r,b])=>x>=l&&x<=r&&z>=t&&z<=b
 const round=p=>p.map(v=>+v.toFixed(2))
-const frame=[-5840,-1360,2800,6160]
+import {coverage as frame} from '../malmo/coverage.js'
 const index='world/index.json'
 export const directionsForWorld='Open world/map.svg for the whole region. Read world/index.json. Check every crossing in world/edges.json against map.json and the signed selection. The regional lines are simplified. Resolve differences against the signed connections, current neighbouring builds and detailed local references before modelling. Keep the unbuilt road and both pavements continuous to the exact edge. Check the grade and land on each side. Leave all other published work and its credit intact. Test both driving directions and walking before handoff. The regional layer is shared reference data. Do not copy it into work.json, add duplicate distant terrain, claim neighbours or move a site boundary.'
 // Capture intersections in the exact local frame of each site, including

@@ -1,12 +1,16 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V62 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V64 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V62 · Connected Malmö
+## Production V64 · Find a place and build on the same streets
 
-Drive through the **Unbuilt area** between central Malmö and places such as Emporia and Övägen. Streets and buildings here use simplified map data. Coverage is regional. Where the game can verify a whole street and its frontages, **Build here** opens the same builder map at your location.
+In an **Unbuilt area** in Malmö, look for a mint pointer on the rim of the minimap. It points to the nearest built boundary. The number is straight-line distance. The roads can take you a longer way round. Tap the map to inspect the place and see your position and heading. The simplified streets connect the city to published places including Västkustvägen, Emporia and Övägen within the mapped region.
+
+**Build here** looks for a compact street, pavement and at least one complete neighbouring building. Use **Expand area** or **Change area** before downloading. If an app blocks the ZIP, open the same selection in a browser. Attach the ZIP to your chosen assistant yourself.
+
+A private preview in connected Malmö lets you travel outside your draft and back. Other players see only the shared world. Use **Review & publish** to publish anonymously or sign in for public credit. Keep this browser’s data if you want to revise an anonymous contribution. A file alone cannot restore anonymous edit access.
 
 Choose **Your drafts** to find a saved area in this browser, switch versions or remove a local draft. Deleting a local copy leaves published work intact.
 
@@ -90,7 +94,7 @@ On desktop, move with **W A S D** and drag to look. On touchscreens, drag on the
 
 ## Add a street or an interior
 
-Choose **Build** under the minimap or switch to **Build** on the map. Select a yellow city, district or block and review the outline. Download the ZIP, give it to GPT-6.3 Astra or Claude Opus 5.6 with code and file tools, then upload the single finished `.br.json`. Check the location and choose **Preview world**. Use the private map to pick a point and **Spawn here** anywhere in the saved area. **Leave preview** returns to the main map. You can return to a saved kit or a locked preview in the same browser. Only a separate, signed-in publication makes it public. See the [builder guide](CONTRIBUTING.md#add-a-place) for recovery, older releases and publication.
+Choose **Build** under the minimap or switch to **Build** on the map. Select a yellow city, district or block and review the outline. Download the ZIP, give it to GPT-6.3 Astra or Claude Opus 5.6 with code and file tools, then upload the single finished `.br.json`. Check the location and choose **Preview world**. Use the private map to pick a point and **Spawn here** anywhere in the saved area. **Leave preview** returns to the main map. You can return to a saved kit or a locked preview in the same browser. Publishing is a separate choice. Guests can publish anonymously. Sign in if you want credit for your work. See the [builder guide](CONTRIBUTING.md#add-a-place) for recovery, older releases and publication.
 
 The installed game resolves named materials, native building plans, residents, vehicles and actions. New street kits support formed panels, mapped building contours, linked terraces and native interactive furnishings. A kit includes reviewed read-only source and verified offline client bytes from the same release. The building assistant can use `python3 preflight.py`, `node finish.mjs` and `python3 view-draft.py --navigation` in the extracted ZIP with Playwright, Chromium and WebGL 2. Compare the rendered result to permitted sources and check movement and actions. Report missing evidence separately. The creator does not need these tools on their phone.
 
@@ -163,6 +167,7 @@ python3 tools/malmo/region.py roads.json --check
 python3 tools/malmo/reach.py roads.json --check
 python3 tools/malmo/trips.py roads.json --check
 python3 tools/malmo/trip-fronts.py roads.json foot.json --check
+python3 tools/malmo/street-offers.py roads.orig.gz buildings.geojson.gz --check
 ```
 
 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The derived street, land, footprint and project polygon datasets are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Use the three files below in one directory and run `python tools/malmo-areas.py /path/to/data` with Shapely 2. The resulting gzip JSON files in src are bundled offline. Roads and footprints reflect the source snapshots and are incomplete, particularly outside central Malmö.

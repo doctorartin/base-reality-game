@@ -40,6 +40,13 @@ const state={owner,areas:{[area]:spec}}
  assert.deepEqual(Buffer.from(await r.arrayBuffer()),file('studio/neptunigatan/junction.zip'))
  console.log('PASS built-in Neptunigatan package matches the original zip')
 }
+{
+ const r=await worker.fetch(new Request(origin+'/regions/streets-1.gz'),env)
+ assert.equal(r.status,200)
+ assert.equal(r.headers.get('content-type'),'application/gzip')
+ assert.deepEqual(Buffer.from(await r.arrayBuffer()),file('src/malmo/street-offers.gz'))
+ console.log('PASS lazy regional street index matches the offline audit')
+}
 const timings=[]
 async function request(path,browser,body,expected=200,extra={},custom=false){
  const headers={origin,'x-junction':'16','x-visit':browser.id,...extra}

@@ -68,7 +68,7 @@ assert(Object.values(play).every(Boolean)&&!visit.enabled)
 for(const f of readdirSync('src').filter(f=>f.endsWith('.js')))
  for(const m of read('src/'+f,'utf8').matchAll(/\bel\('([^']+)'\)/g))
   assert(html.includes('id="'+m[1]+'"'),m[1])
-assert.deepEqual(readdirSync('dist').sort(),['.openai','admin-insights.js','admin-player.css','admin-replay.js','admin.css','admin.html','admin.js','drizzle','game.js','index.html','server','style.css','three-license.txt'])
+assert.deepEqual(readdirSync('dist').sort(),['.openai','admin-insights.js','admin-player.css','admin-replay.js','admin.css','admin.html','admin.js','check-street.js','drizzle','game.js','index.html','server','style.css','three-license.txt'])
 console.log('Static files, links, flags, validator and fixture checked',a.hash)
 if(read('src/game.js','utf8').includes("import historic from '../studio/ebbas/historical.zip'")){
  const {createHash}=await import('node:crypto')

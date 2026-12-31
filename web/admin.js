@@ -124,10 +124,21 @@ async function refresh(){
  globalThis.replayDesk?.load(from,to)
  table('creatorFunnel',['Type','Kits','Legacy uploads','Published','Updates','Rollbacks'],(creators?.groups||[]).map(row=>[
    row.category==='area'?'Areas':'Interiors',row.kits,row.uploads,row.published,row.updates,row.rollbacks]))
- table('creatorReports',['UTC','Revision','Report','Inspect'],(creators?.reports||[]).map(row=>[
-   new Date(row.created).toISOString().slice(0,16).replace('T',' '),row.rev,row.reason,td=>{
+ table('creatorReports',['UTC','Revision','Report','Inspect'],[...(creators?.reports||[]),...(creators?.uncredited||[])].map(row=>[
+   new Date(row.created).toISOString().slice(0,16).replace('T',' '),row.rev,row.reason||'Anonymous submission',td=>{
      const a=add(td,'a','Open build')
      a.href='/?build='+encodeURIComponent(row.id);a.target='_blank';a.rel='noopener'
+     if(row.guest){
+       if(row.held)a.remove()
+       const action=add(td,'button',row.held?'Restore area':'Hide area')
+       action.onclick=async()=>{
+         if(!confirm((row.held?'Restore':'Hide')+' this entire submission? History and ownership stay intact.'))return
+         action.disabled=true
+         try{await call('creator/moderate?id='+encodeURIComponent(row.id),{hide:!row.held});await refresh()}
+         catch(e){failure(e);action.disabled=false}
+       }
+       if(row.held)return
+     }
      const history=add(td,'button','Versions')
      history.onclick=async()=>{
        history.disabled=true

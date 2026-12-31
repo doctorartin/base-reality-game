@@ -1,6 +1,6 @@
 """Generate verified street envelopes for the connected region.
 Use only street links on the audited drive graph. A neighbouring outline,
-cut footprint or missing opposite frontage is a rejection, never a parcel.
+cut footprint or a missing building is a rejection. The opposite side can be open.
 """
 from shapely import Point,LineString,Polygon,union_all
 from shapely.ops import substring
@@ -30,7 +30,7 @@ def fronts(line,width,buildings):
     chosen=set()
     pairs=[]
     for side in (-1,1):
-        hits=set();covered=0;count=int(line.length//2)
+        hits=set();count=int(line.length//2)
         for i in range(count):
             u=(i+.5)*line.length/count;p=line.interpolate(u)
             a=line.interpolate(max(0,u-1));b=line.interpolate(min(line.length,u+1))
@@ -40,10 +40,9 @@ def fronts(line,width,buildings):
             if contact:
                 _,key=min(contact)
                 hits.add(key)
-                covered+=1
-        if not hits or covered<count*.45:raise ValueError('Insufficient opposite frontage')
         chosen.update(hits)
         pairs.append(sorted(hits))
+    if not chosen:raise ValueError('Missing frontage')
     if set(pairs[0])&set(pairs[1]):raise ValueError('Segment enters a footprint')
     return chosen,pairs,strip
 def envelope(strip,chosen,buildings,land):

@@ -111,7 +111,7 @@ class Session:
    if u.hostname!='playtest.invalid':return r.abort()
    if u.path.startswith(('/api/','/regions/')) or u.path in ('/session-active','/cities.gz'):return worker.respond(r,self.fixture)
    if not release and u.path=='/game.js':return r.fulfill(body=app,content_type='text/javascript')
-   if release and u.path in ('/','/game.js','/style.css','/interiors','/play'):return worker.respond(r)
+   if u.path=='/check-street.js' or release and u.path in ('/','/game.js','/style.css','/interiors','/play'):return worker.respond(r)
    path=Path('dist')/(u.path.lstrip('/') or 'index.html')
    if not path.is_file():return r.abort()
    r.fulfill(path=path)
@@ -364,16 +364,17 @@ def inspectDraft(s,expected):
  s.shot('review-'+expected,False)
 def anonymous(s):
  s.button('Publish displayed area')
- panel(s,'Keep your build on the map')
- a=s.at('#buildCommands a.br-primary')
+ s.at('#publishRights').wait_for()
+ assert s.at('#anonymousPublish').is_disabled()
+ a=s.at('#buildCommands a').filter(has_text='Sign in to get credit')
  a.wait_for()
- assert a.inner_text()=='Sign in to publish' and a.get_attribute('target')=='_top'
+ assert a.inner_text()=='Sign in to get credit' and a.get_attribute('target')=='_top'
  from urllib.parse import parse_qs,urlsplit
  path=urlsplit(a.get_attribute('href'))
  assert path.path=='/signin-with-chatgpt'
  assert parse_qs(path.query)['return_to']==['/?'+urlsplit(s.p.url).query+'&publish=1']
  s.shot('profile-gate',False)
- s.button('Back to preview')
+ s.button('Keep playing')
 def atlas(s):
  enterMap(s)
  s.at('#serviceState').wait_for(state='hidden')
@@ -549,9 +550,21 @@ def version(s,name,rev):
  s.button('Copy link')
  until(s,'document.querySelector("#buildFeedback").innerText.includes("copied")')
  link=s.e("navigator.clipboard.readText()")
- assert link == origin+'/?build='+s.e('G.created.current.place.id')
- log('checked creator link',link,rev)
- return link
+ from urllib.parse import urlsplit,parse_qs
+ import re
+ u=urlsplit(link);params=parse_qs(u.query)
+ assert u.scheme+'://'+u.netloc==origin and u.path=='/' and not u.fragment
+ assert set(params)=={'via','from','ref','build'} and params['via']==['friend']
+ assert re.fullmatch('[a-f0-9]{32}',params['ref'][0])
+ assert params['build']==[s.e('G.created.current.place.id')]
+ assert s.e('!!G.created.current.place.by && !G.created.current.place.anonymous')
+ log('checked credited creator link for revision',rev)
+ return link,params['build'][0]
+def publish_with_credit(s):
+ s.button('Publish displayed area')
+ assert s.at('#creditPublish').is_disabled()
+ s.at('#publishRights').check()
+ transition(s,'Publish with credit','/?build=')
 def publish(s):
  # Sign-in is simulated ONLY by a local Worker test fixture, after the guest upload.
  s.main('/?create=area')
@@ -567,15 +580,16 @@ def publish(s):
  attempt(s,pkg)
  inspectDraft(s,'area')
  s.button('Publish displayed area')
+ s.button('Set up public credit')
  panel(s,'Choose your public handle')
  s.at('#publicHandle').fill('creator_touch' if s.mobile else 'creator_keys')
  s.button('Save handle')
  panel(s,label)
- transition(s,'Publish displayed area','/?build=')
- link=version(s,label,1)
+ publish_with_credit(s)
+ link,public_id=version(s,label,1)
  s.button('Get update kit')
  pkg2=kit(s)
- assert pkg2==dict(pkg,update={'id':link.split('=')[-1],'revision':1})
+ assert pkg2==dict(pkg,update={'id':public_id,'revision':1})
  # Clear only local kit receipts inside this disposable test context.
  # Updating must still use the revision carried in the checked package.
  s.e('''new Promise((resolve,reject)=>{
@@ -590,11 +604,12 @@ def publish(s):
   req.onerror=()=>reject(req.error)
  })''')
  pkg2['name']=label+' II'
- pkg2['objects'][0]['primary']['result']='Clear sky above the point.'
+ # Current starter objects are physical scenery and may not carry an action.
+ pkg2['objects'][0]['turn']=15 if pkg2['objects'][0].get('turn')!=15 else 30
  attempt(s,pkg2)
  inspectDraft(s,'area')
- transition(s,'Publish displayed area','/?build=')
- assert version(s,pkg2['name'],2)==link
+ publish_with_credit(s)
+ assert version(s,pkg2['name'],2)[1]==public_id
  s.close()
  friend=Session(browser,not s.mobile)
  try:
@@ -864,6 +879,11 @@ def visit_map(s):
  tap(s,*roof);current(s,'play')
  assert s.at('#buildInside').is_visible()
  s.click('#visitPin')
+ until(s,"!document.querySelector('#creatorMap').open || !!document.querySelector('#nearbyPin')")
+ if s.at('#nearbyPin').is_visible():
+  assert s.at('#changeLanding').is_visible()
+  log('Checked exterior proposal',s.at('#sheetContent').inner_text())
+  s.click('#nearbyPin')
  s.at('#creatorMap').wait_for(state='hidden',timeout=40000)
  if not s.release:
   assert s.e('G.hot.malmo.nav.safe(G.me[0],G.me[1]) && !G.inside')
@@ -992,7 +1012,7 @@ def journey(s):
  # Check a second, smaller block and pin dragging along the opposite frontage.
  choose(s,'55.5686226, 12.9904427');current(s,'build')
  assert 'Allansgatan' in s.at('#siteName').inner_text()
- assert 'Block and both street faces' in s.at('#mapSheet').inner_text()
+ assert 'Block and street frontage' in s.at('#mapSheet').inner_text()
  s.shot('block',False)
  pt='55.5602497, 12.9229224'
  choose(s,pt);current(s,'build')

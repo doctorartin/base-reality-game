@@ -31,7 +31,7 @@ export function actionHints(el) {
   const root=el('actionHint'),demo=el('tapDemo'),count=el('demoCount')
   const rows=['primary','alternate'].map(id=>({row:el(id+'Hint'),name:el(id+'Name')}))
   const key='base-reality.tap-demo.1'
-  let done=false,elapsed=0,displayed,prior,lesson,phase=0,press
+  let done=false,elapsed=0,displayed,prior,lesson,phase=0,bindings
   try{done=localStorage.getItem(key)==='yes'}catch{}
   function finish(){
     done=true
@@ -84,34 +84,18 @@ export function actionHints(el) {
         row.setAttribute('aria-label',label)
       }
     }
-    if(!done&&touch&&menu?.primary.id==='hug'&&menu.alternate?.id==='attack'&&!press&&dt>0)
+    if(!done&&touch&&menu?.primary.id==='hug'&&menu.alternate?.id==='attack'&&!bindings?.pressingAction&&dt>0)
       teach(dt,menu)
   }
   render.connect=input=>{
+    bindings=input
     for(const [i,node] of [...rows.map(r=>r.row),demo].entries()){
       const index=()=>node===demo?phase-1:i
       function run(menu,n){
         if(!menu||root.hidden||node.hidden||!input.button(menu,n===1))return
         if(phase)finish()
       }
-      node.onpointerdown=e=>{
-        if(press){press.cancel=true;return}
-        if(e.button!==0||node.hidden)return
-        node.setPointerCapture(e.pointerId)
-        press={node,id:e.pointerId,x:e.clientX,y:e.clientY,menu:displayed,n:index()}
-      }
-      node.onpointermove=e=>{
-        if(press?.id===e.pointerId&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>14)press.cancel=true
-      }
-      node.onpointerup=e=>{
-        if(press?.id!==e.pointerId)return
-        node.onpointermove(e)
-        const p=press
-        press=null
-        if(!p.cancel&&p.node===node)run(p.menu,p.n)
-      }
-      node.onpointercancel=node.onlostpointercapture=e=>{if(press?.id===e.pointerId)press=null}
-      node.onclick=e=>{if(!e.detail)run(displayed,index())}
+      input.actionButton(node,()=>[displayed,index()],([menu,n])=>run(menu,n))
     }
   }
   render.restore=()=>{

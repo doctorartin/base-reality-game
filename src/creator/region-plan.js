@@ -74,7 +74,7 @@ export function streetSite(atlas,offer,db=catalogue){
   const site=siteFor(atlas,blockSelection(mark,convert(surveyFrame(mark),offer.ring)))
   const section=db.links.slice(offer.start,offer.start+offer.count)
   for(const row of section){
-    if(row.sides.length!==2||row.sides.some(a=>!a.length||a.some(id=>!offer.houses.includes(id))))
+    if(row.sides.length!==2||!row.sides.some(a=>a.length)||row.sides.some(a=>!Array.isArray(a)||a.some(id=>!offer.houses.includes(id))))
       throw Error('Missing street frontage')
     const line=convert(site,row.link)
     for(let i=1;i<line.length;i++){
@@ -93,7 +93,10 @@ export function streetSite(atlas,offer,db=catalogue){
     const wall=convert(site,db.roofs[id][0])
     if(relation(site.outline,lot(wall))!==2)throw Error('Cut building')
   }
-  return {site,section,offer,regional:db.region===corridor.region,area:areaOf(site.outline),key:selectionKey(site.selection)}
+  // Carry only the selected exterior and court rings into the saved
+  // outline. The sparse regional basemap simplifies or omits some roofs.
+  const footprints=offer.houses.map(id=>db.roofs[id].map(r=>r.map(q=>ll(...q).map(precision))))
+  return {site,section,offer,footprints,regional:db.region===corridor.region,area:areaOf(site.outline),key:selectionKey(site.selection)}
 }
 // A previous expansion is still this street if that exact verified
 // perimeter is among the current proposals. Never match by title, a
@@ -157,7 +160,7 @@ function options(atlas,live,pos,db,queue,rank){
       try{
         const result=streetSite(atlas,offer,db)
         if(!live.some(p=>intersectsPlace(result.site,p)))choice=result
-      }catch{ /* No fallback to a square or to the other side alone. */ }
+      }catch{ /* Only offer a complete street and at least one full frontage. */ }
       checked.set(offer,choice)
     }
     return checked.get(offer)
@@ -179,15 +182,15 @@ function options(atlas,live,pos,db,queue,rank){
   return null
 }
 export function streetReference(map,choice){
-  const {site,section,offer}=choice,db=choice.regional?corridor:catalogue,origin=choice.regional?corridor:source
+  const {site,section,offer}=choice,db=choice.data||(choice.regional?corridor:catalogue),origin=choice.data||(choice.regional?corridor:source)
   const metric=p=>convert(site,p).map(v=>v.map(n=>+n.toFixed(3)))
   const buildings=offer.houses.map(id=>{
     const [outer,...holes]=db.roofs[id]
     return {id,geometry:'building outline',points:metric(outer),lonLat:outer.map(q=>ll(...q).map(precision)),holes:holes.map(metric)}
   })
-  const blocks=section.map(({name,link,width,sides})=>({name,width,points:metric(link),sides}))
+  const blocks=section.map(({name,way,link,width,sides})=>({name,...(way?{way}:{}),width,points:metric(link),sides}))
   const streetArea={schema:1,source:origin.region,date:origin.date,license:origin.attribution,
-    blocks,buildings:offer.houses,scope:'Use site.json for the exact selection. Both sides list complete building IDs in vectors, including inner courts. Widths are estimates. Check all entrances and junctions in the game.'}
+    blocks,buildings:offer.houses,scope:'Use site.json for the exact selection. Match the listed frontages to complete building IDs in vectors, including inner courts. An empty side is valid. Keep the existing street, pavements and surroundings continuous. Widths are estimates. Check all entrances and junctions in the game.'}
   // Replace only simplified representations for the same buildings. Leave
   // neighbouring streets and context in the ordinary map reference.
   const walls=buildings.map(b=>lot(b.points))

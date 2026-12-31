@@ -77,9 +77,9 @@ export function reviewStreet(checked,site,map={}){
     if(row.holes?.some(ring=>ring.length&&houses.some(h=>ring.every(p=>edgeDistance(h.ring,...p)>.15)&&
       !h.holes?.some(c=>ring.some(p=>edgeDistance(c,...p)>=-1.25)))))courts.push(index)
   }
-  const both=[]
+  const missingSides=[]
   for(const [index,row] of (map.streetArea?.blocks||[]).entries()){
-    if(row.sides.some(side=>side.some(id=>missed.has(id))))both.push(index)
+    if(!row.sides.some(side=>side.length)||row.sides.some(side=>side.some(id=>missed.has(id))))missingSides.push(index)
     const gap=row.points.some((p,i)=>{
       if(!i)return false
       const [x,z]=row.points[i-1],len=hypot(p[0]-x,p[1]-z)
@@ -91,10 +91,10 @@ export function reviewStreet(checked,site,map={}){
     })
     if(gap)roadsMissing.push(index)
   }
-  if(fronts.length)note('frontage.missing','Check these map.json vector indices against the current footprint evidence. Keep whole buildings on both sides. Resolve missing walls or explain changed geometry before delivery.',fronts)
-  if(both.length)note('street.sides','Recheck both building lists for these streetArea.blocks indices. Match every surveyed frontage and the adjoining sidewalks.',both)
+  if(fronts.length)note('frontage.missing','Check these map.json vector indices against the current footprint evidence. Keep the complete buildings within this selection. Resolve missing walls or explain changed geometry before delivery.',fronts)
+  if(missingSides.length)note('street.sides','Match every listed frontage to a whole building. One open side is fine. Check both sidewalks.',missingSides)
   if(courts.length)note('frontage.court','A surveyed court may be filled. Compare these map.json vector indices with house.holes and preserve open courtyards.',courts)
-  if(roadsMissing.length)note('street.junction','Check these streetArea.blocks from junction to junction. Correct missing segments or verify a real pedestrian restriction. Test both directions.',roadsMissing)
+  if(roadsMissing.length)note('street.junction','Check these streetArea.blocks along the whole marked route. Correct missing segments or verify a real pedestrian restriction. Test both directions.',roadsMissing)
   const water=patches.filter(p=>p.surface==='water')
   const crossing=[]
   for(const [i,row] of (map.vectors||[]).entries()){

@@ -38,9 +38,9 @@ export function challenges(api){
       games.push({...local,local,points,x:points[0].x,z:points[0].z,draft:!!asset.place.draft})
     }
   }
-  function unload(asset){
+  function unload(asset,retainCar=false){
     if(assetOf(route)===asset)close()
-    if(car?.place===asset)retire()
+    if(!retainCar&&car?.place===asset)retire()
     for(let i=games.length-1;i>=0;i--)if(games[i].place===asset.place.id)games.splice(i,1)
     places.delete(asset.place.id)
     waitingForMove.delete(asset)

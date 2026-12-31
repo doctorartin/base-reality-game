@@ -220,6 +220,6 @@ export function nativePlan(site,map,name,coverage={},version=3){
   }
   Object.assign(coverage,{sourceOutlines:outlines,modeledOutlines:coverage.inventory?.filter(s=>s.status==='retained').length??houses.length,omittedVectorIndices:skipped,
     omittedSegments:lines.length-lanes.length,note:ext?'Only the protected route is verified. Continuation past its lip is inferred.':
-    (site.outline?'Keep each complete surveyed building and both street faces. ':'Rings may be clipped at the claim. ')+'Preserve source points. Review all inferred finishes, access, people, vegetation and road widths. A missing outline never establishes an empty lot.'})
+    (site.outline?'Keep each complete surveyed building and any open street frontage. ':'Rings may be clipped at the claim. ')+'Preserve source points. Review all inferred finishes, access, people, vegetation and road widths. A missing outline never establishes an empty lot.'})
   return pkg
 }

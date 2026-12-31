@@ -1,6 +1,8 @@
 // Each chunk keeps its own scene, doors, colliders and local metre frame.
 // Only already-loaded chunks share travel bounds. Retain courtyards and
 // subtract the small tolerance used to weld independently rounded outlines.
+import {regionalFootprint} from '../malmo/coverage.js'
+import {frameFor} from '../malmo/world-grid.js'
 import {project,local,wrap,selectionKey} from './site.js'
 import {buffer,joinedWalls} from './block-geometry.js'
 import {nearbySolids} from './streetscape.js'
@@ -45,19 +47,20 @@ export async function privateCity(entry,atlas,read){
     city=checkCityPackage({format:cityFormat,name:root.name,plan,chunks:rows.map(r=>r.package)},atlas)
   }catch(error){fail(error.message)}
   const origin=city.chunks[ids.indexOf(id)].site
+  const regional=city.chunks.every(c=>regionalFootprint(c.site))
   const parts=new Map(),rings=[]
   for(const checked of city.chunks){
     const {index,package:pkg}=checked,row=rows[index]
     if(selectionKey(row.package.selection)!==selectionKey(pkg.selection))
       fail('The saved area changed. Re-upload the combined file.')
-    const site=checked.site===origin?origin:citySite(origin,checked.site)
+    const site=regional?frameFor(checked.site):checked.site===origin?origin:citySite(origin,checked.site)
     const place={id:row.id,batch,ordinal:index,cityId:city.city,scale:city.scale,buildName:city.name,links:[],
       name:pkg.name,detail:pkg.detail,credit:pkg.credit,rev:row.revision,kind:site.kind,selection:site.selection,
-      by:'Your draft',draft:true}
+      by:'Your draft',draft:true,ring:site.ring,mark:site.mark,regional}
     verified.set(site,checked)
     const ring=site.outline.map(p=>project(site.game,p))
     rings.push(ring)
-    parts.set(row.id,{site,pkg,place,ring})
+    parts.set(row.id,{site,pkg,place,ring,privatePart:true})
   }
   for(const {a,b,ll} of city.links){
     parts.get(ids[a]).place.links.push({id:ids[b],ll})
@@ -66,7 +69,7 @@ export async function privateCity(entry,atlas,read){
   // The perimeter is for the radar only. Travel still requires a mounted,
   // linked scene and its actual building, water and prop collision masks.
   const perimeter=weld(rings)
-  return {...entry,...parts.get(id),area:{parts,perimeter,atlases:{}}}
+  return {...entry,...parts.get(id),area:{parts,perimeter,atlases:{},regional,root:batch}}
 }
 
 // Distance to a sampled midpoint can be hundreds of metres off along the

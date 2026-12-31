@@ -1,8 +1,11 @@
+import {edgeDistance} from './contract.js'
 import {localPoint} from '../exterior.js'
-import {crossings,crossingOf,localBuild,locate,joinStreet,clearArrival} from '../malmo/links.js'
+import {proximity} from '../malmo/proximity.js'
+import {gridFor,indexedBlock,afterReadback} from '../malmo/world-grid.js'
+import {streamable,localBuild,locate,joinStreet,clearArrival} from '../malmo/links.js'
 import {citySite,cityPoint,cityBounds,privateCity,nextPart} from './city-stream.js'
 import {listPlaces,readBuild,buildId,draftId,requested,pack,drafts} from './store.js'
-import {contains,project,siteFor,intersectsPlace} from './site.js'
+import {contains,project,siteFor,intersectsPlace,selectionKey} from './site.js'
 import {finishStreet} from './streetscape.js'
 import {attach,attachSteps,mountEntrance} from './scene.js'
 import {world} from '../shared.js'
@@ -58,22 +61,35 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
       }
     }
   }
-  // A transient failure of the initial catalogue or registry cannot
-  // permanently turn a published destination into an empty street.
-  // Retry only on an actual approach, at most twice, never in drafts.
-  let retryIndex=false,retries=0
-  const approaches=crossings.map(({selection:s})=>localPoint([s.lon,s.lat]))
-  function recoverIndex(x,z){
-    if(!retryIndex||retries>=2||performance.now()<retryIndex||!outside.malmo?.field||
-       draftId||globalThis.navigator?.onLine===false)return
-    if(approaches.some(([a,b])=>(x-a)**2+(z-b)**2<1050**2)){
-      retries++;refresh()
-    }
+  // A single short version check covers all public geometry. No player
+  // coordinates, draft identifiers or private state enter this request.
+  let at=gridFor([]),sequence,nextRead=Infinity,inflight,again=false,retired=new Set()
+  // Use one proximity queue for public places and validated local parts.
+  // Local parts always resolve from the in-memory snapshot, never by URL.
+  let wanted=new Set(),generation=0
+  const privateRows=()=>primary?.draft&&primary.area?.regional?
+    Array.from(primary.area.parts.values(),part=>({...indexedBlock(part.place),part})):[]
+  const obscures=p=>primary?.draft&&(primary.area?
+    [...primary.area.parts.values()].some(part=>intersectsPlace(part.site,p)):intersectsPlace(primary.site,p))
+  function setDirectory(rows,lookup=gridFor(rows)){
+    directory=rows;at=lookup
+    links.clear()
+    for(const row of rows)if(row.regional)links.set(row.meta.id,row)
   }
-  async function refresh(){
-    retryIndex=false
-    if(primary?.area){
-      // Private areas do not depend on the public catalog. Warm the first
+  const regionalSession=()=>!primary||!!primary.asset?.regional||primary.site.kind!=='area'
+  const invalidate=()=>{if(inflight)again=true;else nextRead=0}
+  function refresh(conditional=false){
+    if(inflight){if(!conditional)again=true;return inflight}
+    inflight=readDirectory(conditional).finally(()=>{
+      inflight=null
+      if(again){again=false;nextRead=0}
+    })
+    return inflight
+  }
+  async function readDirectory(conditional){
+    nextRead=performance.now()+24000
+    if(primary?.area&&!primary.area.regional){
+      // Remote private areas do not depend on the public catalog. Warm the first
       // approach (and any immediate junction) before the opening frame.
       const m=primary.asset
       while(installed.size<4){
@@ -85,36 +101,46 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
       return
     }
     try{
-      const listings=await listPlaces()
-      if(primary?.place.batch)return
-      // This world instance is isolated from the two city directories.
-      neighbours=listings.places
+      // A publication can complete while an older catalog is in flight.
+      // Discard the earlier snapshot before it can retire the promoted scene.
+      const begin=generation
+      const listings=await listPlaces(conditional?sequence:undefined)
+      if(begin!==generation)return false
+      if(listings.unchanged&&listings.seq===sequence)return true
+      if(primary?.place.batch&&!primary.asset?.regional)return
+      // An unpublished overlay never appears here. It wins locally over its own public revision.
+      neighbours=listings.places.filter(p=>!obscures(p))
       for(const [id,m] of installed)m.street?.context?.(neighbours.filter(q=>q.id!==id))
       if(primary?.site.kind==='area'&&!primary.asset?.regional)return
-      const playable=listings.places.filter(p=>!p.legacy)
+      const playable=neighbours.filter(p=>!p.legacy)
       const atlas=await pack('registry')
-      directory=[]
-      links.clear()
-      rooms.clear();roomRevision++
-      if(primary?.site.entry)register(primary.site,primary.place)
+      if(begin!==generation)return false
+      const fresh=privateRows(),interiors=[]
+      const seen=new Set()
       for(const meta of playable){
-        if(primary&&(primary.place.id===meta.id||primary.place.draft&&intersectsPlace(primary.site,meta)))continue
-        if(meta.kind==='interior'){register(siteFor(atlas,meta.selection),meta);continue}
+        if(primary?.place.id===meta.id&&!primary.asset?.regional)continue
+        if(meta.kind==='interior'){interiors.push([siteFor(atlas,meta.selection),meta]);continue}
         if(meta.kind==='area'){
-          if(!draftId&&crossingOf(meta)&&meta.ring?.length){
-            const [x,z]=localPoint(meta.mark)
-            const item={meta,x,z,regional:true,reach:meta.selection.size*.71,ring:meta.ring.map(localPoint)}
-            directory.push(item)
-            links.set(meta.id,item)
-          }
+          if(streamable(meta))fresh.push(indexedBlock(meta))
           continue
         }
         const site=siteFor(atlas,meta.selection)
         const [l,t,r,b]=site.bounds,[x,z]=project(site.game,[(l+r)/2,(t+b)/2])
         // A long block's centre may be hundreds of metres from the
         // approved mouth. Load at the approach and retain the whole lot.
-        directory.push({meta,x,z,reach:site.outline?Math.hypot(r,(b-t)/2):0})
+        fresh.push({meta,x,z,reach:site.outline?Math.hypot(r,(b-t)/2):0})
       }
+      const lookup=gridFor(fresh)
+      for(const row of fresh)if(row.regional){
+        const id=row.meta.id
+        if(links.get(id)?.meta.rev!==row.meta.rev){failed.delete(id);retried.delete(id)}
+        seen.add(id)
+      }
+      retired=new Set([...installed].filter(([id,m])=>m.regional&&!m.place.draft&&!seen.has(id)).map(([id])=>id))
+      setDirectory(fresh,lookup);sequence=listings.seq
+      rooms.clear();roomRevision++
+      if(primary?.site.entry)register(primary.site,primary.place)
+      for(const pair of interiors)register(...pair)
       for(const [key,f] of facades)if(!rooms.has(key)){
         if(f.mesh){
           f.mesh.removeFromParent()
@@ -123,9 +149,13 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
         }
         facades.delete(key)
       }
+      return true
     }catch{
-      primary?.asset?.street?.context?.([])
-      if(!draftId&&(!primary||primary.asset?.regional))retryIndex=performance.now()+(retries?8000:750)
+      // Retain a working directory on timeout. A fresh player can retry
+      // automatically even far away from the original two guided trips.
+      if(!directory.length)primary?.asset?.street?.context?.([])
+      nextRead=performance.now()+(directory.length?12000:5000)
+      return false
     }
   }
   let bounds,dirty=false
@@ -134,7 +164,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
   // against the current player and occupied car at the point of commit.
   let pending
   function prepareScene(res,defer){
-    const area=primary?.area
+    const area=primary?.area?.regional?null:primary?.area
     if(area&&!area.atlases.parts)area.atlases.parts=Array.from(area.parts.values())
     const preview=area&&{defer,atlases:area.atlases,adjacent:[...area.parts.values()].filter(p=>p.site!==res.site).map(p=>p.site)}
     return attachSteps(res.site,res.pkg,outside.scene,res.place,outside.sky.material.map,res.surround,preview)
@@ -153,19 +183,20 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
       }catch(error){asset.dispose();throw error}
     }
     if(asset.street){
-      if(neighbours.length)asset.street.context?.(neighbours.filter(q=>q.id!==res.place.id))
-      asset.walkers=installWalkers(asset,outside,defer)
-      const local=creatorRooms(asset)
-      const unbind=bindStreetInteriors(asset,res.draft?.trial)
-      for(const [slot,room] of local)inline.set(slot,room)
-      let detach
-      try{detach=onMount?.(asset)}catch(error){
+      let local,unbind,detach
+      try{
+        if(neighbours.length)asset.street.context?.(neighbours.filter(q=>q.id!==res.place.id))
+        asset.walkers=installWalkers(asset,outside,defer)
+        local=creatorRooms(asset)
+        unbind=bindStreetInteriors(asset,res.draft?.trial)
+        for(const [slot,room] of local)inline.set(slot,room)
+        detach=onMount?.(asset)
+      }catch(error){
         unbind?.()
-        for(const [slot] of local)inline.delete(slot)
+        for(const [slot,room] of local||[])if(inline.get(slot)===room)inline.delete(slot)
         unplug?.()
-        for(const p of asset.walkers){
-          const i=outside.people.indexOf(p)
-          if(i>=0)outside.people.splice(i,1)
+        for(const p of outside.people.filter(p=>p.placeActor===asset)){
+          outside.people.splice(outside.people.indexOf(p),1)
           p.g.removeFromParent();p.distant?.removeFromParent()
         }
         asset.dispose()
@@ -178,14 +209,16 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
         detach?.()
       }
     }
+    else if(unplug)asset.detach=unplug
     installed.set(res.place.id,asset)
-    if(res.place.batch)dirty=true
+    if(res.place.batch&&!asset.regional)dirty=true
     return asset
   }
-  // One validated, read-only public package at a time. Start before
+  // Stage validated packages off-screen under a bounded budget. Start before
   // geometry comes into view. A timeout, mismatch or renderer failure
   // leaves the ordinary drivable street in place.
   async function approach(res,u,v,reach){
+    const {id,rev}=res.place
     const candidate=locate(res)
     const task=prepareScene(candidate,true)
     for(;;){
@@ -202,12 +235,32 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
           while(!clearArrival(staged,player,driving())&&performance.now()<expires){
             await new Promise(resolve=>setTimeout(resolve,100))
           }
-          if(installed.has(res.place.id)||Math.hypot(u-player.x,v-player.z)>reach+610){
-            it.value.dispose()
+          const prev=installed.get(id)
+          if(!wanted.has(id)||res.place.id!==id||!links.has(id)||links.get(id).meta.rev!==rev||prev&&prev.place.rev===rev||
+            prev&&(prev===occupied()||prev===current||prev===chamber)||Math.hypot(u-player.x,v-player.z)>reach+610){
+            staged.dispose()
             return
           }
+          // Keep the arrival, the active scene and the occupied car pinned.
+          // Re-evaluate the eviction under the player's actual pose at commit.
+          let victim
+          if(!prev){
+            const places=[...installed.values()].filter(m=>m.regional)
+            if(places.length>=6){
+              const distance=m=>Math.hypot(m.cx-player.x,m.cz-player.z)
+              victim=places.filter(m=>!wanted.has(m.place.id)&&m!==primary?.asset&&m!==current&&m!==occupied()&&m!==chamber&&
+                !m.contains(player.x,player.z,-24)).sort((a,b)=>distance(b)-distance(a))[0]
+              if(!victim){staged.dispose();return}
+            }
+          }
+          if(!clearArrival(staged,player,driving())){staged.dispose();throw Error('Busy approach')}
+          // Nothing yields across the swap. If the area cannot mount,
+          // the intact lower road remains usable and a retry is scheduled.
+          if(prev)remove(prev)
+          const next=mount(candidate,true,staged)
+          if(victim)remove(victim)
           staged.group.visible=true
-          mount(candidate,true,staged)
+          if(res.place.id===primary?.place.id&&!primary.draft)Object.assign(primary,candidate,{asset:next})
           fillCast()
           signal('authored.ready')
           return
@@ -215,25 +268,52 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
       }while(performance.now()<until)
     }
   }
+  // Rebuild only when the catalog changes. A single local overlay is
+  // intentionally absent from that catalog, but its owner can return to it.
+  let measured,measure
+  function nearestBuilt(){
+    if(!outside.malmo?.field||current||!regionalSession()||pendingStreet())return
+    if(measured!==directory){
+      const privateOne=primary?.draft&&primary.asset?.regional&&!primary.area
+      measure=proximity(privateOne?[...directory,indexedBlock(primary.place)]:directory)
+      measured=directory
+    }
+    return measure(player.x,player.z,failed)
+  }
   // A published block cannot be offered as a fresh build even if the
   // detail request timed out. Use only its public footprint for this hint.
   function pendingStreet(){
     if(current||!links.size)return
-    for(const {meta,x,z,reach,ring} of links.values()){
-      if(Math.abs(x-player.x)>reach||Math.abs(z-player.z)>reach||installed.has(meta.id))continue
+    for(const {meta,x,z,reach,ring,regional} of at(player.x,player.z)){
+      if(!regional||Math.abs(x-player.x)>reach||Math.abs(z-player.z)>reach||installed.has(meta.id))continue
       if(contains(ring,[player.x,player.z]))return {name:meta.name,failed:failed.has(meta.id)&&!waiting.has(meta.id)}
     }
   }
   async function nearby(x,z){
-    for(const {meta,x:u,z:v,reach,regional} of directory){
-      if(regional&&!outside.malmo?.field)continue
-      if((u-x)**2+(v-z)**2>((regional?520:155)+reach)**2||installed.has(meta.id)||waiting.has(meta.id)||performance.now()<(failed.get(meta.id)||0))continue
+    const all=at(x,z)
+    const close=[]
+    if(outside.malmo?.field)for(const row of all){
+      if(!row.regional||Math.hypot(row.x-x,row.z-z)>520+row.reach)continue
+      const d=Math.max(0,-edgeDistance(row.ring,x,z))
+      if(d<=520)close.push({d,row})
+    }
+    const priority=close.sort((a,b)=>a.d-b.d).slice(0,5).map(o=>o.row)
+    wanted=new Set(priority.map(row=>row.meta.id))
+    for(const {meta,x:u,z:v,reach,regional,part} of [...priority,...all.filter(row=>!row.regional)]){
+      const id=meta.id,prev=installed.get(id)
+      if(prev&&(!regional||prev.place.rev===meta.rev||prev===previous||prev===current||prev===occupied()))continue
+      if((u-x)**2+(v-z)**2>((regional?520:155)+reach)**2||waiting.has(id)||performance.now()<(failed.get(id)||0))continue
+      if(regional&&(!wanted.has(id)||!links.has(id)||links.get(id).meta.rev!==meta.rev))continue
       if(waiting.size>=2)return
-      waiting.add(meta.id)
+      waiting.add(id)
       try{
-        const res=await readBuild(meta.id)
+        const res=part||await readBuild(id,false,regional)
         if(regional){
-          if(res.place.id!==meta.id||!localBuild(res))throw Error('Public place changed')
+          if(res.place.id!==meta.id||res.place.rev!==meta.rev||links.get(meta.id)?.meta.rev!==meta.rev||
+            !localBuild(res)||selectionKey(res.site.selection)!==selectionKey(meta.selection)){
+            invalidate()
+            throw Error('Public place changed')
+          }
           if(Math.hypot(u-player.x,v-player.z)<=reach+610)await approach(res,u,v,reach)
           retried.delete(meta.id)
           failed.delete(meta.id)
@@ -246,12 +326,12 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
         failed.set(meta.id,performance.now()+(quick?1000:15000))
         if(regional)signal('ghost.failed')
       }
-      finally{waiting.delete(meta.id)}
+      finally{waiting.delete(id)}
     }
   }
   function remove(m){
     m.detach?.();m.dispose();installed.delete(m.place.id)
-    if(m.place.batch)dirty=true
+    if(m.place.batch&&!m.regional)dirty=true
   }
   function idle(run,timeout){
     if(globalThis.requestIdleCallback)requestIdleCallback(run,{timeout})
@@ -294,8 +374,9 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
   }
   function prepare({target,victim},defer=false,prepared){
     const asset=mount(target,defer,prepared)
-    asset.street.showContext(false)
+    asset.street.showContext?.(false)
     if(victim)remove(victim)
+    if(asset.regional)return
     updateBounds()
     if(defer){
       warming.add(asset)
@@ -397,6 +478,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
     dirty=false
     if(!primary?.area)for(const m of assets)m.street?.context?.(assets.filter(a=>a!==m).map(a=>a.site))
   }
+  const checkDirectory=()=>refresh(true)
   let age=2
   function tick(dt,inside){
     age+=dt
@@ -404,24 +486,31 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
     if(inside)current=chamber
     else {
       const {x,z}=player
-      const city=!!primary?.place.batch
-      const refresh=age>(primary?.area ? .18 : city ? .36 : .75)
+      const city=!!primary?.place.batch&&!primary.asset?.regional
+      const refresh=age>(city&&primary?.area ? .18 : city ? .36 : .75)
       if(refresh){
         age=0
-        if(retryIndex)recoverIndex(x,z)
+        if(regionalSession()&&outside.malmo?.field&&!inflight&&performance.now()>=nextRead&&
+          !document.hidden&&globalThis.navigator?.onLine!==false)checkDirectory()
+        for(const id of retired){
+          const m=installed.get(id)
+          if(m===occupied())continue
+          if(m)remove(m)
+          retired.delete(id)
+        }
         if(directory.length)nearby(x,z)
         if(facades.size)nearbyDoors(x,z)
       }
       for(const m of installed.values()){
         const d=(m.cx-x)**2+(m.cz-z)**2
-        if(!primary?.area&&d>(m.regional?610+m.radius:(city?130:208)+(m.site.outline?m.radius:0))**2&&m!==primary?.asset&&
+        if((!primary?.area||primary.area.regional)&&d>(m.regional?610+m.radius:(city?130:208)+(m.site.outline?m.radius:0))**2&&m!==primary?.asset&&
           (!(city||m.regional)||occupied()!==m)){
           remove(m);continue
         }
         if(m.regional){
           m.group.visible=d<(m.radius+355)**2
           if(refresh&&m.nextWalker&&d<(m.radius+110)**2)fillCast()
-        }else if(!primary?.area)m.group.visible=d<(m.radius+135)**2
+        }else if(!primary?.area||primary.area.regional)m.group.visible=d<(m.radius+135)**2
         else if(refresh)m.group.visible=m.contains(x,z,m.group.visible?-210:-175)
         if(refresh&&m.group.visible&&m.street?.detail)m.street.detail(...m.here(x,z))
         if(m.contains(x,z,m.site.kind==='infill'?-1.8:0))current=m
@@ -449,7 +538,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
     if(current!==previous){
       previous=current
       world.currentBuild=current?.place.draft?null:current?.place
-      onChange(current?.place,primary?.draft)
+      onChange(primary?.draft&&!current?.place.draft?primary.place:current?.place,primary?.draft)
     }
   }
   // The private map can inspect every validated outline without rendering
@@ -475,9 +564,102 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
       }
       return asset(part)
     }
-    return {parts,asset,destination,perimeter:area?.perimeter,room:!!site.entry}
+    const nearbyPublic=neighbours.filter(p=>p.kind!=='interior'&&p.ring?.length&&!intersectsPlace(site,p)).map(p=>p.ring)
+    return {parts,asset,destination,neighbours:nearbyPublic,perimeter:area?.perimeter,room:!!site.entry,regional:!!primary.asset?.regional}
   }
-  return {source,refresh,tick,roomKey,entrances,previewPlan,
+  function liveScene(m){
+    return !!(m&&m.group.parent===outside.scene&&m.group.children.length&&
+      (!m.site.regional||m.regional&&m.detach&&m.citySolid))
+  }
+  function mounted(id){
+    if(!primary?.draft||(primary.area?.root||primary.draft.id)!==id||primary.site.entry)return false
+    const m=installed.get(primary.place.id)
+    return primary.asset===m&&liveScene(m)
+  }
+  // Check unseen sections before a combined submission. Bound peak memory
+  // to a single temporary mesh. It never enters the gameplay or nav pools.
+  async function ready(id){
+    if(!mounted(id))return false
+    if(!primary.area)return true
+    try{
+      for(const part of primary.area.parts.values()){
+        const m=installed.get(part.place.id)
+        if(m){if(!liveScene(m))return false;continue}
+        const task=prepareScene(part,true)
+        for(;;){
+          await new Promise(resolve=>idle(resolve,30))
+          const until=performance.now()+4
+          let it
+          do{it=task.next()}while(!it.done&&performance.now()<until)
+          if(!it.done)continue
+          const a=it.value
+          try{
+            if(a.site.regional)outside.malmo?.field?.check?.(a.site.regional)
+            if(!a.street||!a.group.children.length||!Array.isArray(a.blocks)||a.site.regional&&!outside.malmo?.field)return false
+          }finally{a.dispose()}
+          break
+        }
+      }
+      return mounted(id)
+    }catch{return false}
+  }
+  // Verify ALL mappings before changing ANY. Keep the actual groups,
+  // collision callbacks, rooms and car objects in the same frame.
+  function promote(id,res,members=[res]){
+    if(!mounted(id))throw Error('The local scene is unavailable.')
+    const area=primary.area
+    const rows=area?[...area.parts.values()]:[primary]
+    const different=()=>{throw Error('The published location has changed.')}
+    if(members.length!==rows.length||new Set(members.map(r=>r.place.id)).size!==rows.length)different()
+    const moves=rows.map((row,i)=>{
+      const key=row.place.id,m=installed.get(key),p=members[i].place
+      if(!p||p.draft||installed.has(p.id)||(area?(p.batch!==res.place.id||p.ordinal!==i):!!p.batch)||
+        selectionKey(row.site.selection)!==selectionKey(p.selection)||
+        JSON.stringify(row.site.ring)!==JSON.stringify(p.ring)||
+        (row.site.regional&&!localBuild(members[i]))||m&&!liveScene(m))different()
+      return {row,key,m,p}
+    })
+    // Prepare before moving any live object. A delayed or failed catalog
+    // refresh must not briefly point the builder back to a different area.
+    const committed=primary.asset.regional?afterReadback(directory,moves.map(v=>v.p)):null
+    const lookup=committed&&gridFor(committed)
+    for(const {row,key,m,p} of moves){
+      const assign=()=>{
+        if(m)installed.delete(key)
+        for(const field of Object.keys(row.place))delete row.place[field]
+        Object.assign(row.place,p)
+        if(m)installed.set(p.id,m)
+        delete row.pkg.update
+        delete row.privatePart
+      }
+      if(m?.rebind)m.rebind(assign)
+      else assign()
+      retired.delete(p.id)
+    }
+    if(area){
+      area.parts=new Map(rows.map(row=>[row.place.id,row]))
+      area.root=res.place.id
+      if(area.regional){
+        delete primary.area
+        wanted.clear()
+      }
+    }
+    if(committed){
+      setDirectory(committed,lookup)
+      for(const {p} of moves){failed.delete(p.id);retried.delete(p.id)}
+    }
+    delete primary.draft
+    delete primary.privatePart
+    primary.place=primary.asset.place
+    previous=current
+    world.currentBuild=current?.place
+    onChange(current?.place)
+    generation++
+    measured=null
+    sequence=undefined
+    invalidate()
+  }
+  return {source,refresh,invalidate,tick,nearestBuilt,roomKey,entrances,previewPlan,mounted,ready,promote,
     get roomRevision(){return roomRevision},
     get current(){return current},
     get primary(){return primary},
@@ -486,18 +668,23 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
     get connected(){return !!current?.regional},
     get pendingStreet(){return pendingStreet()},
     load(res){
+      measured=null
       primary=res
       if(res.site.entry){
         register(res.site,res.place)
         nearbyDoors(res.site.entry.x,res.site.entry.z)
         return null
       }
-      if(outside.malmo?.field&&localBuild(res)){
+      if(localBuild(res)){
+        if(!outside.malmo?.field)throw Error('The surrounding map could not load. Reopen this area to retry.')
         const connected=locate(res)
         primary.asset=mount(connected)
         primary.site=connected.site
       }else primary.asset=mount(res)
       if(dirty)updateBounds()
+      if(res.area?.regional){
+        setDirectory(privateRows())
+      }
       return primary.asset
     },
     async room(slot){

@@ -18,10 +18,11 @@ import {activityKinds,inputContext} from './input-context.js'
 export const postal='MMA-REACH-NEPTUNIGATAN-1'
 const find=id=>document.getElementById(id)
 const query=new URLSearchParams(location.search)
-const driveOnly=document.body.dataset.pilot!==undefined&&['streets','emporia','ovagen'].includes(query.get('drive'))
+const driveOnly=document.body.dataset.pilot!==undefined&&['streets','emporia','ovagen','existing','arrival'].includes(query.get('drive'))
 const stage=document.body.dataset.replayStage==='1'
 const testing=stage?{active:true}:testBrowser(query)
 if(driveOnly)testing.active=true
+export const excludedBrowser=()=>testing.active
 // This opt-in encounter link cannot take over an area, draft or invitation.
 export const escapeTest=location.search==='?playtest=escape'&&!location.hash
 let device=crypto.randomUUID(),previous=false
@@ -54,7 +55,7 @@ const silent=()=>{}
 export const sharingLoop=escapeTest||stage?{payoff:silent,city:silent,describe:silent,dismiss:silent}:
   sharing(find,journey,(id,...args)=>share(id||here(),...args),entryPlan)
 if(escapeTest)for(const id of ['shareHere','copyHere','guideMoment','invite','shareBuild'])find(id).style.display='none'
-export async function api(url,body){
+export async function api(url,body,editingKey){
   if(stage)throw Error('Replay is offline.')
   if(playtest){
     if(url==='world')return {signed:false,places:[]}
@@ -65,6 +66,18 @@ export async function api(url,body){
   const init={headers:{...headers,'Content-Type':body instanceof Uint8Array?'application/zip':'application/json'},method:body?'POST':'GET',body:body instanceof Uint8Array?body:JSON.stringify(body),cache:'no-store',
     ...(url==='feedback'?{referrerPolicy:'origin',redirect:'error'}:{}),
     signal:AbortSignal.timeout(/^creator\/(publish-city|renew)/.test(url)?60000:body instanceof Uint8Array?35000:8000)}
+  // A restricted pilot can substitute an immutable signed-out GET for the
+  // public catalog. This flag grants no access and never carries an ID.
+  if(driveOnly&&query.get('drive')==='existing'&&url.startsWith('creator/'))
+    init.headers['X-BR-Readback']='1'
+  if(editingKey){
+    if(!/^creator\/(publish|publish-city|notice|rollback|history)(\?id=p-[a-f0-9]{32})?$/.test(url)||
+      !/^[a-f0-9]{64}$/.test(editingKey))throw Error('This editing key cannot be used here.')
+    init.headers['X-BR-Edit']=editingKey
+    if(/^creator\/(publish|rollback)/.test(url))init.headers['X-BR-Rights']='confirmed'
+    init.redirect='error'
+    init.referrerPolicy='no-referrer'
+  }
   if(url==='play/commit')return keepaliveFetch('/api/'+url,init,readReply)
   return readReply(await fetch('/api/'+url,init))
 }

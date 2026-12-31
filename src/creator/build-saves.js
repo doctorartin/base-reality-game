@@ -54,7 +54,8 @@ async function access(mode,run){
 const fields=['id','build','attempt','resumed','kit','date','lastWorked','until','scope','area','ring','pin','region',
   'name','filename','restoredFrom','engine','version','release','basis','mapPin','selection','expectedPlan','cityPlan','ids',
   'edit','revision','revisionOf','room','evidence','trial','renewCity','progress','shared','sharedRev','playable',
-  'combined','pending','canAddRoom','error','step','conflict','status']
+  'combined','pending','canAddRoom','error','step','conflict','status',
+  'ticket','street','footprints','engineIndex','estimated','district','zipConfirmed','aiOpen']
 function describe(row){
   const meta={}
   for(const key of fields)if(row[key]!==undefined)meta[key]=row[key]
@@ -186,10 +187,14 @@ export function markBuild(id,patch){
     if(patch.playable)item.playable=true
     if(patch.resumed)item.resumed=true
     if(patch.progress)item.progress=patch.progress
+    if(item.kit&&patch.zipConfirmed===true)item.zipConfirmed=true
+    if(item.kit&&typeof patch.aiOpen==='boolean')item.aiOpen=patch.aiOpen
+    if(patch.receipt&&!item.shared)item.receipt=patch.receipt
     if(patch.status&&!item.shared)item.status=patch.status
     if(patch.shared&&(!item.shared||item.shared===patch.shared&&patch.sharedRev>(item.sharedRev||0))){
       item.shared=patch.shared
       item.sharedRev=patch.sharedRev
+      delete item.receipt
     }
     store.put(row)
     if(!row.summary)indexDraft(store,row)

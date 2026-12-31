@@ -22,11 +22,37 @@ hardscape(new Group(),data,mats,nav,roads)
 collectSights(data,nav)
 populate(data,nav,roads,mats)
 const refs=nav.objects.length,group=new Group(),dispose=g=>{
- g.userData.detach()
+ g.userData.detach?.()
  g.removeFromParent()
  for(const mesh of g.children)mesh.geometry.dispose()
 }
 const field=await makeField({atlas,group,mats,nav,dispose})
+// Fault during registration of a live cell must expose neither a hole
+// in the low-detail mesh nor a partial set of authored collisions.
+{
+ const e=1269.7,s=-330.3
+ field.update(e,s,true)
+ const cut=[[e-16,s-24],[e+16,s-24],[e+16,s+24],[e-16,s+24]]
+ field.check(cut)
+ const nodes=[...group.children],attach=nav.mountFootprints,put=nav.mountPlace
+ let probes=0,steps=0
+ nav.mountPlace=probe=>{probes++;const drop=put(probe);return ()=>{probes--;drop()}}
+ nav.mountFootprints=items=>{
+   if(++steps===2)throw Error('test refused collider')
+   return attach(items)
+ }
+ assert.throws(()=>field.link(cut,()=>null),/test refused collider/)
+ assert.equal(probes,0)
+ assert(nodes.length===group.children.length&&nodes.every(c=>c.parent===group))
+ nav.mountFootprints=attach
+ const release=field.link(cut,()=>null)
+ assert.equal(probes,1)
+ release()
+ assert.equal(probes,0)
+ nav.mountPlace=put
+ field.clear()
+ console.log('PASS failed mount rolled back mesh and collider registration, successful retry and unload')
+}
 const car={width:1.9,length:4.54,height:1.61,kind:'compact'}
 const old=xz(750,1637)
 assert(travelEdge(...old)<0&&!unbuiltStreet(...old),'Control shows the former clip')
@@ -171,6 +197,35 @@ assert(!unbuiltStreet(...xz(3000,3500)))
 assert(outerMargin(...xz(2803,3500))<0)
 console.log('PASS visible shells and physical coverage unload together, no authored door or spawn rights')
 
+{
+  const {compactPlan}=await import('../../src/creator/compact-street.js')
+  const {intersectsPlace}=await import('../../src/creator/site.js')
+  const registry=JSON.parse(gunzipSync(file('src/creator/registry.gz')))
+  const offers=JSON.parse(gunzipSync(file('src/malmo/street-offers.gz')))
+  const clear=(x,z)=>nav.safe(x,z,0,.29,null,true)&&nav.ground(x,z)==null
+  for(const pos of [[1055,-43.35], [1466.755,-912.945], [-758.04,1083.685],[909.525,-354.545]]){
+    field.update(...pos,true)
+    assert(clear(...xz(...pos))&&unbuiltStreet(...xz(...pos)),'Invalid start '+pos)
+    const pick=live=>compactPlan(registry,live,pos,clear,offers,atlas.roads)
+    const first=pick([])
+    assert(first&&!first.alternate,'At-grade fit '+pos)
+    const {site,section}=first.choices[0]
+    for(const {link,width} of section)for(let k=1;k<link.length;k++){
+      const [x,y]=link[k-1],dx=link[k][0]-x,dy=link[k][1]-y,len=Math.hypot(dx,dy)
+      for(let j=0;j<=Math.ceil(len);j++){
+        const f=j/Math.ceil(len)
+        const sidewalk=width*.5+1
+        for(const a of [-sidewalk,0,sidewalk]){
+          const p=xz(x+dx*f+dy*a/len,y+dy*f-dx*a/len)
+          assert(unbuiltStreet(...p)&&clear(...p),'Blocked street or pavement at '+p)
+        }
+      }
+    }
+    const other=pick([site])
+    assert(!other||other.choices.every(c=>!intersectsPlace(c.site,site)))
+    console.log('PASS physical field and complete street kit',section[0].name,Math.round(first.choices[0].area))
+  }
+}
 console.log('bounds',field.stats())
 assert(nav.objects.length===refs)
 field.clear()

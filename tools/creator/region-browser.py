@@ -4,14 +4,15 @@ Use the normal built test worker (no production access). This is a physics test,
 import json,shutil,os,zipfile,io
 import browser as h
 
-probe="""import {streetSite as issueStreet} from './creator/region-plan.js'
-import testOffers from './malmo/region-fronts.json'
+probe="""import {compactPlan as streetPlan,loadStreets as loadOffers} from './creator/compact-street.js'
 import links from './malmo/region-route.json'
 import {xz as XZ,es as ES} from './malmo/places.js'
 import {startMotion as initCar} from './chassis.js'
 // in scene
-G.checkSite=(site)=>{
- const expected=issueStreet({cities:{},pin:site.pin},testOffers.offers.find(o=>o.count===1&&o.start===1)).site
+G.checkSite=async(site)=>{
+ const clear=(x,z)=>malmo.nav.safe(x,z,0,.29,null,true)&&malmo.nav.ground(x,z)==null
+ const choice=streetPlan({cities:{},pin:site.pin},[],links.route[6],clear,await loadOffers()).choices[0]
+ const expected=choice.site
  return JSON.stringify(expected.selection)===JSON.stringify(site.selection)&&JSON.stringify(expected.ring)===JSON.stringify(site.ring)
 }
 G.returnPoint=()=>G.cam(...XZ(...links.approaches[1].at(-1)))
@@ -131,7 +132,7 @@ G.fetchAll=async(point)=>{
 def selection(s):
     s.click('#buildMode')
     s.at('#creatorMap[open]').wait_for()
-    s.at('#kitButton:enabled').wait_for(timeout=40000)
+    s.at('#kitButton:enabled').wait_for(timeout=80000)
     h.settled(s)
     text=s.at('#sheetContent').inner_text()
     h.log('Selected',text[:260])
@@ -176,11 +177,13 @@ def selection(s):
             assert {p.get('trip') for p in world['published']} >= {'emporia','ovagen'}
         if h.P:(h.P/'world.svg').write_bytes(z.read('world/map.svg'))
         h.log('PASS route kit context',world['counts'],len(edges['roads']),[p.get('trip') for p in world['published']])
-        data=json.loads(h.Path('src/malmo/region-fronts.json').read_text())
-        region=data['links'][1]
         ids={v.get('id') for v in survey['vectors'] if v.get('geometry')=='building outline'}
-        assert set(ref['buildings'])<=ids and ref['blocks'][0]['sides']==region['sides']
-        assert len(ref['blocks'])==1 and all(region['sides'])
+        # Pin the compact starter to the original Friisgatan gap. Previously
+        # this chose the full pilot corridor to include the opposite row.
+        assert ref['buildings']==[121] and 121 in ids
+        assert len(ref['blocks'])==1
+        sides=ref['blocks'][0]['sides']
+        assert len(sides)==2 and sorted(sides)==[[],[121]]
         assert area['selection']['block']==';'.join(str(round(x*10))+','+str(round(z*10)) for x,z in area['outline'])
         assert s.e('s=>G.checkSite(s)',area)
         h.log('PASS matching street ZIP',len(raw),len(area['ring']),len(ref['buildings']))

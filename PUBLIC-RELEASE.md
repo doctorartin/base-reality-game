@@ -1,15 +1,15 @@
-# Base Reality V62
+# Base Reality V64
 
 [Play Base Reality](https://playbasereality.com/) · [Production source ZIP](https://playbasereality.com/source.zip) · [Release record](PUBLIC-RELEASE.json) · [Contribute](CONTRIBUTING.md)
 
-Released 31 December 2026. This is the reviewed source snapshot of the public game. The V62 release number comes from the hosting service. The package version in `package.json` has a different purpose.
+Released 31 December 2026. This is the reviewed source snapshot of the public game. The V64 release number comes from the hosting service. The package version in `package.json` has a different purpose.
 
 | Record | Value |
 | --- | --- |
-| Deployed source commit | `d600aa0f674a2b5f6fbe66ac3ce657eb622bf3d2` |
-| V62 source ZIP SHA-256 | `78a50ff7d4dc19f748b2c76e5590a0a31d8e78d0873e92f266cf3b722563e5c8` |
-| Unpacked source | 788 files under `malmo-junction/` |
-| Production game.js SHA-256 | `5aac8fb12b423f4eb4be9dbf65f94e00bfd72cb4d09cead0917cee485280f8ab` |
+| Deployed source commit | `c8447130e050c43c95afb2398b659b02491428eb` |
+| V64 source ZIP SHA-256 | `58070cfbc3804503a13700541e1fc23e2836dbf48943c8cefe27b4196cc94cc3` |
+| Unpacked source | 809 files under `malmo-junction/` |
+| Production game.js SHA-256 | `9f8544f3adfbdfaefa1513b9188d1caa8e2e517d7d8cbbea059bbb4dbc6edf84` |
 
 ## Changes since the V42 snapshot
 
@@ -31,10 +31,11 @@ Released 31 December 2026. This is the reviewed source snapshot of the public ga
 - **V60** adds voluntary replay for this tab. The owner can review reconstructed views and safe actions for up to seven days. A new opt-in is required. Help allows players to stop and delete. The game keeps its separate milestone and build-check reporting. Replay has a 100 MB storage budget and skips recording when storage checks fail.
 - **V61** separates Play and Build, saves kits and draft revisions in this browser, checks the package location before preview and keeps a connected area playable from one private map. Builder checks distinguish a cancelled upload, a rejected file and a playable preview. Consented owner rehearsals stay separate from campaign metrics.
 - **V62** connects Malmö streets to Emporia and Övägen. Unbuilt areas have simpler scenery and a contextual **Build here** action. New regional kits include a map and neighbouring road connections. Drafts group revisions by area and let builders return to the exact selection. Shared building checks and preview streaming also apply to contributed areas. Coverage and tested routes are local to Malmö.
+- **V64** streams eligible local previews and new published areas on the same Malmö streets. A live distance and direction on the minimap lead to the closest built boundary. The full map shows the place and the player. Publication supports a browser-owned anonymous contribution or a credited account. A compact street can qualify with one complete neighbouring building. Embedded browsers can hand the same selection to another browser for a download. The AI step, small screen controls and nearby landing choices are easier to use.
 
 ## What matches the release
 
-The game, assets, build inputs, server code, package contracts, migrations and tests match the V62 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
+The game, assets, build inputs, server code, package contracts, migrations and tests match the V64 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
 
 For a clean comparison, open the repository at the desired commit, run the [local checks](CONTRIBUTING.md#local-checks) and compare the compiled client with the hash above. The worker can differ because it embeds the source download and local builds have no production account bindings or hosted assets. GitHub changes do not deploy the game.
 

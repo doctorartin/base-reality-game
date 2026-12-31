@@ -93,6 +93,11 @@ function rail(batch,limits,x,z,s){
   for(const j of [t,b])if(j>=z&&j<z+s)bar(max(x,l),j,min(x+s,r),j)
 }
 
+function buildingFaces(ring,cuts){
+  const faces=cuts.length?subtract([ring],cuts):[[ring]]
+  if(faces.some(face=>face.length>1))throw Error('Check the building perimeter before connecting this place.')
+  return faces
+}
 function surface(batch,c,atlas,step,extent,cuts){
   const [i,j,clear=1,base,walk,road,homes=[], ,refs=[]]=c.raw
   const x=i*step,z=j*step
@@ -114,8 +119,7 @@ function surface(batch,c,atlas,step,extent,cuts){
     const ring=atlas.buildings[id].map(project).reverse(),[l,t,r,b]=bounds(ring)
     const size=sqrt((r-l)*(b-t)),h=size<9?3.5:size<19?6.6:9.5+3*(id%4)
     const color=shades[id%shades.length]
-    for(const [part,...holes] of cuts.length?subtract([ring],cuts):[[ring]]){
-      if(holes.length)throw Error('Check the building perimeter before connecting this place.')
+    for(const [part] of buildingFaces(ring,cuts)){
       batch.extrude(part,-.08,h+.08,color,A.plaster,9,0x959995)
       batch.extrude(part,-.06,.4,0x989992,A.dressed,4,0,false)
       colliders.push([part,h])
@@ -162,14 +166,14 @@ export async function makeField({atlas,group,mats,nav,dispose,index}){
     return {node,list}
   }
   function mount(c,{node,list}=prepare(c)){
-    node.userData.detach=nav.mountFootprints(list)
+    node.userData.detach??=nav.mountFootprints(list)
     const previous=c.node
     group.add(node)
     c.node=node
     active.add(c)
     if(previous)dispose(previous)
   }
-  function link(cut,probe){
+  function cutCells(cut){
     // Include a long building whose origin cell lies outside the selection.
     const [l,t,r,b]=bounds(cut),affected=new Set()
     for(let i=floor(l/step)-1;i<=floor(r/step)+1;i++)
@@ -181,6 +185,16 @@ export async function makeField({atlas,group,mats,nav,dispose,index}){
         if(!affected.has(c)&&(c.raw[6]||[]).some(id=>!apart([l,t,r,b],bounds(atlas.buildings[id].map(project)))))affected.add(c)
       }
     if(!affected.size||affected.has(undefined))throw Error('No matching regional street.')
+    return affected
+  }
+  function checkCell(c,cuts){
+    for(const id of c.raw[6]||[])buildingFaces(atlas.buildings[id].map(project).reverse(),cuts)
+  }
+  function check(cut){
+    for(const c of cutCells(cut))checkCell(c,[...c.cuts||[],cut])
+  }
+  function link(cut,probe){
+    const affected=cutCells(cut)
     function updateCut(open){
       const staged=[],previous=[]
       try{
@@ -188,7 +202,13 @@ export async function makeField({atlas,group,mats,nav,dispose,index}){
           previous.push([c,c.cuts])
           c.cuts=open?[...c.cuts||[],cut]:c.cuts.filter(p=>p!==cut)
           if(c.node)staged.push([c,prepare(c)])
+          // Prefetch may precede the low-detail tile. Reject incompatible
+          // cuts now, before the car reaches an unloaded building.
+          else if(open)checkCell(c,c.cuts)
         }
+        // Acquire every replacement collider while the old scene remains
+        // intact. No callback or animation tick can see a half-mounted cut.
+        for(const [,part] of staged)part.node.userData.detach=nav.mountFootprints(part.list)
       }catch(error){
         for(const [c,old] of previous)c.cuts=old
         for(const [,part] of staged)dispose(part.node)
@@ -196,8 +216,8 @@ export async function makeField({atlas,group,mats,nav,dispose,index}){
       }
       for(const [c,part] of staged)mount(c,part)
     }
-    updateCut(true)
     const release=nav.mountPlace(probe)
+    try{updateCut(true)}catch(error){release();throw error}
     return ()=>{updateCut(false);release()}
   }
   function clear(){
@@ -245,5 +265,5 @@ export async function makeField({atlas,group,mats,nav,dispose,index}){
     maxLive=max(maxLive,active.size)
   }
   nav?.restoreLand(restore)
-  return {link,update,distance,rim,clear,plain:new Set(plain),stats:()=>({mounted:active.size,peak:maxLive,pending:pending.length,slow})}
+  return {link,check,update,distance,rim,clear,plain:new Set(plain),stats:()=>({mounted:active.size,peak:maxLive,pending:pending.length,slow})}
 }

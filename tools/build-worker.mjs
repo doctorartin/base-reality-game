@@ -88,6 +88,8 @@ if(start<0)throw Error('Missing built-in Neptunigatan package')
 const stockRange=';export const stockData=assets["/game.js"][1].slice('+start+','+(start+kit.length)+')'
 const atlas=Object.fromEntries(['registry','context'].map(k=>[k,file('src/creator/'+k+'.gz').toString('base64')]))
 atlas.cityIndex=file('src/creator/cities.gz').toString('base64')
+// Reference-only, loaded on Build here. Use the same bytes in source.zip.
+atlas.streetOffers=file('src/malmo/street-offers.gz').toString('base64')
 if(preview){
   const {previewPlaces,streetStudy}=await import('./creator/fixtures.mjs')
   atlas.examples=previewPlaces()
@@ -97,6 +99,16 @@ if(preview){
 // revisions as read-only catalog items. Never seed the private database.
 // The production game continues to use the live public catalog.
 if(pilot){
+  // Optional signed-out, read-only response for private regression runs.
+  // Never imported into D1, source.zip, the offline kit or the public game.
+  if(process.env.BR_PUBLIC_READBACK){
+    const raw=file(process.env.BR_PUBLIC_READBACK)
+    if(createHash('sha256').update(raw).digest('hex')!=='a5cb5e9bb4f439fc2c856f5c3f6aa3685947fae3ad0870bfdf7846f0b1b037bc')
+      throw Error('Confirm the signed-out published snapshot before staging.')
+    const proof=JSON.parse(raw)
+    if(proof.place.own!==false||proof.place.rev!==1)throw Error('Use the unmodified public edition.')
+    atlas.readback=proof
+  }
   const {items}=JSON.parse(file('worker/approved-places.json','utf8'))
   const pinned=[
     ['emporia-entrance',file('worker/emporia.br.json'),'74e45eccbab590633e987fc96367168984d6ed49813ad89ac19c9135ef308617'],
@@ -135,6 +147,15 @@ const reference=['malmo/facades','malmo/addresses','malmo/roofs','malmo/access',
   'daily','crowd','station-locals','human/contact','human/falls','human/grip','human/groom','human/identity','human/impact','human/notice','human/recovery','human/routines','human/state','human/surface','human/traverse','human/wardrobe']
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
 atlas.kit.basis={source:source.hash,renderer:digest(assets['/game.js'][1]),schema:digest(atlas.kit.source)}
+// Same-origin lazy validation for the travelling client only. Offline
+// viewers and browsers that block workers use their local copy.
+{
+  const bundle=await build({entryPoints:['src/creator/check-street.js'],bundle:true,minify:true,write:false,
+    target:'es2022',define:{__GAME_RELEASE__:JSON.stringify(source.hash.slice(0,12))}})
+  const js=bundle.outputFiles[0].text
+  assets['/check-street.js']=['text/javascript',js,'"'+digest(js)+'"']
+  writeFileSync('dist/check-street.js',js)
+}
 if(preview){
   const {guide}=await import('./play/guide.mjs')
   const body=guide(process.env.BR_PLAY_COVER)
@@ -233,7 +254,7 @@ if(preview&&process.env.BR_KEEP_TRIALS==='1'||driveLab){
   const journal=JSON.parse(file(path))
   journal.entries.splice(4,0,{idx:4,version:'6',when:1798333200001,tag:'0004_drive_trials',breakpoints:true})
   if(pilot){
-    journal.entries.push({idx:11,version:'6',when:1798711200000,tag:'0011_pilot_frames',breakpoints:true})
+    journal.entries.splice(11,0,{idx:11,version:'6',when:1798711200000,tag:'0011_pilot_frames',breakpoints:true})
     cpSync('tools/drive-lab/0011_pilot_frames.sql','dist/drizzle/0011_pilot_frames.sql')
   }
   journal.entries.forEach((e,i)=>e.idx=i)

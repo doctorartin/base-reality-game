@@ -105,9 +105,9 @@ def await_preview(s,where):
  h.log('PASS private first frame',where,steps(s)[-8:])
 def gate(s):
  s.button('Publish displayed area')
- h.panel(s,'Keep your build on the map')
- seen(s,'signin.required')
- link=s.at('#buildCommands a.br-primary')
+ s.at('#publishRights').wait_for()
+ assert not s.at('#anonymousPublish').is_enabled() and 'signin.required' not in steps(s)
+ link=s.at('#buildCommands a').filter(has_text='Sign in to get credit')
  ret=parse_qs(urlsplit(link.get_attribute('href')).query)['return_to'][0]
  assert ret=='/?'+urlsplit(s.p.url).query+'&publish=1'
  # Replace only the external identity provider. Return through the real URL.
@@ -125,9 +125,11 @@ def gate(s):
  s.at('#buildCommands .br-primary').filter(has_text='Publish').wait_for()
  for code,reason in [(503,'publish.network'),(403,'publish.auth'),(400,'publish.validation')]:
   s.p.route('**/api/creator/publish',lambda r:r.fulfill(status=code,json={'error':'Synthetic refusal'}),times=1)
-  s.button('Publish displayed area');check_page(s,reason);seen(s,reason)
+  if not s.at('#publishRights').is_visible(): s.button('Publish displayed area')
+  s.at('#publishRights').check()
+  s.button('Publish with credit');check_page(s,reason);seen(s,reason)
   assert 'publish.complete' not in steps(s)
- s.button('Publish displayed area')
+ s.button('Publish with credit')
  s.p.wait_for_url('**/?build=*',wait_until='domcontentloaded',timeout=160000)
  s.ready()
  seen(s,'publish.started','publish.complete')
@@ -259,8 +261,9 @@ def city(s,scale):
  assert s.at('#publishBuild').inner_text()=='Publish displayed area'
  s.shot(scale+'-review',False)
  s.button('Publish displayed area')
- seen(s,'signin.required')
- assert 'Sign in to publish' in s.at('#buildTitle').inner_text()
+ s.at('#publishRights').wait_for()
+ assert s.at('#anonymousPublish').is_disabled() and 'signin.required' not in steps(s)
+ assert s.at('#buildCommands a').filter(has_text='Sign in to get credit').is_visible()
  assert all(r['flow']==('publish' if r['step'].startswith('signin.') else 'import') for r in s.sent)
  h.log('PASS',scale,'→',count,'chunks persisted, exact original, first playable, travelled',round(moved,2),'m, guest gate')
 def api(s,path,payload=None):

@@ -285,6 +285,44 @@ assert.equal(guide.progress.aim,3)
 assert(lens<oldLens)
 assert(overview<oldOverview)
 
+// In a compressed tab the action rail and a floating right stick can
+// share a starting pixel. Resolve a contact exactly once, in either order.
+{
+  const pill={setPointerCapture(){}}
+  let secondary=false
+  api.actionButton(pill,()=>[focus,secondary],([offer,other])=>api.button(offer,other))
+  const hit=(type,x=300,elapsed=30)=>pill['onpointer'+type]({timeStamp:clock+=elapsed,
+    button:0,pointerId:6,pointerType:'touch',clientX:x,clientY:623})
+  car=false
+  hit('down');hit('up',303);pill.onclick({detail:1,pointerType:'touch'})
+  pill.onlostpointercapture({pointerId:6})
+  secondary=true
+  hit('down');left();upL();hit('up')
+  assert.deepEqual(actions,['hug','punch'])
+  hit('down');hit('move',300,225);assert(api.cameraHeld)
+  hit('up');assert(!api.cameraHeld)
+  hit('down');hit('move',344);assert(api.looking)
+  hit('move',300);hit('up')
+  hit('down');hit('move',320);hit('cancel')
+  hit('down');hit('move',320);pill.onlostpointercapture({pointerId:6})
+  hit('down');focus={...focus,target:{}};hit('up')
+  hit('down');api.reset();hit('up')
+  assert(!api.pressingAction&&!api.gesture.held)
+  assert.deepEqual(actions,['hug','punch'])
+  car=true
+  left();go();hit('down');hit('move',340)
+  const [turn,pedal]=step()
+  assert(api.gesture.wheel&&turn>.7&&pedal>.7)
+  hit('up',340);assert(api.gesture.left&&!api.gesture.right);upL()
+  assert(!api.gesture.held&&!api.cameraHeld&&!api.pressingAction)
+  assert.deepEqual(actions,['hug','punch'])
+  right();finger('up',2,283,620);right();finger('up',2,283,620)
+  assert.deepEqual(actions,['hug','punch','exit'])
+  car=false
+  pill.onclick({detail:0})
+  assert.deepEqual(actions,['hug','punch','exit','punch'])
+  console.log('PASS action tap, multitouch, hold, return drag, interruption, driving turn, exit double tap and keyboard')
+}
 const icons=new Set(),deltas={},meters={statUpdates:{}}
 const reduced={matches:false}
 const fakeNode=()=>({dataset:{},style:{},setAttribute(){},offsetWidth:38,

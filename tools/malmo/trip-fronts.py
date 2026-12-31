@@ -1,7 +1,7 @@
 """Street-complete offers on the same roads as the game drives.
 Usage: python3 tools/malmo/trip-fronts.py roads.json[.gz] buildings.geojson[.gz] [--check]
 Offline only. The same pinned ODbL inputs as trips.py and malmo-areas.py.
-We decline proposals if the input cannot support both frontages. Street
+A proposal requires at least one complete adjacent frontage. Street
 access and changes to adjacent claims must also be checked at runtime.
 """
 import gzip,hashlib,json,math,sys

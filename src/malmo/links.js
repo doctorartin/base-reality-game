@@ -1,12 +1,13 @@
-// Only surveyed public footprints can replace the regional layer. A changed
-// revision, draft, study, mismatched pin or unavailable build stays isolated.
+// Named trips keep their published pins. Ordinary area admission uses the
+// validated site, its geographic footprint and the available regional field.
 import {xz,es} from './places.js'
-import {localPoint} from '../exterior.js'
+import {frameFor} from './world-grid.js'
+import {regionalFootprint} from './coverage.js'
 import {selectionKey} from '../creator/site.js'
 import {nearbySolids} from '../creator/streetscape.js'
 import {touches} from '../creator/contract.js'
 import {travelEdge} from './region-boundary.js'
-import {rectLoop} from '../creator/contours.js'
+import {bounds2} from '../creator/contours.js'
 
 export const crossings=[
   {id:'emporia-entrance',revision:1,selection:{kind:'area',lon:12.9742853,lat:55.5636425,size:120},trip:'emporia'},
@@ -16,19 +17,19 @@ export function crossingOf(meta){
   if(!meta?.selection||meta.kind!=='area'||meta.draft||meta.batch||meta.study||meta.legacy)return
   return crossings.find(c=>meta.id===c.id&&meta.rev===c.revision&&selectionKey(c.selection)===selectionKey(meta.selection))
 }
+export function streamable(meta){
+  return regionalFootprint(meta)&&!meta.draft&&(!meta.batch||meta.regional===true)&&(!meta.sample||!!crossingOf(meta))
+}
 export function localBuild(res){
-  if(!res||res.draft||res.pkg?.street?.version!==3||!crossingOf(res.place))return false
-  return res.site.kind==='area'&&selectionKey(res.site.selection)===selectionKey(res.place.selection)&&
-    JSON.stringify(res.site.ring)===JSON.stringify(res.place.ring)
+  if(!res?.site||!res.pkg||res.draft?.trial||res.area&&!res.area.regional||res.place?.batch&&!res.place.regional)return false
+  const p=res.place,s=res.site
+  if(p?.draft?(!(res.draft||res.privatePart)||!regionalFootprint(p)):res.draft||!streamable(p))return false
+  return s.kind==='area'&&selectionKey(s.selection)===selectionKey(p.selection)&&
+    JSON.stringify(s.ring)===JSON.stringify(p.ring)&&JSON.stringify(s.mark)===JSON.stringify(p.mark)
 }
 export function locate(res){
-  if(!localBuild(res))throw Error('This area needs a new road check.')
-  const game=res.site.geo.map(localPoint)
-  const cut=rectLoop(res.site.bounds).map(([a,b])=>{
-    const [o,u,v]=game
-    return es(o[0]+a*(u[0]-o[0])+b*(v[0]-o[0]),o[1]+a*(u[1]-o[1])+b*(v[1]-o[1]))
-  })
-  return {...res,site:{...res.site,game,regional:cut}}
+  if(!localBuild(res))throw Error('The saved area does not match the regional map.')
+  return res.site.regional?res:{...res,site:frameFor(res.site)}
 }
 
 // An arrival that finishes late can safely replace the surrounding street if
@@ -61,7 +62,7 @@ export function joinStreet(asset,malmo){
   const {nav,field}=malmo
   const {site,here}=asset
   if(!site.regional||!field)throw Error('The local map has not loaded.')
-  const [[l,t],,[r,b]]=site.regional
+  const [l,t,r,b]=bounds2(site.regional)
   const solid={type:'published'}
   function probe(e,s,top,base,radius,except){
     if(e<l-radius||e>r+radius||s<t-radius||s>b+radius)return

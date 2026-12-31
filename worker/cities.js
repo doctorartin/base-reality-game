@@ -1,3 +1,5 @@
+import {regionalFootprint} from '../src/malmo/coverage.js'
+import {publicationError} from './guest-areas.js'
 import {cityIndex} from '../src/creator/city-index.js'
 import {checkCityPackage,maxCityBytes} from '../src/creator/city-contract.js'
 import {mDist,selectionKey} from '../src/creator/site.js'
@@ -90,9 +92,9 @@ async function cities({q,rows,uid,now},owner){
     return states.get(id)
   }
   for(const id of originals)city(id).founder=display(owner)
-  for(const r of await rows('SELECT b.city,b.scale,'+columns+' FROM city_builds b JOIN builder_cards c ON c.uid=b.uid LEFT JOIN profiles p ON p.uid=b.uid')){
+  for(const r of await rows('SELECT b.city,b.scale,'+columns+' FROM city_builds b LEFT JOIN builder_cards c ON c.uid=b.uid LEFT JOIN profiles p ON p.uid=b.uid LEFT JOIN creator_holds h ON h.id=b.id WHERE h.id IS NULL')){
     const state=city(r.city)
-    if(r.scale==='centre')state.founder=display(r)
+    if(r.scale==='centre')state.founder=r.public_id?display(r):{anonymous:true}
   }
   for(const r of await rows('SELECT city,uid,expires FROM city_reservations WHERE expires>?',now))
     if(!city(r.city).founder)city(r.city).reservation={own:r.uid===uid,expires:r.expires}
@@ -138,8 +140,25 @@ async function renew({q,uid,digest},checked){
 async function publish(ctx,checked){
   const {q,uid,batch,snapshots,occupied,metadata}=ctx
   const {city,scale,name,chunks,links}=checked
+  // A connected city remains a unit. Grant the regional projection only
+  // if every server-validated member fits the same licensed field.
+  const regional=chunks.every(c=>regionalFootprint(c.site))
   const ids=chunks.map(()=>crypto.randomUUID())
+  if(ctx.guest)ids[0]=ctx.guest.target
   const id=ids[0]
+  if(ctx.guest){
+    // If the original acknowledgement was lost, replay only its receipt.
+    // Every validated member and the complete city must still be identical.
+    const committed=await q('SELECT uid,city,scale,name FROM city_builds WHERE id=?',id).first()
+    if(committed){
+      const parts=await ctx.rows(`SELECT t.id,t.ordinal,v.body FROM city_parts t JOIN playable_versions v ON v.id=t.id
+        WHERE t.batch=? AND v.uid=? AND v.rev=1 ORDER BY t.ordinal`,id,uid)
+      if(committed.uid===uid&&committed.city===city&&committed.scale===scale&&committed.name===name&&
+         parts.length===chunks.length&&parts.every((p,i)=>p.ordinal===i&&p.body===JSON.stringify(chunks[i].package)))
+        return json({id,ids:parts.map(p=>p.id),rev:1,href:'/?build='+id})
+      return bad('This publishing key already belongs to another submission. Keep your file and check the map.',409)
+    }
+  }
   const {seq}=await q('SELECT COALESCE(MAX(seq),0) seq FROM map_revision').first()
   const current=await snapshots()
   for(const {site} of chunks){
@@ -158,6 +177,7 @@ async function publish(ctx,checked){
   for(const [i,{site,package:pkg,play}] of chunks.entries()){
     if(pkg.update)return bad('Start a new place without an update stamp.')
     const meta=metadata(site,pkg,play)
+    if(regional)meta.regional=true
     statements.push(
       q("INSERT INTO creator_versions (id,rev,uid,created,category,meta,body) VALUES(?,1,?,?,'area',?,?)",
         ids[i],uid,now,JSON.stringify(meta),JSON.stringify(pkg)),
@@ -168,21 +188,21 @@ async function publish(ctx,checked){
   try{await batch(statements)}catch(e){
     if(/city map changed|UNIQUE constraint failed/i.test(String(e)))return bad('The map changed. Refresh and check your seams before publishing.',409)
     if(/city reserved/i.test(String(e)))return bad('Another builder has reserved this centre.',409)
-    throw e
+    return publicationError(e)
   }
-  return json({id,ids,href:'/?build='+id})
+  return json({id,ids,rev:1,href:'/?build='+id})
 }
 export async function cityApi(ctx){
   const {action,uid,write,request,assets,raw,atlas,q}=ctx
   if(write&&!uid)return bad('Sign in with ChatGPT first.',401)
-  const owner=await original(ctx)
+  const owner=ctx.guest?null:await original(ctx)
   if(action==='builder')return builder(ctx,owner)
   if(action==='cities'&&!write)return cities(ctx,owner)
   if(!write||action==='cities')return bad('Unsupported method.',405)
   const index=new Map((await cityIndex(assets)).map(c=>[c.id,c]))
   if(action==='reserve'||action==='release')return claim(ctx,action,index)
   const partial=action==='renew'
-  if(!partial&&!await member(q,uid))return bad('Choose a public display name before publishing.',403)
+  if(!partial&&!ctx.guest&&!await member(q,uid))return bad('Choose a public display name before publishing.',403)
   let checked
   try{
     const body=await raw(request,maxCityBytes+2048)

@@ -19,6 +19,52 @@ hardscape(new Group(),data,mats,nav,roads)
 collectSights(data,nav)
 populate(data,nav,roads,mats)
 const m=JSON.parse(file('src/malmo/region-route.json')),cells=JSON.parse(file('src/malmo/region-cells.json'))
+// Use the very same station and edge points for every load and obstacle.
+{
+  const {mapLanding,nearRoute}=await import('../../src/map-landing.js')
+  const {es,stops}=await import('../../src/malmo/places.js')
+  const station=stops.find(s=>s.id==='MMA-TRIANGELN').spawn
+  const [a,b]=m.approaches[0],margin=xz(...a.map((v,i)=>v+.08*(b[i]-v)))
+  const terrain=(u,v)=>nav.safe(u,v,0,.43)&&nav.ground(u,v)==null
+  const obstacle=(u,v)=>nav.test(...es(u,v),1.75,.12,.43)
+  const onRoute=(u,v)=>nearRoute(roads,es(u,v))
+  for(const stop of stops){
+    const goal=stop.spawn
+    assert.deepEqual(mapLanding({goal,spots:[goal]},terrain,()=>true,onRoute),{point:goal},stop.id)
+  }
+  const dist=(q,p)=>Math.hypot(p[0]-q[0],p[1]-q[1])
+  for(const goal of [station,margin]){
+    const target={goal,spots:[goal]}
+    assert.deepEqual(mapLanding(target,terrain,()=>true,onRoute),{point:goal})
+    for(const radius of [.83,2.4]){
+      const free=(...q)=>dist(q,goal)>radius
+      const first=mapLanding(target,terrain,free,onRoute)
+      assert(first.confirm&&first.distance<=12&&free(...first.point)&&terrain(...first.point))
+      const accepted={...target,accepted:first.point}
+      assert.deepEqual(mapLanding(accepted,terrain,free,onRoute),{point:first.point})
+      const moved=mapLanding(accepted,terrain,(...q)=>dist(q,first.point)>.83,onRoute)
+      assert(moved.confirm&&!moved.distance)
+    }
+    assert.equal(mapLanding(target,terrain,()=>false,onRoute).reason,'blocked')
+  }
+  const dome=xz(96.13,1608.78)
+  assert(!terrain(...dome))
+  const result=mapLanding({goal:dome,spots:[dome]},terrain,()=>true,onRoute,obstacle)
+  if(result.point)assert(result.confirm&&terrain(...result.point)&&result.distance<=32)
+  else assert(result.reason==='blocked')
+  console.log('Triangeln roof',result.reason||'nearby '+result.distance+' m',obstacle(...dome)?.type)
+  const origin={goal:[0,0],spots:[[0,0]]}
+  // A parallel path on dry land across an obstruction does not qualify.
+  for(const blocked of [(x,z)=>Math.abs(x)<.4&&Math.abs(z)<.4||x>1,x=>x*x<.4||x>1,()=>false]){
+    assert.equal(mapLanding(origin,blocked,x=>x>1,()=>true,()=>({type:'bank'})).reason,'blocked')
+  }
+  assert.equal(mapLanding(origin,(x,z)=>Math.hypot(x,z)<2,()=>true).reason,'blocked')
+  // An empty but detached surface can have more than 5.5 m of room.
+  assert.equal(mapLanding(origin,(x,z)=>Math.hypot(x,z)<9,()=>true,x=>x>12).reason,'blocked')
+  assert.deepEqual(mapLanding(origin,()=>true,()=>true,x=>x>20),{point:origin.goal})
+  assert.equal(mapLanding(origin,()=>true,(x,z)=>x>0,()=>false).reason,'blocked')
+  console.log('PASS station and edge, vacancy, parked vehicle/person, changed proposal, water and disconnected ground')
+}
 const raw=q=>new TextEncoder().encode(cells[q.hash])
 assert.equal(Object.keys(cells).length,m.cells.length)
 for(const card of m.cells){

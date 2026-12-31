@@ -1,8 +1,10 @@
 import {drafts} from './build-saves.js'
+import {ownPlaces,savedRight} from './area-owner.js'
 export {drafts}
 import {handoff} from '../moments.js'
 import {api,track,event,journey} from '../community.js'
 import {checkPackage} from './contract.js'
+import {checkStream} from './stream-validation.js'
 import {siteFor,intersectsPlace} from './site.js'
 const data=new Map()
 export function pack(name){
@@ -14,15 +16,28 @@ export function pack(name){
   return data.get(name)
 }
 const query=new URLSearchParams(location.search)
-export const draftId=query.get('draft'),buildId=query.get('build')
+export let draftId=query.get('draft'),buildId=query.get('build')
+export function publishedRoute(id){
+  if(!safe(id))throw Error('Missing published area.')
+  history.replaceState(history.state,'','/?build='+encodeURIComponent(id))
+  draftId=null;buildId=id
+}
 const safe=s=>typeof s==='string'&&/^[a-z0-9-]{1,48}$/.test(s)
 export const classic=location.protocol==='file:'
 export const requested=!!(draftId||buildId)
 export const startup=query.get('create')
 export const route=(id,draft=false,extra='')=>'/?'+(draft?'draft=':'build=')+encodeURIComponent(id)+extra
-export const listPlaces=()=>api('creator/catalog')
-export const call=(name,body,id)=>api('creator/'+name+(id?'?id='+encodeURIComponent(id):''),body??undefined)
-export async function readBuild(id,draft=false){
+export async function listPlaces(since){
+  const data=await api('creator/catalog'+(Number.isSafeInteger(since)?'?since='+since:''))
+  await ownPlaces(data.places)
+  return data
+}
+export async function call(name,body,id,key){
+  const scope=name==='notice'?body?.edit:['history','rollback'].includes(name)?id:null
+  if(scope&&!key)key=await savedRight(scope)
+  return api('creator/'+name+(id?'?id='+encodeURIComponent(id):''),body??undefined,key)
+}
+export async function readBuild(id,draft=false,approaching=false){
   const failure=(error,step)=>Object.assign(Error(error.message),{name:error.name,step})
   if(!safe(id))throw failure(Error('Invalid build link.'),'preview.invalid')
   const [atlas,res]=await Promise.all([
@@ -33,10 +48,11 @@ export async function readBuild(id,draft=false){
   let site,checked
   try{
     site=siteFor(atlas,res.package.selection)
-    checked=checkPackage(res.package,site,false)
+    checked=approaching&&!draft&&site.kind==='area'?await checkStream(res.package,site):checkPackage(res.package,site,false)
   }catch(e){throw failure(e,'preview.invalid')}
   const place=draft?{...res.place,name:checked.package.name,detail:checked.package.detail,credit:checked.package.credit,
-    id,rev:res.revision,kind:site.kind,selection:site.selection,by:'Your draft',draft:true}:res.place
+    id,rev:res.revision,kind:site.kind,selection:site.selection,ring:site.ring,mark:site.mark,by:'Your draft',draft:true}:res.place
+  if(!draft)await ownPlaces([place])
   return {site,pkg:checked.package,place,draft:draft?res:null}
 }
 export const conflictOf=(site,places,id)=>places.find(p=>p.id!==id&&intersectsPlace(site,p))

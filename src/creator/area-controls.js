@@ -97,7 +97,37 @@ export function cityArea(area){
 
 // A single, stable control for a city or a custom district. Attaching
 // the measured area to the buttons distinguishes resizing from map zoom.
-export function cityHandle(area,v,model,marks,buttons,drawn,pick){
+// Short in-app viewports can put a centred size control over the only
+// selected building. Try free space around the perimeter and keep the
+// player dot and zoom controls clear before falling back to the middle.
+export function streetBadge(roofs,v,area,x,y,half,here,top,player){
+  const boxes=(roofs||[]).map(r=>bounds2(r[0].map(p=>v.project(p))))
+  const dots=[player,here&&v.project(here)].filter(Boolean)
+  const left=area.left+half,low=Math.max(top,area.h-48)
+  const gap=half>70?46:41
+  let score=Infinity,best=[clamp(x,left,area.left+area.w-half),clamp(y,top,low)]
+  const levels=[y,low,top,...dots.flatMap(([,py])=>[py-gap,py+gap]),
+    ...boxes.flatMap(([,t,,b])=>[t-28,b+28])]
+  if(area.short)levels.push(75)
+  const dotEdges=dots.flatMap(([px])=>[px-half-24,px+half+24])
+  for(const cy of new Set(levels.map(z=>clamp(z,top,low)))){
+    const reserve=area.short?(cy<75?130:0):(cy>area.h-224?67:0)
+    const right=area.left+area.w-half-reserve
+    if(right<left)continue
+    for(const xx of [x,left,right,...dotEdges]){
+      const cx=clamp(xx,left,right)
+      let cost=Math.hypot(x-cx,y-cy)
+      if(dots.some(([u,s])=>Math.abs(cx-u)<half+21&&Math.abs(cy-s)<gap))cost+=1e7
+      for(const [l,t,r,b] of boxes){
+        const w=Math.min(r,cx+half)-Math.max(l,cx-half),h=Math.min(b,cy+24)-Math.max(t,cy-24)
+        if(w>0&&h>0)cost+=w*h+80
+      }
+      if(cost<score){score=cost;best=[cx,cy]}
+    }
+  }
+  return best
+}
+export function cityHandle(area,v,model,marks,buttons,drawn,pick,player){
   const street=model.areaPlan?.mode==='street'?model.areaPlan:null
   const p=street?{sites:[model.site],stats:{area:model.chosen.area}}:model.proposal
   const [min,max]=street?[0,street.choices.length-1]:model.cityRange
@@ -119,14 +149,11 @@ export function cityHandle(area,v,model,marks,buttons,drawn,pick){
   const [less,output,more]=group.children
   const label=(p.estimated?'≈':'')+cityArea(p.stats.area)
   if(output.textContent!==label)output.textContent=label
-  const x=clamp((l+r)/2,area.left+90,area.left+area.w-90)
+  const cx=clamp((l+r)/2,area.left+90,area.left+area.w-90)
   const top=document.getElementById('atlasFallback').hidden?26:64
-  let y=clamp((t+b)/2,Math.min(top,area.h/2),area.h-56)
-  if(street){
-    const [,at]=v.project(street.here)
-    if(Math.abs(y-at)<36)y=at+45<=area.h-56?at+45:Math.max(top,at-45)
-  }
-  group.style.left=Math.max(area.left+90,Math.min(x,area.left+area.w-(y>=area.h-160?151:90)))+'px'
+  const cy=clamp((t+b)/2,Math.min(top,area.h/2),area.h-56)
+  const [x,y]=streetBadge(street&&model.chosen.footprints,v,area,cx,cy,90,street?.here,top,player)
+  group.style.left=x+'px'
   group.style.top=y+'px'
   for(const [button,delta] of [[less,-1],[more,1]]){
     const remove=delta<0

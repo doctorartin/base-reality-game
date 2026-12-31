@@ -1,6 +1,6 @@
 {
   "name": "base-reality",
-  "version": "62.0.0",
+  "version": "64.0.0",
   "dependencies": {
     "@mapbox/vector-tile": "2.0.4",
     "clipper-lib": "6.4.2",
@@ -14,8 +14,8 @@
     "build": "mkdir -p dist && cp web/* dist/ && cp node_modules/three/LICENSE dist/three-license.txt && esbuild src/game.js --loader:.gz=binary --loader:.zip=binary --loader:.md=text --loader:.webp=dataurl --loader:.svg=dataurl --bundle --minify --outfile=dist/game.js && node tools/build-worker.mjs",
     "test": "node verify.mjs && python tools/verify-photo-gate.py && node tools/verify-expansion.mjs && node tools/verify-original.mjs && python tools/verify-paint.py && node tools/verify-v16.mjs && node tools/verify-stockholm.mjs && node tools/verify-interactions.mjs && node tools/verify-hud.mjs && node tools/verify-orbit.mjs && node tools/verify-driving.mjs && node tools/verify-street-sound.mjs && node tools/verify-living.mjs && node tools/verify-contact.mjs && node tools/verify-game.mjs && node tools/verify-v17.mjs && node tools/verify-v18.mjs && node tools/verify-v19.mjs && node tools/verify-v20.mjs && node tools/verify-v23.mjs && node tools/verify-loop.mjs && node tools/verify-stunt.mjs",
     "test:cities": "node tools/creator/centre-test.mjs && node tools/creator/city-ui-test.mjs && node tools/creator/city-plan-test.mjs && node tools/creator/city-kit-test.mjs --built && node tools/creator/area-stream-test.mjs && node tools/creator/test-cities.mjs",
-    "test:creator": "node tools/creator/test-evidence.mjs && node tools/creator/test-checks.mjs && node tools/creator/test.mjs && node tools/creator/test-kit.mjs && node tools/creator/street-test.mjs",
-    "test:connected": "node tools/malmo/region-check.mjs && node tools/malmo/field-check.mjs && node tools/creator/region-selection-test.mjs",
+    "test:creator": "node tools/creator/test-evidence.mjs && node tools/creator/test-checks.mjs && node tools/creator/test.mjs && node tools/creator/test-kit.mjs && node tools/creator/street-test.mjs && node tools/creator/publication-test.mjs",
+    "test:connected": "node tools/malmo/proximity-check.mjs && node tools/malmo/region-check.mjs && node tools/malmo/field-check.mjs && node tools/creator/region-selection-test.mjs && node tools/creator/interim-test.mjs && node tools/malmo/check-offers.mjs",
     "test:creator:preview": "node tools/creator/test-preview.mjs",
     "test:play": "node tools/play/field-test.mjs && node tools/verify-gear.mjs && node tools/verify-mobility.mjs && node tools/play/places.mjs && node tools/play/ledger.mjs && node --import ./tools/malmo/headless.mjs tools/play/saves.mjs && node --import ./tools/malmo/headless.mjs tools/play/districts.mjs && node --import ./tools/malmo/headless.mjs tools/play/generated.mjs && node --import ./tools/malmo/headless.mjs tools/play/run.mjs --streets && VERIFY_GEAR=1 node tools/verify-game.mjs",
     "test:rooms": "node tools/rooms/traversal.mjs && VERIFY_TRAVERSAL=1 node tools/verify-game.mjs && node tools/verify-levels.mjs && node tools/rooms/roof-pickups.mjs && node tools/verify-ledges.mjs && node tools/verify-surfaces.mjs && node tools/rooms/contact-test.mjs && node tools/object-cuts.mjs && node tools/rooms/fragments-test.mjs && node tools/rooms/vehicle-impact.mjs && node tools/creator/occupancy-test.mjs && node --import ./tools/malmo/headless.mjs tools/rooms/coverage.mjs && node --import ./tools/malmo/headless.mjs tools/rooms/envelope-test.mjs && node --import ./tools/malmo/headless.mjs tools/rooms/balcony-test.mjs",

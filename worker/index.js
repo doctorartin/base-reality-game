@@ -56,6 +56,7 @@ export default {
      try{return await api(request,env,{owner,areas,atlas,stock,cover:key=>covers[key]?binary(covers[key]):null})}
      catch(e){console.error('API error',path,String(e).slice(0,170));return Response.json({error:'Service unavailable. Try again.'},{status:503})}
    }
+   if(path==='/regions/streets-1.gz')return new Response(binary(atlas.streetOffers),{headers:{'Content-Type':'application/gzip','Cache-Control':'public,max-age=3600'}})
    if(path==='/cities.gz')return new Response(binary(atlas.cityIndex),{headers:{'Content-Type':'application/gzip','Cache-Control':'public,max-age=3600'}})
    if(path==='/source.zip')return download(request)
    if(path==='/robots.txt'&&atlas.examples)return new Response('User-agent: *\nDisallow: /\n',{headers:{'Content-Type':'text/plain'}})

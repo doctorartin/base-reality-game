@@ -122,7 +122,9 @@ assert(!checks.enabled()&&createChecks(config).linked())
 
 assert(!await checks.reason('help.other',local))
 assert(!await checks.once('file.zip',local))
-for(const step of Object.keys(linkedSteps)){
+for(const [i,step] of Object.keys(linkedSteps).entries()){
+  // Real actions are on different turns. Keep the 48-entry offline cap.
+  if(i&&i%24===0)checks.flush()
   const context=linkedStage(step,'navigation','unknown')?{...local,flow:'navigation',scope:'unknown',resumed:false,file:'unknown',size:'unknown',version:'unknown'}:step==='publish.attempt'?{...local,flow:'publish'}:local
   checks.record(step,context)
   const stage={step,flow:context.flow,scope:context.scope}
@@ -147,6 +149,16 @@ assert(sent.every(c=>!c.count&&c.latency==='1to5s'&&c.build===sent[0].build&&c.a
 assert(!JSON.stringify(traceRows).includes(privacyCanary))
 assert(!traceRows.some(([,v])=>helpAnswer(v.step)||v.attempt||v.build||v.latency||v.file==='br_json'))
 assert.equal(traceRows.filter(([k])=>k==='builder').length,Object.keys(linkedSteps).length-5)
+requests.length=0
+nav.onLine=false
+for(let i=0;i<60;i++)checks.record(i<12?'kit.again':'kit.handoff',local)
+checks.flush()
+assert(!requests.length)
+nav.onLine=true
+checks.flush()
+const retained=requests.flatMap(r=>r.checks)
+assert.equal(retained.length,48)
+assert(retained.every(c=>c.step==='kit.handoff'))
 requests.length=0
 const reopened=createChecks(config)
 reopened.set(true)

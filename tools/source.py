@@ -31,6 +31,10 @@ with ZipFile(archive, 'w') as z:
         encoded = b64encode(data) if len(data) >= 16000 else b''
         at = bundle.find(encoded) if encoded else -1
         asset = p.stem if name in ('src/creator/registry.gz','src/creator/context.gz') else None
+        if name == 'src/creator/cities.gz':
+            asset = 'cityIndex'
+        if name == 'src/malmo/street-offers.gz':
+            asset = 'streetOffers'
         entry = ZipInfo('malmo-junction/' + name)
         z.writestr(entry, data, compress_type=ZIP_STORED if at >= 0 or asset else ZIP_DEFLATED)
         if asset:

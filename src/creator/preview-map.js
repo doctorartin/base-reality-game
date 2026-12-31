@@ -1,6 +1,8 @@
-// An offline play surface. Only verified local geometry reaches this map.
-// No public catalogue, tile requests, builder tools or URL coordinates.
-import {project,local} from './site.js'
+// Same north-up geography as Play/Build. Only local geometry is selectable.
+// No external tile requests, builder tools or URL coordinates.
+import {project,local,delta} from './site.js'
+import {Viewport} from '../viewport.js'
+import {showBearing,locationPin} from './player-marker.js'
 import {edgeDistance,touches,waterBox,houseBox,streetBox,installed} from './contract.js'
 import {mapShortcut} from '../input-context.js'
 
@@ -101,25 +103,6 @@ function drawPart(c,p,source,k){
   }
   c.restore()
 }
-function marker(c,x,y,selected){
-  c.save();c.translate(x,y)
-  c.shadowColor='#072d2840';c.shadowBlur=6;c.shadowOffsetY=2
-  c.lineWidth=2.5;c.strokeStyle='#fff'
-  c.beginPath()
-  if(selected){
-    c.moveTo(0,0);c.bezierCurveTo(-3,-4,-14,-13,-14,-22)
-    c.arc(0,-22,14,Math.PI,Math.PI*2);c.bezierCurveTo(14,-13,3,-4,0,0)
-    c.fillStyle='#005448'
-  }else{
-    c.arc(0,0,7.5,0,Math.PI*2)
-    c.fillStyle='#1478d2'
-  }
-  c.fill();c.stroke()
-  if(selected){
-    c.beginPath();c.arc(0,-22,5,0,Math.PI*2);c.fillStyle='white';c.fill()
-  }
-  c.restore()
-}
 export function previewMap(source,name,exit,track){
   const dialog=el('previewMap')
   if(dialog.open)return
@@ -131,13 +114,46 @@ export function previewMap(source,name,exit,track){
   const stats=source.room?'Tap a clear spot in the room.':'Tap a spot in the highlighted area.'
   el('previewMapName').textContent=name
   hint.textContent=stats;go.disabled=true
-  function screen(x,z){return [(x-cx)*k+dx,(z-cz)*k+dy]}
-  function point(x,y){return [(x-dx)/k+cx,(y-dy)/k+cz]}
+  const root=parts[0].site
+  const toLL=(x,z)=>project(root.geo,local(root.game,[x,z]))
+  const [ox,oz]=root.game[0]
+  const axis=[[0,0],delta(root.geo[0],toLL(ox+1,oz)),delta(root.geo[0],toLL(ox,oz+1))]
+  const dots=parts.flatMap(p=>p.ring.map(([x,z])=>project(axis,[x-ox,z-oz])))
+  const xx=dots.map(p=>p[0]),zz=dots.map(p=>p[1])
+  const lo=Math.min(...xx),hi=Math.max(...xx),top=Math.min(...zz),bottom=Math.max(...zz)
+  const spanX=hi-lo,spanZ=bottom-top
+  const centre=local(axis,[(lo+hi)/2,(top+bottom)/2])
+  const home=()=>{scale=1;cx=ox+centre[0];cz=oz+centre[1]}
+  home()
+  const outside=source.here&&parts.every(p=>edgeDistance(p.ring,...source.here)<-3)
+  if(outside)[cx,cz]=source.here
+  function screen(x,z){
+    const [u,v]=project(axis,[x-cx,z-cz])
+    return [u*k+dx,v*k+dy]
+  }
+  function point(x,y){
+    const [u,v]=local(axis,[(x-dx)/k,(y-dy)/k])
+    return [u+cx,v+cz]
+  }
+  function pan(x,y){
+    const [u,v]=local(axis,[x/k,y/k])
+    cx+=u;cz+=v
+  }
   function paint(){
     pending=null
     if(done||!dialog.open||!w||!h)return
     c.setTransform(ratio,0,0,ratio,0,0);c.clearRect(0,0,w,h)
-    c.save();c.translate(dx,dy);c.scale(k,k);c.translate(-cx,-cz)
+    const v=new Viewport(w,h,toLL(cx,cz),1/k)
+    v.move(1,[dx,dy])
+    c.save()
+    source.terrain?.(c,v)
+    for(const ring of source.neighbours||[]){
+      c.beginPath();path(c,ring.map(p=>v.project(p)))
+      c.fillStyle='#4aa98735';c.fill()
+      c.strokeStyle='#509681';c.lineWidth=1.5;c.stroke()
+    }
+    c.restore()
+    c.save();c.translate(dx,dy);c.scale(k,k);c.transform(...axis[1],...axis[2],0,0);c.translate(-cx,-cz)
     // Fill with a single path, so internal cuts never draw as borders.
     const border=source.perimeter?.length?source.perimeter:parts.map(p=>p.ring)
     c.beginPath();for(const ring of border)path(c,ring)
@@ -147,18 +163,17 @@ export function previewMap(source,name,exit,track){
     c.lineJoin='round';c.lineWidth=4.5/k;c.strokeStyle='#ffffff';c.stroke()
     c.lineWidth=2.25/k;c.strokeStyle='#007361';c.stroke()
     c.restore()
-    if(source.here)marker(c,...screen(...source.here),false)
-    if(choice)marker(c,...screen(choice.x,choice.z),true)
+    const pose=source.here&&screen(...source.here)
+    showBearing(el('previewPlayer'),pose,source.heading)
+    if(choice)locationPin(c,...screen(choice.x,choice.z),'#005448',0,pose)
     const m=[.1,.2,.5,1,2,5,10,20,50,100,200,500,1000].filter(x=>x*k<87).pop()||.1
     ruler.style.width=m*k+'px'
     ruler.textContent=m<1?Math.round(m*100)+' cm':m+' m'
-    plus.disabled=scale>=14;minus.disabled=scale<=1
+    plus.disabled=scale>=14;minus.disabled=k<=1/150
   }
   function move(){
     k=base*scale
-    const width=Math.max(0,(r-l)/2-(dx-24)/k),height=Math.max(0,(b-t)/2-(dy-40)/k)
-    cx=clamp(cx,(l+r)/2-width,(l+r)/2+width)
-    cz=clamp(cz,(t+b)/2-height,(t+b)/2+height)
+    if(done)return
     if(!pending)pending=requestAnimationFrame(paint)
   }
   function resize(){
@@ -166,13 +181,15 @@ export function previewMap(source,name,exit,track){
     ratio=Math.min(2,devicePixelRatio||1)
     canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio)
     dx=w/2-(w<700?19:0);dy=h/2+6
-    base=Math.max(.001,Math.min(Math.max(60,w-104)/(r-l),Math.max(60,h-106)/(b-t)))
+    base=Math.max(.001,Math.min(Math.max(60,w-104)/spanX,Math.max(60,h-106)/spanZ))
+    if(outside&&!pending&&!focus&&scale===1)scale=Math.max(.001,Math.min(1,1.8/base))
     move()
   }
   function zoom(by,x=dx,y=dy){
     const [u,v]=point(x,y)
-    scale=clamp(scale*by,1,14)
-    cx=u-(x-dx)/(scale*base);cz=v-(y-dy)/(scale*base)
+    scale=clamp(scale*by,1/(150*base),14)
+    k=scale*base
+    cx=u;cz=v;pan(dx-x,dy-y)
     move()
   }
   function select(x,z){
@@ -183,7 +200,7 @@ export function previewMap(source,name,exit,track){
       'That spot is blocked. Try an open space.':choice.near?'Nearest clear spot selected.':'Spawn at the pin?'
     if(choice){
       const [u,v]=screen(choice.x,choice.z)
-      cx+=(u-clamp(u,25,w-72))/k;cz+=(v-clamp(v,46,h-26))/k
+      pan(u-clamp(u,25,w-72),v-clamp(v,46,h-26))
     }
     move()
   }
@@ -212,11 +229,11 @@ export function previewMap(source,name,exit,track){
     if(touches.size===2){
       const [d,x,y]=spread()
       zoom(d/span[0],x,y)
-      cx+=(span[1]-x)/k;cz+=(span[2]-y)/k
+      pan(span[1]-x,span[2]-y)
       span=[d,x,y];move();return
     }
     if(tap&&Math.hypot(p[0]-tap[0],p[1]-tap[1])<=7)return
-    tap=null;cx+=(a[0]-p[0])/k;cz+=(a[1]-p[1])/k;move()
+    tap=null;pan(a[0]-p[0],a[1]-p[1]);move()
   })
   for(const type of ['pointerup','pointercancel','lostpointercapture'])bind(canvas,type,e=>{
     if(!touches.delete(e.pointerId))return
@@ -227,7 +244,14 @@ export function previewMap(source,name,exit,track){
   bind(canvas,'wheel',e=>{e.preventDefault();zoom(Math.exp(clamp(-e.deltaY*.002,-.5,.5)),...pos(e))})
   bind(plus,'click',()=>zoom(1.65))
   bind(minus,'click',()=>zoom(1/1.65))
-  bind(fit,'click',()=>{scale=1;cx=(l+r)/2;cz=(t+b)/2;move()})
+  bind(fit,'click',()=>{home();move()})
+  el('previewMe').disabled=!source.here
+  bind(el('previewMe'),'click',()=>{
+    if(!source.here)return
+    ;[cx,cz]=source.here
+    scale=clamp(2/base,1,14)
+    move()
+  })
   const close=()=>dialog.close()
   bind(el('stayPreview'),'click',close)
   bind(el('leavePreview'),'click',()=>{
@@ -256,7 +280,8 @@ export function previewMap(source,name,exit,track){
     if(delta){
       e.preventDefault()
       const [u,v]=focus||source.here||[cx,cz],by=e.shiftKey?1:Math.max(.15,12/k)
-      select(clamp(u+delta[0]*by,l,r),clamp(v+delta[1]*by,t,b))
+      const [a,bz]=local(axis,[delta[0]*by,delta[1]*by])
+      select(clamp(u+a,l,r),clamp(v+bz,t,b))
       canvas.focus()
     }else if(['+','=','-'].includes(e.key)){e.preventDefault();zoom(e.key==='-'?.65:1.55)}
     else if(e.key==='Enter'&&e.target===canvas&&!go.disabled){e.preventDefault();go.click()}
@@ -271,4 +296,5 @@ export function previewMap(source,name,exit,track){
   dialog.showModal();el('globe').setAttribute('aria-expanded','true')
   observer.observe(canvas)
   resize();track('map')
+  return move
 }

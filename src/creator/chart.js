@@ -1,8 +1,9 @@
 // One map for play, building selection, street extensions and kit handoff.
 import {previewName} from './build-path.js'
 import {density} from './city-index.js'
+import {showBearing,locationPin} from './player-marker.js'
 import {playSymbols} from '../play/symbols.js'
-import {blockHandles,cityHandle,cityArea} from './area-controls.js'
+import {blockHandles,cityHandle,cityArea,streetBadge} from './area-controls.js'
 import {streetTiles} from './street-tiles.js'
 import {regionalScene,regionAt,regionalMatches,exactCoordinates} from './reference.js'
 import {crossingOf} from '../malmo/links.js'
@@ -156,16 +157,6 @@ function grid(c,v){
   c.font='500 11px system-ui';c.fillStyle='#526f69';c.textAlign='left';c.textBaseline='top'
   for(let y=v.h/2-49;y<v.h-50;y+=112)c.fillText(v.at([0,y])[1].toFixed(5)+'°',9,y)
 }
-function locationPin(c,x,y,color='#b63821'){
-  c.save();c.translate(x,y)
-  c.shadowColor='#05221855';c.shadowOffsetY=3;c.shadowBlur=6
-  c.fillStyle=color;c.strokeStyle='white';c.lineWidth=2.4
-  c.beginPath();c.moveTo(0,1);c.bezierCurveTo(-4,-5,-14,-14,-14,-22)
-  c.arc(0,-22,14,Math.PI,Math.PI*2);c.bezierCurveTo(14,-14,4,-5,0,1)
-  c.closePath();c.fill();c.stroke()
-  c.shadowBlur=0;c.shadowOffsetY=0;c.fillStyle='white'
-  c.beginPath();c.arc(0,-22,5,0,Math.PI*2);c.fill();c.restore()
-}
 const cacheCity=new WeakMap()
 function index(c){
   if(cacheCity.has(c))return cacheCity.get(c)
@@ -248,7 +239,7 @@ export function referenceMap(c,v,model,invalidate,settled){
   const {w,h}=v,{atlas,context}=model
   c.lineJoin=c.lineCap='round'
   const district=Object.entries(atlas.cities).find(([,a])=>v.metres<24&&mDist(v.center,a.geo[0])<4800+v.metres*Math.hypot(w,h)/2)
-  const frame=raster.frame(v,invalidate,settled)
+  const frame=model.privateView?{paint(){}}:raster.frame(v,invalidate,settled)
   let source='OpenStreetMap'
   if(!frame.covered)source=fallback(c,v,model)
   else if(Math.abs(v.y)+v.scale*h/2>180){
@@ -360,7 +351,14 @@ export function chart(canvas,model,pick){
     const px=bottom+'px'
     if(modal.style.getPropertyValue('--sheet')!==px)modal.style.setProperty('--sheet',px)
     const w=v.w-left,h=Math.max(85,v.h-bottom)
-    return {w,h,left,bottom,mid:[left+w/2,h/2]}
+    // The receipt can leave less height than a column of three controls.
+    // Use the exposed map, including the sheet, rather than screen height.
+    const short=h<208
+    if(short!==!!modal.dataset.shortMap){
+      if(short)modal.dataset.shortMap='1'
+      else delete modal.dataset.shortMap
+    }
+    return {w,h,left,bottom,short,mid:[left+w/2,h/2]}
   }
   function stop(){flight=null;delete modal.dataset.flying}
   // Interpolate logarithmic scale. A nearby tap stays visible throughout,
@@ -416,6 +414,9 @@ export function chart(canvas,model,pick){
   function invalidate(){if(!frame)frame=requestAnimationFrame(()=>paint())}
   function setMarkers(area){
     const {w,h}=v,drawn=new Set(),occupied=[],localCities=new Set()
+    const marker=model.gameMarker?.(),position=marker&&v.project(marker.ll)
+    showBearing(get('atlasPlayer'),position,marker?.heading)
+    if(position&&v.metres<4)occupied.push([...position,12,false])
     const widths=new Map()
     const labelWidth=(text,city)=>{
       const key=(city?'c':'l')+text
@@ -434,17 +435,30 @@ export function chart(canvas,model,pick){
       const shift=labelMark?Math.max(wide+5,Math.min(w-wide-5,x))-x:0
       // Landmarks can share a corner with a real street end. Place the
       // caption on the free side, keeping both geographic anchors exact.
-      const below=labelMark&&!action.globalCity&&model.stage==='browse'&&y<area.h-70&&model.marks?.extension.some(row=>{
+      let below=labelMark&&!action.globalCity&&model.stage==='browse'&&y<area.h-70&&model.marks?.extension.some(row=>{
         const [u,s]=v.project(row.ll)
         return s>25&&s<y-28&&s>y-68&&Math.abs(u-x-shift)<wide+23
       })
-      const cy=labelMark?y+(below?22:-22):y
+      // Keep the city or draft dot at its geographic coordinate. When the
+      // arrow is on that dot, give just the caption a little more room.
+      let gap=0
+      if(labelMark&&position&&Math.abs(position[0]-x-shift)<wide+21&&Math.abs(position[1]-y)<63){
+        // The centre of a caption must also clear the player exclusion
+        // below, including when a built edge is one step away.
+        const margin=model.vicinity&&model.stage==='browse'?23:18
+        const up=Math.max(0,margin+y-position[1]),down=Math.max(0,margin+position[1]-y)
+        if(y+down+61<area.h&&(below||down<up||y-up<40))below=true
+        else if(y-up>=40)below=false
+        gap=below?down:up
+      }
+      const cy=labelMark?y+(below?22+gap:-22-gap):y
       if(!force){
         if(!inside(x,y,w,area.h,-9)||!labelMark&&(x<wide||x>w-wide)||y<(labelMark?44:14)||y>area.h-25||
           area.left>0&&x<area.left+wide&&y>h-sheet.offsetHeight-60||x>w-65&&y>area.h-190)return false
         if(occupied.some(([u,s,g,tag])=>Math.abs(u-x-shift)<wide+g+4&&
           Math.abs(s-cy)<(tag&&labelMark?41:44)))return false
       }
+      if(area.short&&x+shift+wide>w-130&&cy<76&&!force)return false
       occupied.push([x+shift,cy,wide,labelMark])
       let button=buttons.get(id)
       if(!button){button=mapButton(kind);marks.append(button);buttons.set(id,button)}
@@ -458,6 +472,7 @@ export function chart(canvas,model,pick){
       }
       if(labelMark){
         button.style.setProperty('--shift',shift+'px')
+        button.style.setProperty('--caption-gap',gap+'px')
         button.classList.toggle('below',!!below)
       }
       button.style.left=x.toFixed(2)+'px';button.style.top=y.toFixed(2)+'px'
@@ -468,6 +483,16 @@ export function chart(canvas,model,pick){
       return true
     }
     if(!model.drag&&!model.busy){
+      // Name the nearest playable place only in the expanded Play map.
+      // Resolve public names from the new catalog, never a draft or old key.
+      const near=model.stage==='browse'&&!model.building&&model.vicinity
+      if(near&&v.metres<35){
+        if(!near.id)put('near-town','label',near.point,'Explore Malmö',{city:'malmo'},'Malmö')
+        else{
+          const place=model.live.find(row=>row.id===near.id&&!row.legacy&&row.mark)
+          if(place)put('shared-'+place.id,'label',place.mark,'Play '+place.name,{place},place.name)
+        }
+      }
       // A saved area wins over its own yellow city suggestion. Match the
       // verified city ID, never a translated name or a guessed distance.
       if(model.stage==='browse'&&!model.spawn&&model.local){
@@ -492,14 +517,15 @@ export function chart(canvas,model,pick){
             marks.append(label);buttons.set(id,label)
           }
           label.dataset.stage=model.stage
-          label.style.left=x+'px';label.style.top=y+'px'
+          const [left,top]=streetBadge(box.footprints,v,area,x,y,59,null,22,position)
+          label.style.left=left+'px';label.style.top=top+'px'
           const output=cityArea(box.area)
           if(label.textContent!==output)label.textContent=output
           drawn.add(id)
         }
       }
       if(model.stage==='city'&&model.cityStep==='preview'||model.stage==='build'&&model.areaPlan?.mode==='street'){
-        cityHandle(area,v,model,marks,buttons,drawn,pick)
+        cityHandle(area,v,model,marks,buttons,drawn,pick,position)
       }else if(model.stage==='build'&&model.areaPlan?.directional){
         blockHandles(area,v,model,marks,buttons,drawn,pick)
       }else if((model.site?.entry||model.room)&&!model.published){
@@ -632,15 +658,41 @@ export function chart(canvas,model,pick){
       border(c,model.buildArea.ring,v,kit?'#ffcb264a':'#5ee3a966',kit?'#dca000':'#006547',2.8)
     }
     const street=model.areaPlan?.mode==='street'
-    if(street){
+    const roofs=model.buildArea?.footprints||(street&&model.chosen?.footprints)
+    if(roofs?.length&&v.metres<5){
+      c.save()
+      c.fillStyle='#be87296e';c.strokeStyle='#805b13de';c.lineWidth=1.3
+      for(const rings of roofs){
+        c.beginPath()
+        for(const ring of rings){
+          c.moveTo(...v.project(ring[0]))
+          for(let i=1;i<ring.length;i++)c.lineTo(...v.project(ring[i]))
+          c.closePath()
+        }
+        c.fill('evenodd');c.stroke()
+      }
+      c.restore()
+    }
+    if(street&&(!model.gameMarker?.()||mDist(model.gameMarker().ll,model.areaPlan.here)>v.metres*16)){
       const [x,y]=v.project(model.areaPlan.here)
-      c.beginPath();c.arc(x,y,6,0,Math.PI*2);c.fillStyle='#1356c4';c.fill()
+      c.beginPath();c.arc(x,y,6,0,Math.PI*2);c.fillStyle='#dca600';c.fill()
       c.lineWidth=2;c.strokeStyle='#fff';c.stroke()
     }
     const point=street||model.buildArea||model.proposal||model.cityStep==='custom'?null:model.drag||model.point
     if(point&&(!model.site?.entry&&!model.room||model.published)){
       const [x,y]=v.project(point)
-      if(inside(x,y,w,h,50))locationPin(c,x,y,model.drag||stage==='pending'?'#485a55':stage==='play'?'#006a50':'#e6b000')
+      const player=model.gameMarker?.(),pose=player&&v.project(player.ll)
+      if(model.landing?.ll){
+        const [u,t]=v.project(model.landing.ll)
+        c.save();c.strokeStyle='#006a50';c.lineWidth=3;c.setLineDash([2,5]);c.lineCap='round'
+        c.beginPath();c.moveTo(x,y);c.lineTo(u,t);c.stroke();c.setLineDash([])
+        c.fillStyle='#809994';c.strokeStyle='#fff';c.lineWidth=2
+        c.beginPath();c.arc(x,y,5,0,Math.PI*2);c.fill();c.stroke();c.restore()
+        // Keep the tip on the exact landing. For short southbound moves
+        // the upright teardrop would cover the requested dot entirely.
+        const lean=t>y&&Math.abs(u-x)<20&&t-y<45?Math.sign(u-x||1)*1.05:0
+        locationPin(c,u,t,'#006a50',lean,pose)
+      }else if(inside(x,y,w,h,50))locationPin(c,x,y,model.drag||stage==='pending'?'#485a55':stage==='play'?'#006a50':'#e6b000',0,pose)
     }
     setMarkers(area)
     const unit=10**Math.floor(Math.log10(v.metres*62))

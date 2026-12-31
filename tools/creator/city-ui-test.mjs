@@ -116,7 +116,7 @@ async function downloadSelection(adjust){
   download=archive=null
   await button('cityDownload').click()
   assert.equal(download,'Helsinki centre Builder Kit.zip',el('siteNote').textContent)
-  assert(has('Kit ready')&&has('Upload .br.json')&&button('downloadAgain')&&button('needHelp'))
+  assert(has('ZIP ready')&&has('Download not confirmed')&&has('Upload .br.json')&&button('downloadAgain')&&button('needHelp')&&button('stepAI'))
   const inspect="import sys, io, zipfile; print(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read('plan.json').decode())"
   const {plan}=JSON.parse(execFileSync('python3',['-c',inspect],{input:new Uint8Array(await archive.arrayBuffer())}))
   assert.deepEqual(plan,(await proposeCity(atlas,hel,{adjust})).plan)

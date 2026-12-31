@@ -252,6 +252,20 @@ export function estimatedCity(atlas,city,options={},detail){
   result.source.guide.outline=result.ring
   return result
 }
+// A copied map link brings a checked geometry, never a scene or package.
+// Reuse current public reference data without recalculating the perimeter.
+export function linkedProposal(atlas,city,link,reference){
+  const {plan,district,estimated}=link
+  const named=district?cityDistricts(city).find(d=>d.id===district):null
+  if(district&&!named||city.id!==plan.cityId||city.founder)throw Error('Map changed')
+  const result=proposal(atlas,city,plan.scale,plan.chunks,reference.source,named)
+  if(estimated||reference.estimated){
+    result.estimated=true
+    result.detail=reference.detail
+    if(result.source.guide)result.source.guide.outline=result.ring
+  }
+  return result
+}
 function proposal(atlas,city,scale,chunks,source,named){
   const districts=cityDistricts(city)
   const custom=!named&&scale==='district'

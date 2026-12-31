@@ -71,6 +71,13 @@
       "when": 1798632000000,
       "tag": "0010_builder_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798739000000,
+      "tag": "0012_guest_areas",
+      "breakpoints": true
     }
   ]
 }

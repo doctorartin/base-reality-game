@@ -12,6 +12,8 @@ function pad(node) {
     if(style.left!==left||style.top!==top){
       style.left=left
       style.top=top
+      style.setProperty?.('--contact-x',left)
+      style.setProperty?.('--contact-y',top)
       node.classList?.toggle('floating',!!point)
     }
     const contact=point?'yes':'no'

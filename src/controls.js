@@ -193,7 +193,13 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
     if (pending) clearTimeout(pending.timer)
     pending = null
   }
+  let buttonPress
+  function clearButton(){
+    if(buttonPress?.timer)clearTimeout(buttonPress.timer)
+    buttonPress=null
+  }
   function reset() {
+    clearButton()
     observer?.reset(pinch || lens, pinch ? left : right)
     stop()
     aim(null)
@@ -275,6 +281,7 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
     const p = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: e.timeStamp }
     if(pending)clearTimeout(pending.timer)
     p.drive=!!driving?.()
+    if(buttonPress)p.paired=true
     p.travel=p.effect=0
     p.mouse=mouse
     p.secondary=mouse && e.button===2 && !driving?.()
@@ -497,6 +504,50 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
   }
   canvas.onpointerup = (e) => finish(e, false)
   canvas.onpointercancel = canvas.onlostpointercapture = (e) => finish(e, true)
+  // Hold a button's offered action until release. A touch that becomes
+  // a drag or a long press belongs to the underlying floating stick from
+  // its original position. Keep capture on the button through pointerup.
+  function actionButton(node,read,run){
+    function takeStick(p){
+      if(buttonPress!==p||p.cancel||p.acquired)return
+      p.cancel=true
+      if(!p.touch||p.sx<innerWidth/2||right||lens||pinch||paused()||p.drive!==!!driving?.())return
+      p.acquired=p.paired=true
+      if(left)left.paired=true
+      cancelTap()
+      right=p
+      press(p)
+      observer?.press(p,'right','touch')
+    }
+    node.onpointerdown=e=>{
+      if(buttonPress){buttonPress.cancel=true;return}
+      if(e.button!==0||node.hidden||paused()||right||lens||pinch)return
+      cancelTap()
+      node.setPointerCapture(e.pointerId)
+      const p=buttonPress={node,id:e.pointerId,x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,
+        t:e.timeStamp,touch:e.pointerType==='touch',drive:!!driving?.(),travel:0,effect:0,value:read()}
+      if(p.touch)p.timer=setTimeout(()=>takeStick(p),220)
+    }
+    node.onpointermove=e=>{
+      const p=buttonPress
+      if(!p||p.id!==e.pointerId||p.node!==node)return
+      if(Math.hypot(e.clientX-p.sx,e.clientY-p.sy)>(p.touch?7:14)||p.touch&&e.timeStamp-p.t>=220)takeStick(p)
+      if(p.acquired&&right===p)canvas.onpointermove(e)
+    }
+    function end(e,interrupted){
+      const p=buttonPress
+      if(!p||p.id!==e.pointerId||p.node!==node)return
+      if(!interrupted&&!p.acquired)node.onpointermove(e)
+      clearButton()
+      if(p.acquired){
+        if(right===p)finish(e,interrupted)
+      }else if(!interrupted&&!p.cancel&&!paused()&&!pinch&&!lens&&!right&&p.drive===!!driving?.())run(p.value)
+    }
+    node.onpointerup=e=>end(e,false)
+    node.onpointercancel=node.onlostpointercapture=e=>end(e,true)
+    node.oncontextmenu=e=>{if(e.pointerType==='touch')e.preventDefault()}
+    node.onclick=e=>{if(!e.detail&&!e.pointerType&&!paused())run(read())}
+  }
   function motion(dt = 0, driving = false, car = null) {
     wheelSlop=car?.tune?.dead??9
     if(car)car.pedalHeld=false
@@ -529,7 +580,8 @@ export function controls(canvas, { driving, driveTask, look, begin, steer, cue, 
     return [Math.sin(angle) * strength, Math.cos(angle) * strength]
   }
   return {
-    motion, applied,
+    motion, applied, actionButton,
+    get pressingAction(){return !!buttonPress},
     button(menu,secondary){
       cancelTap()
       const now=current()
