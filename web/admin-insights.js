@@ -173,7 +173,7 @@ function ownerInsights({el,add,call,table}){
     picker:'Picker → file',validation:'File → valid',save:'Valid → saved',confirm:'Saved → preview requested',
     preview:'Preview → playable',loaded:'Preview → loaded',playable:'Loaded → playable',
     recovery:'Reopened → playable',publish:'Publish tap → confirmed',submission:'Submitted → confirmed'}
-  const timingNames={under1s:'<1s','1to5s':'1–5s','5to30s':'5–30s','30to120s':'30–120s',over120s:'2 min+',unknown:'—'}
+  const timingNames={under1s:'<1s','1to5s':'1–5s','5to30s':'5–30s','30to120s':'30–120s',over120s:'2 min+','2to5m':'2–5 min','5to15m':'5–15 min','15to30m':'15–30 min','30to60m':'30–60 min','60to120m':'1–2 h',over2h:'2 h+',unknown:'—'}
   const gaps={under5m:'<5 min','5to60m':'5–59 min','1to24h':'1–23 h',over24h:'24 h+',unknown:'Unknown'}
   const total=(rows,test=()=>true)=>rows.reduce((n,r)=>n+(test(r)?r.hits:0),0)
   function showLinked({platform,scale,release}){
@@ -190,6 +190,7 @@ function ownerInsights({el,add,call,table}){
     const accept=r=>(!platform||platform===r.platform)&&(!scale||scale===r.scope)&&(!release||release===r.release)&&
       (!browser||browser===r.browser)&&(!resumed||r.flow!=='navigation'&&resumed===String(r.resumed))
     const attempts=report.attempts.filter(accept),kits=report.kits.filter(accept)
+    const files=(report.files||[]).filter(accept),returns=(report.returns||[]).filter(accept)
     const stages=report.stages.filter(accept),outcomes=report.outcomes.filter(accept)
     const reasons=(checks.reasons||[]).filter(r=>!release||release===r.release)
     const n=total(attempts),nk=total(kits),labels=report.labels
@@ -201,7 +202,7 @@ function ownerInsights({el,add,call,table}){
         'No linked attempts observed with these filters.')
     const navigation=stages.filter(r=>r.flow==='navigation')
     if(navigation.length)status.textContent+=' Navigation is counted once per step per page, separately from attempts.'
-    el('linkBody').hidden=!n&&!navigation.length
+    el('linkBody').hidden=!n&&!navigation.length&&!files.length
     const funnel=el('linkFunnel')
     funnel.replaceChildren()
     const sample=!!(report.partial||report.fullDays.length)
@@ -215,6 +216,13 @@ function ownerInsights({el,add,call,table}){
     table('linkTimes',['Time gap','ZIP → picker','ZIP → file','ZIP → playable','File → playable','Playable → published'],
       Object.entries(gaps).map(([key,title])=>[title,...['toPicker','toFile','toPlayable','fileToPlay','playToPublish']
         .map(field=>total(kits,r=>r[field]===key))]))
+    const paths={confirmed:'Reports having ZIP',handoff:'Requested external browser',assistant:'Opened AI link',opted:'Private return enabled',started:'Verified start',checking:'Verifying',available:'Checked file received',retrieved:'Retrieved privately',privateFrame:'Direct file playable',manual:'Manual file matched',playable:'Playable by either path',published:'Published',mounted:'Mounted after publication'}
+    table('linkPaths',['Observed step','Kits','Of triggers'],Object.entries(paths).map(([field,label])=>{
+      const n=total(returns,r=>r[field]);return [label,n,nk&&!sample?rate(n,nk):'—']
+    }))
+    table('linkDelays',['Time','Pass → start','Start → receipt','Receipt → retrieval'],
+      Object.entries(timingNames).map(([key,title])=>[title,...['startDelay','buildTime','pickupDelay'].map(field=>
+        total(returns,r=>r.opted&&r[field]===key))]).filter(r=>r.slice(1).some(Boolean)))
     const results=[]
     for(const [key,name] of Object.entries(stageNames)){
       const rows=outcomes.filter(r=>r.stage===key),entered=total(rows)
@@ -237,13 +245,16 @@ function ownerInsights({el,add,call,table}){
       add(card,'p',nextAction(step,checks.outcomes[step]?.[1]))
       add(card,'code',step)
     }
+    const suffix={br_json:'.br.json',json:'.json',zip:'.zip',double:'Double extension',other:'Other'}
+    table('linkFiles',['Selections','Extension','Detected','Size','Validation','Code','Later issue','Playable','Flow','Schema','Platform','Browser','Release'],
+      files.map(r=>[r.hits,suffix[r.suffix],r.detected,sizeLabel[r.size],r.validation,r.code,r.later,r.playable,r.flow,r.version,r.platform,r.browser,r.release]))
     table('linkRows',['Step','Observations','Since prior step','Flow','Work','Scale','Platform','Browser','File','Size','Schema','Release'],
       stages.map(r=>[label(r.step),r.hits,timingNames[r.latency],r.flow,r.flow==='navigation'?'—':r.resumed?'Resumed':'First',r.scope,r.platform,r.browser,
         r.file==='br_json'?'.br.json':r.file,sizeLabel[r.size],r.version,r.release]))
     table('linkReasons',['Builder’s answer','Linked attempts','One-off answers'],
       Object.keys(labels).filter(k=>k.startsWith('help.')).map(k=>[label(k),total(stages,r=>r.step===k),total(reasons,r=>r.step===k)]))
     button.disabled=!n&&!reasons.length&&!navigation.length
-    button.onclick=()=>save('builder-evidence',{...report,attempts,kits,stages,outcomes,reasons,
+    button.onclick=()=>save('builder-evidence',{...report,attempts,kits,stages,outcomes,files,returns,reasons,
       filters:{platform,scale,release,browser,resumed},note:'Voluntary counts only. Navigation counts pages with a step, separately from attempts. Rates are unknown where outcomes are missing. One-off answers use date and release only.'})
   }
   function renderChecks(){

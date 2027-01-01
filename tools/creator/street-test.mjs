@@ -57,7 +57,7 @@ try{
   step('planAndPack')
   run('python3',['-m','zipfile','-e','kit.zip','.'],{cwd})
   const read=f=>JSON.parse(file(join(cwd,f)))
-  const brief=file(join(cwd,'START.md'),'utf8')
+  const brief=file(join(cwd,'BUILD.md'),'utf8')
   for(const part of ['60 × 60 m','60 minutes','GPT-6.3 Astra','55.5602497, 12.9229224','place.br.json','node finish.mjs','br/car@1','only'])assert(brief.includes(part),part)
   assert(brief.includes('Missing outlines do not establish that the land is empty'))
   assert.deepEqual(read('site.json').ring,site.ring)

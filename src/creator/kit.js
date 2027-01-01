@@ -1,3 +1,5 @@
+import {addSender} from './delivery-kit.js'
+import {conciergeKit} from './concierge.js'
 import {buildingOptions,buildingSchedule,exampleBuilding} from './construction.js'
 import {workPlan,directions,formatGuide,testGuide} from './brief.js'
 export {pinPlan,effort,footprint,workPlan} from './brief.js'
@@ -27,7 +29,10 @@ const offline = [
  "const read=p=>JSON.parse(file(p,'utf8'))",
  "const name=process.argv[2]||'work.json'",
  "const site=read(process.argv[3]||'site.json')",
- "const res=checkPackage(read(name),site)",
+ "const input=read(name)",
+ "if(!process.argv[3]&&exists('manifest.json')&&read('manifest.json').parts[0]?.explore&&input.play?.autoActivities!==false)",
+ "  throw Error('Restore play.autoActivities to false in work.json. No activity is necessary.')",
+ "const res=checkPackage(input,site)",
  "if(site.roomTask){",
  "  const {house,id,entrance,index,doors}=site.roomTask,all=res.package.street?.houses,h=all?.[house]",
  "  if(h?.id!==id||h?.occupancy?.rooms?.[index]?.entrance!==entrance)throw Error('Restore the selected interior and the original door order from the kit.')",
@@ -225,7 +230,7 @@ function roomStarter(original,room){
   return {work,task}
 }
 export function makeKit(options){
-  return storeZip(kitFiles(options))
+  return storeZip(addSender(kitFiles(options),options.pass))
 }
 // City workspaces share a single copy of the exact offline engine, assets,
 // checker and examples. Geometry, surveys and build records stay per site.
@@ -258,6 +263,8 @@ export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,orig
     site={...site,roomTask:task}
   }
   const work=original?{...original,...(site.update?{update:site.update}:{})}:nativePlan(site,map,name,coverage)
+  if(!original&&work.street?.version===3)
+    work.play={version:PLAY_VERSION,...work.play,autoActivities:false}
   if(!original&&work.street?.version===3)for(const h of work.street.houses)
     h.construction??={version:buildingOptions.version,deformation:'auto',thickness:buildingOptions.thickness.default}
   onFormat?.(work.format)
@@ -292,7 +299,7 @@ export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,orig
     references.world=world.reference
     if(!chunkOnly)Object.assign(output,world.files)
   }
-  put('START.md',directions(site,engine,deadline,name,references,!!original,work)+(references.world?'\n\n## Connected streets\n\n'+directionsForWorld+'\n':''))
+  put('BUILD.md',directions(site,engine,deadline,name,references,!!original,work)+(references.world?'\n\n## Connected streets\n\n'+directionsForWorld+'\n':''))
   put('FORMAT.md',formatGuide(site,work))
   put('TESTING.md',testGuide)
   if(work.street?.version===3){
@@ -301,7 +308,8 @@ export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,orig
     put('examples/building.json',exampleBuilding,true)
   }
   put('PLAY.json',{version:PLAY_VERSION,limits:playLimits,vehicles:vehicleSizes,items:EQUIPMENT,
-    props:PROPS,shops:SHOPS,activities:ACTIVITY},true)
+    props:PROPS,shops:SHOPS,activities:{race:ACTIVITY.race,delivery:ACTIVITY.delivery},
+    guidance:'Optional only. Preserve existing activity IDs on an update. Leave play.autoActivities as supplied. Never add a road or remove a landmark to fit an activity.'},true)
   put('site.json',references.plan?{...site,plan:references.plan}:site,!map.room)
   put('map.json',map)
   put('coverage.json',{...audit,...(coverage.inventory?{inventory:coverage.inventory}:{})},true)
@@ -367,5 +375,6 @@ export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,orig
   put('examples/wing.site.json',hall)
   put('examples/wing.json',test,true)
   put('examples/wing.steps.json',wingTrace())
+  conciergeKit(output,{name,editing:!!original})
   return output
 }

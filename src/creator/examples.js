@@ -164,10 +164,10 @@ export function waterfront(recipe){
     patches:[{surface:'water',ring:ring(-60,-60,60,-20)}]}
   recipe.objects=[]
   recipe.meshes=[]
-  recipe.play={version:1,
+  recipe.play={version:1,autoActivities:false,
     shops:[{id:'supply',kind:'equipment',house:'arcade',entrance:0}],
     vehicles:[{id:'utility',kind:'van',x:10,z:32,turn:0},{id:'wet',kind:'jetski',x:-10,z:-21.65,turn:0}],
     props:[{id:'ball',kind:'football',x:-10,z:1,turn:0}],
-    items:[{id:'hook',kind:'grapple',x:-1,z:1}],
+    items:[{id:'tools',kind:'toolkit',x:-1,z:1}],
     activities:[{id:'courier',kind:'delivery',points:[[-47,-5],[0,-5],[47,-5]]}]}
 }

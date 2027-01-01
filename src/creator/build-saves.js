@@ -6,6 +6,7 @@ import {selectionKey} from './site.js'
 // A receipt is small. Its ZIP is a different row in the same transaction.
 const indexKey=id=>'saved/index/'+id
 const zipKey=build=>'~zip/'+build
+const keySlot=build=>'~zip/receive/'+build
 const kitKey=build=>'saved/'+build
 const validBuild=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id)
 export const newBuildId=()=>crypto.randomUUID().replaceAll('-','')
@@ -55,7 +56,7 @@ const fields=['id','build','attempt','resumed','kit','date','lastWorked','until'
   'name','filename','restoredFrom','engine','version','release','basis','mapPin','selection','expectedPlan','cityPlan','ids',
   'edit','revision','revisionOf','room','evidence','trial','renewCity','progress','shared','sharedRev','playable',
   'combined','pending','canAddRoom','error','step','conflict','status',
-  'ticket','street','footprints','engineIndex','estimated','district','zipConfirmed','aiOpen']
+  'ticket','street','publicLabel','footprints','engineIndex','estimated','district','zipConfirmed','aiOpen','returnStage','returnTime','returnEnd','returnMark','direct']
 function describe(row){
   const meta={}
   for(const key of fields)if(row[key]!==undefined)meta[key]=row[key]
@@ -102,7 +103,7 @@ export function drafts(action='getAll',value,replacePending){
   })
 }
 
-export async function saveKit(meta,bytes){
+export async function saveKit(meta,bytes,secret){
   const build=meta.build??newBuildId()
   if(!validBuild(build))throw Error('Invalid local build ID.')
   if(!ArrayBuffer.isView(bytes)&&!(bytes instanceof ArrayBuffer)&&!(bytes instanceof Blob))throw Error('Missing ZIP data.')
@@ -111,6 +112,10 @@ export async function saveKit(meta,bytes){
   const id=kitKey(build)
   const receipt=describe({...meta,id,build,kit:true,date:meta.date??Date.now()})
   return access('readwrite',store=>{
+    if(secret){
+      store.add({id:keySlot(build),shared:true,secret})
+      Object.assign(receipt,grantMetadata(secret))
+    }
     store.add(envelope(id,receipt))
     store.add({id:zipKey(build),shared:true,zip})
     return receipt
@@ -247,6 +252,8 @@ export async function removeVersion(meta){
        !!d.kit!==!!meta.kit||describe(d).date!==meta.date||JSON.stringify(d.ids)!==JSON.stringify(meta.ids))reject()
     if(row.summary){
       if(!d.kit||!validBuild(d.build)||row.id!==kitKey(d.build))reject()
+      // A stale tab must never delete a newly renewed private pass.
+      if(await request(store.get(keySlot(d.build))))reject()
       store.delete(zipKey(d.build))
     }else{
       if(d.id.startsWith('saved/')||d.id.startsWith('~zip/'))reject()
@@ -262,5 +269,55 @@ export async function removeVersion(meta){
       store.delete(indexKey(d.id))
     }
     store.delete(d.id)
+  })
+}
+
+// Private read keys never enter menu metadata, replays or transfer links.
+// State and a version stamp let two tabs safely compare-and-set. The
+// non-extractable decryption key never leaves IndexedDB and Web Crypto.
+function grantMetadata(secret){
+  return {returnStage:'ready',returnTime:secret.opened,returnEnd:secret.expires,returnMark:secret.mark}
+}
+export async function receiver(row){
+  if(!row?.kit||!validBuild(row.build)||row.id!==kitKey(row.build))return
+  return access('readonly',async store=>(await request(store.get(keySlot(row.build))))?.secret)
+}
+export async function changeReturn(row,mode,change={}){
+  return access('readwrite',async store=>{
+    const reject=()=>{throw Error('This pass changed. Reopen this saved kit.')}
+    if(!row?.kit||!validBuild(row.build)||row.id!==kitKey(row.build))reject()
+    const [entry,record]=await Promise.all([request(store.get(row.id)),request(store.get(keySlot(row.build)))])
+    const r=entry?.summary,key=record?.secret
+    if(!r?.kit||r.shared||r.returnMark!==row.returnMark||key&&key.mark!==row.returnMark)reject()
+    if(mode==='renew'){
+      if(key||!['expired','revoked'].includes(r.returnStage))reject()
+      store.add({id:keySlot(row.build),shared:true,secret:change.secret})
+      Object.assign(r,grantMetadata(change.secret))
+    }else{
+      if(!key)reject()
+      if(mode==='receive'){
+        if(key.saved||!matchesKit(r,change.draft.package)||row.build!==change.draft.build)reject()
+        // Never allow late, simultaneous or repeated delivery to overwrite a
+        // working package, even a manual upload made in a different tab.
+        const rows=await request(store.getAll(indexRange()))
+        if(rows.some(({summary:m})=>m?.build===row.build&&!m.kit&&!m.error&&!m.pending))reject()
+        store.add(change.draft)
+        indexDraft(store,change.draft)
+        key.saved=true
+        store.put(record)
+        r.returnStage='saved'
+      }else if(mode==='release'){
+        store.delete(record.id)
+        r.returnStage=key.saved?'saved':change.expired?'expired':'revoked'
+      }else if(mode==='observe'){
+        const stages=['ready','started','checking','received']
+        if(key.saved||!stages.includes(change.state)||stages.indexOf(change.state)<stages.indexOf(r.returnStage))return false
+        if(r.returnStage===change.state)return false
+        r.returnStage=change.state
+        r.returnTime=change.updated
+      }else reject()
+    }
+    store.put(entry)
+    return r
   })
 }

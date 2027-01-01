@@ -1,6 +1,6 @@
 # Contribute to Base Reality
 
-[Play](https://playbasereality.com/) · [V66 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+[Play](https://playbasereality.com/) · [V67 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
 
 For replay changes, use synthetic data in a local test database. Run `npm run test:replay` with Python, Playwright and Chromium available. For the in-game path, build a local preview with `BR_CREATOR_PREVIEW=1 npm run build`, then run `python3 -B tools/replay/entry-test.py --decline --owner`. The test uses an isolated site and a fixture owner. A normal production bundle keeps the invitation off on local test domains. Run `npm run build` again for the standard build. Verify a fresh decline, a separate opt-in and deletion. Test recovery after a missing chunk. Keep private samples and deletion receipts out of commits. Public clones do not grant access to the hosted owner viewer.
 
@@ -23,10 +23,17 @@ Use the standard walker in a community street. The game supplies its pickup and 
    If a browser blocks downloads, choose **Open in browser to download** or **Copy build link**. Another browser can prepare the same eligible area. Keep the ZIP and any private files with you.
 
 3. Tap **2 AI** to choose an assistant. Opening the link leaves your file on your device. Attach the ZIP to an assistant with code execution and file tools. We recommend [GPT-6.3 Astra](https://deploymentsafety.openai.com/gpt-6-3-astra) or [Claude Opus 5.6](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6). You can ask “Read START.md, build the selected area, run the supplied checks and return the finished .br.json as a downloadable attachment.” Keep the ZIP. A link to a file on the assistant’s computer alone won’t transfer it to your device.
+   New kits ask the assistant to check the pin and outline before it starts. Keep optional detail grounded in the place. An assistant can report its own stages but a time estimate is only a guide.
 4. Save the finished file. Choose **Upload .br.json**. If the tab closed, open **Resume build** in the same browser. The yellow outline is your saved area. **Download ZIP again** retrieves the exact saved kit. You can also choose **Upload a package** directly on the map. Select the finished file. Keep the ZIP, individual sections, work.json and progress.br.json for the assistant. Check the highlighted location and area, then choose **Preview world**. A file from another browser can still be checked without the original ZIP.
 5. Walk the whole area in one private preview. In connected Malmö you can leave the outline, visit the surrounding streets and drive back. The blue arrow follows your character or car. Tap the target icon on the map to recenter. Check both sides of each street, the connections, doors, stairs, damage and activity prompts. Tap the minimap, pick a spot within the saved outline and choose **Spawn here**. Back keeps your position. **Leave preview** returns to the main Play map. From the game, **Resume build** returns to the last area you worked on. The locked **Preview** label is yours. Choose **Continue preview**, upload a revision or open **All drafts** to recover an earlier working copy. A failed replacement leaves your earlier file intact. To start another area, use the map in the main game and switch to **Build**.
 6. Choose **Review & publish** and then **Publish displayed area**. Check the rights box only if you can share the entire file. **Publish anonymously** shows no public author. The file, its text and source credits become public. This browser keeps your anonymous publishing key. Clearing site data can remove your ability to edit. For a public name, choose **Sign in to get credit** and confirm **Publish with credit**. If login fails, return to the same draft or open Build in your browser and choose the original file there.
 7. Wait for the map check before sharing. If **Map check incomplete** appears, use **Check the map again**. A centre requires a complete combined file. A signed-in centre reservation lasts 72 hours and only covers the founder submission. Existing reservations and published ownership still apply. Use the same signed-in account for an attributed update.
+
+### Optional private return
+
+If **Allow private AI return** appears, you can enable it before preparing the kit. Anyone with this ZIP can send progress and one checked file to the issuing browser for up to two hours. Keep the kit private. Open **Resume build** in that same browser to check progress or revoke the pass. A fresh pass can be used with the same completed file. The assistant still owes you a downloadable file. Upload it yourself if the service is unreachable, the file is over 256 KiB or you changed browsers.
+
+Preparing a kit leaves the area open. Verified work can mark it briefly as **Building**. You still decide whether to preview or publish. For details see [private delivery and recovery](docs/builder-concierge.md).
 
 ### Connect your street
 
@@ -46,7 +53,7 @@ Check that a private map supports spawning throughout the saved area and closes 
 
 ### Reservations and credits
 
-Sign in with ChatGPT to receive credit or reserve a centre. Anonymous publication leaves the public author blank. Open the city information panel to reserve its founder submission for 72 hours. Release it if you stop. Renewal requires new validated progress. Districts and blocks remain open and are checked at publication. Publish with credit to be named as the founder of a new city centre. Your public profile lists your chosen display name, optional links and contributions.
+Sign in with ChatGPT to receive credit or reserve a centre. Anonymous publication leaves the public author blank. Open the city information panel to reserve its founder submission for 72 hours. Release it if you stop. Renewal requires new validated progress. Existing holds and active builds are checked before publication. Publish with credit to be named as the founder of a new city centre. Your public profile lists your chosen display name, optional links and contributions.
 
 See [building rules](docs/creator-occupancy.md) and [playable activities](docs/activity-routes.md). Use the shared materials, people, vehicles and actions. Keep scripts, credentials and raw reference photos out of the returned package.
 

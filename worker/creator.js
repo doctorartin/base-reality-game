@@ -1,6 +1,7 @@
 import {anonymous,guestUid,publicationError} from './guest-areas.js'
 import {activeAreas,reserveArea,guardGeography,sequence} from './geography.js'
 import {survey} from './guides.js'
+import {deliveryApi} from './delivery.js'
 import {cityApi} from './cities.js'
 import {bounded} from './scene.js'
 import {checkPackage,maxBytes} from '../src/creator/contract.js'
@@ -60,10 +61,11 @@ function legacyItem(areas,r){
     ring:area.boundary.map(([x,z])=>[lon+x/mx,lat-z/111320])}
 }
 async function legacy(rows,areas,assets){
-  const existing=await rows(`SELECT p.id,p.label,c.public_id,c.original FROM places p LEFT JOIN builder_cards c ON p.uid=c.uid
+  const existing=await rows(`SELECT p.id,p.label,p.status,c.public_id,c.original FROM places p LEFT JOIN builder_cards c ON p.uid=c.uid
     WHERE p.status!='removed' OR p.id='MMA-REACH-NEPTUNIGATAN-1'`)
   const result=existing.map(a=>{
     const item=legacyItem(areas,a)
+    if(item&&a.status==='removed')item.protectedOnly=true
     if(item&&a.public_id)Object.assign(item,{builder:a.original?'artin':a.public_id,scale:'district'})
     return item
   }).filter(Boolean)
@@ -107,7 +109,7 @@ export async function creatorReport(rows,from,to){
       published:p?.n||0,updates:p?.edits||0,rollbacks:p?.reverts||0}
   }),reports,uncredited}
 }
-export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path,testing}){
+export async function creatorApi(request,{returnsOn=false,batch,digest,assets,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path,testing}){
   const geo={q,rows,assets,now,account:uid}
   const action=path.slice('creator/'.length)
   if(action==='survey'&&write)return survey(geo,request,raw)
@@ -122,7 +124,14 @@ export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profi
     await (hide?q('INSERT OR IGNORE INTO creator_holds VALUES(?,?)',row.root,now):q('DELETE FROM creator_holds WHERE id=?',row.root)).run()
     return json({hidden:hide})
   }
-  if(!write&&action==='core')return json(assets.kit)
+  if(!write&&action==='core'){
+    if(!assets.coreGzip)return json(assets.kit)
+    // The compressed reference is trusted build output, never user data.
+    // Yield the exact same response, without parsing or re-encoding JSON.
+    const bytes=Uint8Array.fromBase64?.(assets.coreGzip)??binary(assets.coreGzip)
+    return new Response(new Response(bytes).body.pipeThrough(new DecompressionStream('gzip')),
+      {headers:{'content-type':'application/json','cache-control':'private, no-store'}})
+  }
   if(!write&&['registry','context'].includes(action)){
     if(!assets?.[action])return bad('Creator map unavailable.',503)
     return new Response(binary(assets[action]),{headers:{'Content-Type':'application/gzip','Cache-Control':'public, max-age=0, must-revalidate','X-Content-Type-Options':'nosniff'}})
@@ -141,20 +150,20 @@ export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profi
     }
     return [...live,...examples.map(r=>r.place),...await legacy(rows,areas,assets)]
   }
+  if(write&&(action==='delivery'||action==='receive'))
+    return deliveryApi({...geo,visitor,testing,returnsOn,atlas:()=>catalog(assets),snapshots},request,action==='receive')
   if(write&&['reserve-area','release-area'].includes(action))
     return reserveArea(geo,action,request,raw,await catalog(assets),snapshots)
   if(['builder','cities','reserve','renew','release','publish-city'].includes(action))
     return cityApi({action,write,request,id,uid,admin,assets,q,rows,now,batch,digest,raw,areas,guest,
       account:geo.account,atlas:()=>catalog(assets),snapshots,occupied,metadata})
-  const notices=async()=>(await rows('SELECT footprint,issued FROM creator_kits WHERE downloaded>0 AND issued>? AND visitor<>?',now-day,visitor||''))
-    .map(r=>({...JSON.parse(r.footprint),until:r.issued+day}))
   if(!write&&action==='catalog'){
     // Read the monotonic revision before the snapshot. A concurrent commit
     // can cause a harmless extra read but can never be missed on refresh.
     const {seq}=await q('SELECT COALESCE(MAX(seq),0) seq FROM map_revision').first()
     const since=new URL(request.url).searchParams.get('since')
     if(since===String(seq))return json({seq,unchanged:true})
-    return json({places:await snapshots(true),...(since===null?{reservations:await activeAreas(geo)}:{}),notices:since===null?await notices():[],now,seq})
+    return json({privateReturn:returnsOn?'on':testing?'test':'off',places:await snapshots(true),...(since===null?{reservations:await activeAreas(geo)}:{}),notices:[],now,seq})
   }
   if(!write&&action==='play'&&validId(id)){
     // The isolated guest study is deliberately absent from the catalog,
@@ -196,26 +205,20 @@ export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profi
       data=await raw(request,24576)
       site=siteFor(atlas,data.selection)
     }catch(e){return bad(e.message||'Choose an available site.')}
-    const key=selectionKey(site.selection)
+    const key=await digest('local-kit/1|'+visitor+'|'+selectionKey(site.selection))
     const current=await snapshots()
     const conflict=occupied(site,current)
     if(conflict&&!(conflict.id===data.edit&&conflict.own))return bad('Already built · '+conflict.name+'. Choose another place.',409)
     const refusal=await guardGeography(geo,atlas,site,current,{revision:!!conflict})
     if(refusal)return refusal
     const when=()=>q('SELECT issued FROM creator_kits WHERE visitor=? AND selection=?',visitor,key).first()
-    const existing=await when()
-    const warning=async()=>(await notices()).find(r=>intersectsPlace(r,site))?.until
-    if(!existing&&!data.acknowledge){
-      const until=await warning()
-      if(until)return json({warning:true,until,now})
-    }
-    // Keep the existing abuse limit for all browsers. A test does not
-    // add a download or show a competing kit notice to a real builder.
+    // Historical slot and abuse counts only. No public interest signal,
+    // draft contents, raw coordinates or rights are created by this request.
     const result=await q('INSERT INTO creator_kits SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM creator_kits WHERE visitor=? AND selection=?) OR (SELECT COUNT(*) FROM creator_kits WHERE visitor=? AND issued>?)<80 ON CONFLICT(visitor,selection) DO UPDATE SET downloaded=downloaded+excluded.downloaded, issued=CASE WHEN downloaded=0 AND excluded.downloaded=1 THEN excluded.issued ELSE issued END',
-      visitor,key,groupOf(site),JSON.stringify(briefSite(site)),now,testing?0:1,visitor,key,visitor,now-day).run()
+      visitor,key,groupOf(site),'{}',now,testing?0:1,visitor,key,visitor,now-day).run()
     if(!result.meta.changes)return bad('Too many new places today. You can still download an existing kit.',429)
     const received=await when()
-    return json({issued:received.issued,until:received.issued+day,also:await warning(),now})
+    return json({issued:received.issued,until:null,now})
   }
   if(action==='upload'){
     if(!visitor)return bad('Open the map first.')

@@ -34,7 +34,7 @@ export async function replaySweep(db,now=Date.now()){
   }catch{return false}
 }
 
-async function databaseBytes(q,meta){
+export async function databaseBytes(q,meta){
   // Native D1 reports the file allocation. In-memory test databases and
   // other SQLite bindings can expose the same high-water mark via PRAGMAs.
   if(Number.isSafeInteger(meta?.size_after)&&meta.size_after>0)return meta.size_after

@@ -1,5 +1,6 @@
 // Same north-up geography as Play/Build. Only local geometry is selectable.
 // No external tile requests, builder tools or URL coordinates.
+import {previewOutline} from './coverage-map.js'
 import {project,local,delta} from './site.js'
 import {Viewport} from '../viewport.js'
 import {showBearing,locationPin} from './player-marker.js'
@@ -111,7 +112,7 @@ export function previewMap(source,name,exit,track){
   const ruler=el('previewRuler'),fit=el('previewFit'),plus=el('previewPlus'),minus=el('previewMinus')
   const abort=new AbortController(),bind=(target,type,fn)=>target.addEventListener(type,fn,{signal:abort.signal})
   let w,h,ratio,k=1,base,scale=1,cx=(l+r)/2,cz=(t+b)/2,dx,dy,pending,choice,focus,done=false
-  const stats=source.room?'Tap a clear spot in the room.':'Tap a spot in the highlighted area.'
+  const stats=source.room?'Tap a clear spot in the room.':'Tap inside the dashed preview outline.'
   el('previewMapName').textContent=name
   hint.textContent=stats;go.disabled=true
   const root=parts[0].site
@@ -142,16 +143,17 @@ export function previewMap(source,name,exit,track){
   function paint(){
     pending=null
     if(done||!dialog.open||!w||!h)return
+    // Setting either canvas dimension clears every pixel, even if the
+    // value is unchanged. Resize and paint in the same frame so the
+    // initial observer notification cannot erase the map under the arrow.
+    const width=Math.round(w*ratio),height=Math.round(h*ratio)
+    if(canvas.width!==width)canvas.width=width
+    if(canvas.height!==height)canvas.height=height
     c.setTransform(ratio,0,0,ratio,0,0);c.clearRect(0,0,w,h)
     const v=new Viewport(w,h,toLL(cx,cz),1/k)
     v.move(1,[dx,dy])
     c.save()
     source.terrain?.(c,v)
-    for(const ring of source.neighbours||[]){
-      c.beginPath();path(c,ring.map(p=>v.project(p)))
-      c.fillStyle='#4aa98735';c.fill()
-      c.strokeStyle='#509681';c.lineWidth=1.5;c.stroke()
-    }
     c.restore()
     c.save();c.translate(dx,dy);c.scale(k,k);c.transform(...axis[1],...axis[2],0,0);c.translate(-cx,-cz)
     // Fill with a single path, so internal cuts never draw as borders.
@@ -159,9 +161,8 @@ export function previewMap(source,name,exit,track){
     c.beginPath();for(const ring of border)path(c,ring)
     c.fillStyle='#b8ead4';c.fill('evenodd')
     for(const p of parts)drawPart(c,p,source,k)
-    c.beginPath();for(const ring of border)path(c,ring)
-    c.lineJoin='round';c.lineWidth=4.5/k;c.strokeStyle='#ffffff';c.stroke()
-    c.lineWidth=2.25/k;c.strokeStyle='#007361';c.stroke()
+    c.lineJoin='round'
+    previewOutline(c,()=>{for(const ring of border)path(c,ring)},k)
     c.restore()
     const pose=source.here&&screen(...source.here)
     showBearing(el('previewPlayer'),pose,source.heading)
@@ -179,7 +180,6 @@ export function previewMap(source,name,exit,track){
   function resize(){
     w=canvas.clientWidth;h=canvas.clientHeight
     ratio=Math.min(2,devicePixelRatio||1)
-    canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio)
     dx=w/2-(w<700?19:0);dy=h/2+6
     base=Math.max(.001,Math.min(Math.max(60,w-104)/spanX,Math.max(60,h-106)/spanZ))
     if(outside&&!pending&&!focus&&scale===1)scale=Math.max(.001,Math.min(1,1.8/base))
@@ -196,7 +196,7 @@ export function previewMap(source,name,exit,track){
     focus=[x,z]
     choice=choose(x,z)
     go.disabled=!choice
-    hint.textContent=choice===undefined?'Choose a spot inside the highlighted area.':!choice?
+    hint.textContent=choice===undefined?'Choose a spot inside the dashed preview outline.':!choice?
       'That spot is blocked. Try an open space.':choice.near?'Nearest clear spot selected.':'Spawn at the pin?'
     if(choice){
       const [u,v]=screen(choice.x,choice.z)

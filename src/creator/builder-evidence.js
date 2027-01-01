@@ -1,7 +1,8 @@
+import {archiveKinds,archiveOutcomes} from './check-codes.js'
 // Shared by the owner endpoint and the in-memory Sites table reader.
 // Projections contain only allowlisted counts. No aliases leave this code.
 import {platforms} from '../input-context.js'
-import {validLinkedCheck,linkedFailure,alias,browserClasses,linkedSteps} from './check-codes.js'
+import {inputSteps,validInput,validLinkedCheck,linkedFailure,alias,browserClasses,linkedSteps} from './check-codes.js'
 
 export const perDay=256
 const minute=60000,day=86400000
@@ -65,12 +66,42 @@ function unpack(row,now){
   const steps=parse(row.steps),times=parse(row.latency)
   if(!steps||!times||!Object.keys(steps).length||Object.keys(times).some(k=>!Object.hasOwn(steps,k)))return
   const {release,platform,browser,resumed,scope,file,size,version,flow}=row
+  const input=row.suffix==null&&row.detected==null?null:[row.suffix,row.detected]
+  if(input&&!validInput(input))return
   for(const [step,t] of Object.entries(steps)){
     if(!Number.isSafeInteger(t)||t<Math.floor(row.slot/perDay)*1440||t>Math.floor(now/minute)||
       !validLinkedCheck({step,flow,scope,file,size,version,build:row.build,attempt:row.attempt,
-        resumed:!!resumed,latency:times[step]??'unknown',count:false}))return
+        resumed:!!resumed,latency:times[step]??'unknown',count:false,...((flow==='renew'||step.startsWith('archive.'))&&input?{input}:{})},true))return
   }
-  return {steps,times,group:{release,platform,browser,scope,resumed},file,size,version,flow,build:row.build}
+  return {steps,times,input,group:{release,platform,browser,scope,resumed},file,size,version,flow,build:row.build}
+}
+// The picker, verifier and renderer are separate gates. Never infer that
+// an unseen frame failed, or credit a different revision of the same kit.
+function fileOutcome({steps,input,group,flow,size,version}){
+  if(!input)return
+  const [suffix,detected]=input
+  const archive=first(steps,archiveKinds)
+  if(archive){
+    const code=first(steps,archiveOutcomes)||'unknown'
+    const validation=code==='unknown'?code:['archive.storage','archive.read','archive.registry'].includes(code)?'unverified':
+      ['archive.accepted','archive.restored'].includes(code)?'accepted':code==='archive.interrupted'?'interrupted':'rejected'
+    return {...group,archive,flow:archive,suffix,detected,size,version,validation,code,later:'none',
+      playable:archive==='archive.original'?'not_applicable':first(steps,['archive.playable'])?'observed':'unobserved'}
+  }
+  if(!Object.hasOwn(steps,'chooser.selected'))return
+  const has=key=>Object.hasOwn(steps,key)
+  const refused=first(steps,['site.overlap','site.stale'])||Object.keys(steps)
+    .find(k=>/^(file|json|package|site)\./.test(k)&&linkedFailure(k)&&!interruptions.includes(k))
+  const ok=first(steps,[...valid,'renew.valid'])
+  const interrupted=first(steps,interruptions)
+  const issue=has('registry.unavailable')?'registry.unavailable':null
+  const validation=refused?'rejected':ok?'accepted':issue?'unverified':interrupted?'interrupted':'unknown'
+  const code=refused||ok||issue||interrupted||'unknown'
+  const failure=Object.keys(steps).find(k=>/^(storage|preview|renew)\./.test(k)&&linkedFailure(k))
+  const observed=first(steps,[...playable,'input.playable'])
+  return {...group,flow,suffix,detected,size,version,validation,code,
+    later:failure||(ok&&interrupted)||'none',
+    playable:flow==='renew'?'not_applicable':observed?'observed':'unobserved'}
 }
 const gap=(before,after)=>after==null?'unknown':after-before<5?'under5m':after-before<60?'5to60m':
   after-before<1440?'1to24h':'over24h'
@@ -104,10 +135,28 @@ function kitReach(list,now){
     toPicker:gap(start,chooser),toFile:gap(start,picked),toPlayable:gap(start,played),
     fileToPlay:gap(picked,played),playToPublish:gap(played,published)}
 }
+// Keep historical trigger → chooser → match → playable counts comparable.
+// Separately measure a direct return without manufacturing file selections.
+// These are observed steps per triggered kit, never a guess about a model.
+function returnReach(list,origin){
+  const has=key=>list.some(row=>Object.hasOwn(row.steps,key))
+  const timing=key=>list.find(row=>row.times[key])?.times[key]||'unknown'
+  const manual=list.some(r=>first(r.steps,['chooser.selected'])&&first(r.steps,['package.matched']))
+  const direct=has('delivery.received')
+  const sources=list.flatMap(r=>Object.keys(r.steps)).filter(s=>/^(channel|transfer)\./.test(s))
+  const channel=sources[0]?.split('.')[1]||'unobserved'
+  return {release:origin.release,scope:origin.scope,platform:origin.platform,browser:origin.browser,resumed:origin.resumed,
+    channel,fromLink:sources.some(s=>s.startsWith('transfer.')),handoff:has('kit.handoff'),confirmed:has('kit.confirmed'),assistant:has('assistant.codex')||has('assistant.claude'),
+    opted:has('delivery.opted'),started:has('delivery.started'),checking:has('delivery.checking'),
+    available:has('delivery.available'),retrieved:direct,manual,
+    privateFrame:direct&&has('delivery.playable'),playable:origin.playable||direct&&has('delivery.playable'),
+    published:has('publish.complete'),mounted:has('world.mounted'),
+    startDelay:timing('delivery.started'),buildTime:timing('delivery.available'),pickupDelay:timing('delivery.received')}
+}
 export function builderReport(rows,{now=Date.now(),from='',to='',partial=false}={}){
   const min=utc(now-6*day),max=utc(now)
   const start=from>min?from:min,end=to&&to<max?to:max
-  const stages=totals(),outcomes=totals(),kits=totals(),attempts=totals()
+  const stages=totals(),outcomes=totals(),kits=totals(),attempts=totals(),files=totals(),returns=totals()
   const byBuild=new Map(),seen=new Set(),full=new Set()
   let skipped=0,duplicates=0
   for(const row of rows){
@@ -121,6 +170,9 @@ export function builderReport(rows,{now=Date.now(),from='',to='',partial=false}=
     seen.add(id)
     if(row.slot%perDay===perDay-1)full.add(row.day)
     const {steps,times,group,flow,file,size,version}=data
+    const fileResult=fileOutcome(data)
+    if(fileResult)files.add(fileResult)
+    if(flow==='renew'||fileResult?.archive)continue // Checkpoints are never independent imports.
     if(flow!=='navigation')attempts.add({...group,flow})
     for(const step of Object.keys(steps))stages.add({...group,flow,step,file,size,version,
       latency:times[step]||'unknown',error:linkedFailure(step)&&!['package.interrupted','publish.network'].includes(step)})
@@ -140,9 +192,9 @@ export function builderReport(rows,{now=Date.now(),from='',to='',partial=false}=
         first(row.steps,['build.abandoned'])?'abandoned':'unknown'})
     }
     const reach=kitReach(group,now)
-    if(reach)kits.add(reach)
+    if(reach){kits.add(reach);returns.add(returnReach(group,reach))}
   }
   return {schema:'builder-evidence-1',start,end,perDay,fullDays:[...full].sort(),
-    partial:!!(partial||skipped||duplicates),skipped,duplicates,labels:linkedSteps,
+    partial:!!(partial||skipped||duplicates),skipped,duplicates,labels:{...linkedSteps,...inputSteps},files:files.rows(),returns:returns.rows(),
     attempts:attempts.rows(),stages:stages.rows(),outcomes:outcomes.rows(),kits:kits.rows()}
 }

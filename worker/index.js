@@ -1,4 +1,5 @@
 import {countLanding} from './insights.js'
+import {deliverySweep} from './delivery.js'
 import {replaySweep} from './replays.js'
 import {testRequest} from '../src/test-traffic.js'
 import {installApproved} from './creator.js'
@@ -54,7 +55,7 @@ export default {
    if(path.startsWith('/api/creator/bytes/'))return releaseBytes(request,path)
    if(path.startsWith('/api/')){
      try{return await api(request,env,{owner,areas,atlas,stock,cover:key=>covers[key]?binary(covers[key]):null})}
-     catch(e){console.error('API error',path,String(e).slice(0,170));return Response.json({error:'Service unavailable. Try again.'},{status:503})}
+     catch(e){if(!/^\/api\/creator\/(delivery|receive)/.test(path))console.error('API error',path,String(e).slice(0,170));return Response.json({error:'Service unavailable. Try again.'},{status:503})}
    }
    if(path==='/regions/streets-1.gz')return new Response(binary(atlas.streetOffers),{headers:{'Content-Type':'application/gzip','Cache-Control':'public,max-age=3600'}})
    if(path==='/regions/geography-1.gz')return new Response(binary(atlas.geography),{headers:{'Content-Type':'application/gzip','Cache-Control':'public,max-age=3600'}})
@@ -74,7 +75,10 @@ export default {
    if(key==='/index.html'){
      // Physical cleanup also runs on ordinary traffic when no one opts in.
      // Visibility and owner reads have a strict TTL independent of cleanup.
-     if(env.DB&&ctx?.waitUntil)ctx.waitUntil(replaySweep(env.DB,Date.now()).catch(()=>{}))
+     if(env.DB&&ctx?.waitUntil){
+       ctx.waitUntil(replaySweep(env.DB,Date.now()).catch(()=>{}))
+       ctx.waitUntil(deliverySweep(env.DB,Date.now()).catch(()=>{}))
+     }
      // Decide before counting a tagged request or honoring an ETag. Never
      // cache an owner's exclusion flag in an ordinary visitor's response.
      const admin=await ownerAccess(request,owner)

@@ -33,7 +33,9 @@ export async function api(request,env,{owner,areas,stock,cover,atlas}){
  const user=request.headers.get('oai-authenticated-user-id')
  const admin=await ownerAccess(request,owner)
  const write=request.method==='POST',now=Date.now()
- if(write&&(request.headers.get('origin')!==url.origin||request.headers.get('x-junction')!=='16'))return bad('Open the game to submit.',403)
+ // This one write-only route requires a signed, scoped request and
+ // rejects cookies, browser origins, authenticated identities and query data.
+ if(write&&path!=='creator/receive'&&(request.headers.get('origin')!==url.origin||request.headers.get('x-junction')!=='16'))return bad('Open the game to submit.',403)
  if(!write&&request.method!=='GET')return bad('Unsupported method',405)
  const testing=!!testRequest(request,admin)
  // Owner checks suppress measurements, never ledger, identity or
@@ -66,7 +68,7 @@ export async function api(request,env,{owner,areas,stock,cover,atlas}){
  if(['journey','feedback','insights','replay'].includes(path))
    return insightsApi(request,{admin,visitor,device,now,url,path,write,id,q,rows,digest,batch:items=>env.DB.batch(items),json,bad,testing})
  if(path.startsWith('play/'))return playApi(request,{assets:atlas,q,rows,uid,profile,visitor,now,event,id,write,path,digest,testing})
- if(path.startsWith('creator/'))return creatorApi(request,{batch:items=>env.DB.batch(items),digest,assets:atlas,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path,testing})
+ if(path.startsWith('creator/'))return creatorApi(request,{returnsOn:env.BR_PRIVATE_RETURN==='on',batch:items=>env.DB.batch(items),digest,assets:atlas,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path,testing})
  if(path==='world'&&!write)return json({signed:!!uid,account:uid?request.headers.get('oai-authenticated-user-email')||'Account '+uid.slice(0,8):null,admin,profile:await profile(),places:await rows(listed+" WHERE p.status!='removed' ORDER BY p.created DESC"),stockDisabled:!!(await q('SELECT id FROM places WHERE id=?',post).first())})
  if(path==='file'&&!write){
    const place=await q("SELECT file FROM places WHERE id=? AND status!='removed'",id).first()

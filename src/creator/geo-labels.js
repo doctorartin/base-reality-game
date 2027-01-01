@@ -25,3 +25,19 @@ export function roadAt(reference,point){
   }
   return name
 }
+
+// Compact non-security lookup for a road that already appears in the
+// selected public survey. Do not derive a key from the editable title.
+// A changed survey or a duplicate key falls back to the local place label.
+export function surveyLabels(reference){
+  const names=new Map()
+  for(const v of reference.vectors||[]){
+    if(!['street centreline','street label'].includes(v.geometry))continue
+    const name=v.name||v.tags?.name
+    if(!name||typeof name!=='string')continue
+    let id=2166136261
+    for(const c of name)id=Math.imul(id^c.codePointAt(0),16777619)>>>0
+    if(id)names.set(id,names.has(id)&&names.get(id)!==name?null:name)
+  }
+  return names
+}

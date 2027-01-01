@@ -22,7 +22,9 @@ const key=s=>{let h=0;for(const c of s)h=(Math.imul(h,31)+c.charCodeAt(0))>>>0;r
 export function readPlay(pkg){
   if(!own(pkg,'play'))return {}
   const play=pkg.play
-  need(shape(play,['version',...Object.keys(playLimits)])&&play.version===PLAY_VERSION,'Use play.version 1 and only vehicles, props, items, shops or activities.')
+  need(shape(play,['version','autoActivities',...Object.keys(playLimits)])&&play.version===PLAY_VERSION,
+    'Use play.version 1 and only the documented fields in PLAY.json.')
+  if(own(play,'autoActivities'))need(play.autoActivities===false,'Keep autoActivities set to false in this kit.')
   const names=new Set(pkg.objects.map(o=>o.id))
   for(const [type,cap] of Object.entries(playLimits))if(own(play,type)){
     const list=play[type]
@@ -33,6 +35,8 @@ export function readPlay(pkg){
       need(shape(row,['id','kind',...keys])&&valid(row.id)&&!row.id.startsWith('auto-')&&!names.has(row.id),n+' needs a unique lowercase id outside the auto- prefix and only the documented fields.')
       names.add(row.id)
       need(typeof row.kind==='string'&&own(fleets[type],row.kind),n+' needs a supported '+type+' kind. Use PLAY.json.')
+      if(type==='activities'&&play.autoActivities===false)
+        need(['race','delivery'].includes(row.kind),n+' is optional. Only add a race or delivery when the real route supports it.')
       if(type==='activities')need(Array.isArray(row.points)&&row.points.length>=2&&row.points.length<=12&&row.points.every(point),n+' needs 2–12 [x,z] points.')
       else if(type==='shops')need(valid(row.house)&&Number.isInteger(row.entrance)&&row.entrance>=0,n+' needs the house id and zero-based entrance number.')
       else need(point([row.x,row.z])&&(type==='items'||Number.isFinite(row.turn)&&abs(row.turn)<=360),n+' needs local metres and a turn in degrees, within ±360.')

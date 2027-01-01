@@ -164,7 +164,7 @@ def selection(s):
         edges,=json.loads(z.read('world/edges.json'))
         assert edges['selection']==0 and len(edges['roads'])>=2
         assert all(abs(sum(n*n for n in p['inward'])-1)<.001 for p in edges['roads'])
-        assert survey['world']['crossings']=='world/edges.json' and b'world/map.svg' in z.read('START.md')
+        assert survey['world']['crossings']=='world/edges.json' and b'world/map.svg' in z.read('BUILD.md')
         import xml.etree.ElementTree as ET
         tree=ET.fromstring(z.read('world/map.svg'))
         # Some offline readers ignore the overflow of a nested SVG. Keep

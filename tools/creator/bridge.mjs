@@ -12,7 +12,8 @@ const {env,state,req:fixtureRequest}=setup()
 for await(const line of createInterface({input:process.stdin})){
   try{
     const {url,method,headers,body,fixture}=JSON.parse(line)
-    if(new URL(url).origin!=='https://playtest.invalid')throw Error('Local test origin only')
+    if(!['https://playtest.invalid','https://base-reality-hud.claynoodle64.chatgpt.site'].includes(new URL(url).origin))
+      throw Error('Local test origin only')
     if(fixture==='author'||fixture==='rival')Object.assign(headers,{'oai-authenticated-user-id':fixture,'oai-authenticated-user-email':fixture+'@fixture.invalid'})
     const req=new Request(url,{method,headers,body:body?Buffer.from(body,'base64'):undefined})
     // Read only the throwaway fixture DB as its synthetic owner. This
@@ -22,5 +23,5 @@ for await(const line of createInterface({input:process.stdin})){
       await worker.fetch(req,env)
     const result=Buffer.from(await response.arrayBuffer()).toString('base64')
     process.stdout.write(JSON.stringify({status:response.status,headers:Object.fromEntries(response.headers),data:result})+'\n')
-  }catch(e){console.error(e);process.stdout.write('{"error":true}\n')}
+  }catch(e){console.error('Isolated request failed');process.stdout.write('{"error":true}\n')}
 }

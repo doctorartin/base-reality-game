@@ -3,7 +3,7 @@ import {execFileSync} from 'node:child_process'
 import {readFileSync as file,writeFileSync,mkdirSync,cpSync,existsSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {build} from 'esbuild'
-import {gunzipSync} from 'node:zlib'
+import {gunzipSync,gzipSync} from 'node:zlib'
 import {localCandidates} from '../src/generation.js'
 import {localZone,cityPlan} from '../src/world-atlas.js'
 import {zones,addMalmoAreas} from '../src/districts.js'
@@ -219,6 +219,17 @@ atlas.kit.sizes=viewerLengths
 atlas.kit.inspect=atlas.kit.inspect.replace('# STAMP RELEASE HERE','STAMP = '+JSON.stringify({
   basis:atlas.kit.basis,hashes:atlas.kit.hashes,sizes:viewerLengths
 }))
+// Keep the full builder reference out of JS compilation at Worker startup.
+// Only the kit response needs it. Pin its bytes before serving the stream.
+{
+ const body=Buffer.from(JSON.stringify(atlas.kit))
+ const zip=gzipSync(body,{level:9})
+ if(!gunzipSync(zip).equals(body))throw Error('Builder reference differs')
+ atlas.coreGzip=zip.toString('base64')
+ const {basis,parts,sizes,hashes}=atlas.kit
+ atlas.kit={basis,parts,sizes,hashes}
+ console.log('PASS builder reference bytes',body.length,'compressed',zip.length)
+}
 // Preserve authenticated owner access for the separate dashboard. Never
 // embed the production identifier, admin email or account records in a preview.
 const configured=existsSync('worker/owner.sha256')?file('worker/owner.sha256','utf8').trim():''

@@ -1,3 +1,4 @@
+import {conciergeKit} from './concierge.js'
 import {kitFiles,engines,viewerSnapshot} from './kit.js'
 import {kitNames} from './brief.js'
 import {cityFormat,maxCityBytes,seamCandidates} from './city-contract.js'
@@ -22,6 +23,8 @@ function checkpoint(d){
 if(action==='check'){
   if(!/^[1-9][0-9]*$/.test(n)||+n>dirs.length)throw Error('Choose a chunk from 1 to '+dirs.length)
   const d=dirs[n-1],site=sites[n-1],p=read(d+'work.json')
+  if(read('manifest.json').parts[n-1]?.explore&&p.play?.autoActivities!==false)
+    throw Error('Restore play.autoActivities to false in '+d+'work.json. No activity is necessary.')
   const checked=checkPackage(p,site,false)
   for(const name of ['site.json','map.json','references.json','coverage.json','buildings.json','work.json'])
     if(exists(d+name))copy(d+name,name)
@@ -68,6 +71,7 @@ function instructions(plan,output,engine,estimate){
     '## 2. Build each chunk',
     'Edit only chunks/N/work.json. Inspect its site.json, map.json, references.json, coverage.json and buildings.json. Each chunk uses its own local [east, south] metres. The site ring and seam ll coordinates use longitude, latitude. Model the entire claimed footprint. Keep both sides of each street, real open areas, waterfronts, terrain, accurate landmarks, complete footprints, curb profiles, grade and continuous routes. Match the width, direction, material and level of each crossing. Clear space for walking on both sides. Continue the scene beyond outer edges with low-detail, non-playable context in all directions.',
     'The starter is survey evidence, never a finished build. Each chunk must show authored local detail. Rework the inferred brick façades, supply real finish details on at least a third of shells, or add appropriate site-specific gameplay, props or surfaces. All mapped buildings and street features still need independent review. Use redistributable references, preserve the included map credits and state what you authored or inferred in each work.credit. Mark approximations honestly. Verify omitted outlines. Use the actual game’s shared materials, props, traversal, interactions, NPCs, vehicles, activities, doors, interiors, rooftop access and localized glass, masonry, floor and roof damage. Follow the supplied building schedule and play budgets. Keep simulation and detail local. Do not include executable code, external dependencies or a standalone game.',
+    'Explore the actual place. Preserve play.autoActivities:false. A race or delivery is optional only on a real road with room for it. No activity is needed. Use shared vehicles, pedestrians, doors, vegetation and props where appropriate. Avoid invented streets, buildings and targets.',
     '## 3. Checkpoint and resume',
     'For each completed chunk run `node city.mjs check N` replacing N with its number. This validates it, saves checked.json next to the work and stages a copy at the root for the offline viewer. Never edit the temporary root copies. Review buildings.review.json in that chunk. Run `python3 view-draft.py --tag chunk-N` and `python3 test-draft.py --tag chunk-N`. Inspect the renders, test approaches and interactions, then recheck and rerender after changes. Read street.review.json for each chunk and seams.review.json after assembly. Resolve warnings against local evidence, check approach and return in the game and repeat the same commands after repairs. Keep an evidence and unresolved issues log per chunk. Keep these reports private. If rendering is unavailable, state that explicitly. Never claim untested quality.',
     'Save the whole working directory after every meaningful step. To resume, run `node city.mjs status` and continue unfinished or changed chunks. For an existing reservation, `node city.mjs progress` produces progress.br.json from completed checked chunks. Give that file privately to the builder only when they need to demonstrate progress. A downloaded kit or progress file does not create a reservation, found a city or publish a place.',
@@ -103,7 +107,7 @@ export async function makeCityKit({plan,maps,atlas,core,snapshot,world,engine=en
     if(!i)Object.assign(files,local)
   }
   const estimate=maps.some(m=>m.guide)
-  files['START.md']=instructions(plan,output,engine,estimate)+(world?'\n\n## Connected streets\n\n'+directionsForWorld+'\n':'')
+  files['BUILD.md']=instructions(plan,output,engine,estimate)+(world?'\n\n## Connected streets\n\n'+directionsForWorld+'\n':'')
   files['area.geojson']=JSON.stringify({type:'FeatureCollection',features:sites.map((site,i)=>({
     type:'Feature',properties:{chunk:i+1,name:plan.name,cityId:plan.cityId,estimated:estimate},
     geometry:{type:'Polygon',coordinates:[[...site.ring.slice().reverse(),site.ring.at(-1)]]}
@@ -120,5 +124,6 @@ export async function makeCityKit({plan,maps,atlas,core,snapshot,world,engine=en
   files['LICENSE.txt']+='\n'+credits.join('\n')
   // Existing testing examples use finish.mjs for one site at a time.
   // city.mjs alone assembles a combined delivery.
+  conciergeKit(files,{name:plan.name,plan})
   return new Blob([storeZip(files)],{type:'application/zip'})
 }

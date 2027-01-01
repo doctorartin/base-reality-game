@@ -1,4 +1,4 @@
-import {validCheck,failure,scopes,helpAnswer,linkPermission,alias,linkedStage,replayStage,validLinkedCheck} from './check-codes.js'
+import {inputGrant,inputStage,validCheck,failure,scopes,helpAnswer,linkPermission,alias,linkedStage,replayStage,validLinkedCheck} from './check-codes.js'
 import {keepaliveFetch} from '../keepalive.js'
 
 // Independent preferences. The tab choice never becomes permission to
@@ -8,6 +8,10 @@ function browserClass(nav){
   const ua=nav.userAgent||''
   return /Firefox|FxiOS/i.test(ua)?'firefox':/Chrome|Chromium|CriOS|Edg\//i.test(ua)?'chromium':
     /Safari/i.test(ua)?'safari':ua?'other':'unknown'
+}
+function measuredDelay(ms){
+  return !Number.isFinite(ms)||ms<120000?elapsed(ms):ms<300000?'2to5m':ms<900000?'5to15m':
+    ms<1800000?'15to30m':ms<3600000?'30to60m':ms<7200000?'60to120m':'over2h'
 }
 function elapsed(ms){
   return !Number.isFinite(ms)||ms<0?'unknown':ms<1000?'under1s':ms<5000?'1to5s':
@@ -37,6 +41,12 @@ export function createChecks({active,platform,testing,trace,win=window,nav=navig
   // Older choices remain valid for the original pipeline. Only a choice
   // made with the expanded disclosure covers draft and street transitions.
   const navigation=()=>permission()?.navigation===1
+  const inspection=()=>permission()?.inspection===1
+  const recorded=ctx=>{
+    const grant=permission()
+    return grant?.inspection===1&&alias(ctx?.attempt)&&alias(grant.attempts[ctx.attempt])&&
+      alias(ctx?.build)&&alias(grant.builds[ctx.build])
+  }
   const random=()=>Array.from((win.crypto||globalThis.crypto).getRandomValues(new Uint8Array(16)),
     b=>b.toString(16).padStart(2,'0')).join('')
   function associate(ctx){
@@ -69,6 +79,10 @@ export function createChecks({active,platform,testing,trace,win=window,nav=navig
       if(!generation||permission()?.generation!==generation)return false
       data.permission=linkPermission
       data.browser=browserClass(nav)
+      if(checks.some(r=>r.input||inputStage(r.step,r.flow,r.scope))){
+        if(!inspection())return false
+        data.detail=inputGrant
+      }
       if(!enabled())for(const row of checks)row.count=false
     }
     try{
@@ -93,7 +107,7 @@ export function createChecks({active,platform,testing,trace,win=window,nav=navig
     // independently authorized old-style counter without a second POST.
     for(const mode of ['optin','linked']){
       const rows=pending.filter(p=>!!p.generation===(mode==='linked')).map(p=>p.check)
-      while(rows.length)send(mode,rows.splice(0,mode==='linked'?12:16),current)
+      while(rows.length)send(mode,rows.splice(0,mode==='linked'?9:16),current)
     }
     pending=[]
   }
@@ -116,17 +130,22 @@ export function createChecks({active,platform,testing,trace,win=window,nav=navig
     if(!allowed())return
     const check=row(step,context),legacy=validCheck(check)
     if(check.flow==='navigation'&&!navigation())return
-    if(!legacy&&!linkedStage(step,check.flow,check.scope))return
+    const extra=inputStage(step,check.flow,check.scope)
+    if(extra?!inspection():!legacy&&!linkedStage(step,check.flow,check.scope))return
     const details=enabled(),replaying=trace?.enabled?.()
     if(legacy&&replaying)trace('check',details?check:{...check,file:'unknown',size:'unknown',version:'unknown'})
-    const ids=check.flow!=='renew'&&associate(context)
+    const probed=!!context?.probe&&!!context.suffix&&inspection()&&
+      /^(?:chooser\.selected|upload\.|file\.|json\.|package\.|registry\.|storage\.|site\.|renew\.|archive\.)/.test(step)
+    const ids=(check.flow!=='renew'||probed)&&associate(context)
     let item
     if(ids){
       // Never include a delay measured from an action before this choice.
-      const latency=context.clock<ids.since?'unknown':elapsed(context.latency)
+      const latency=context.clock<ids.since?'unknown':extra&&step.startsWith('delivery.')?
+        measuredDelay(context.latency):elapsed(context.latency)
       const linkedCheck={...check,build:ids.build,attempt:ids.attempt,resumed:context.resumed===true,
         latency,count:legacy&&details}
-      if(!validLinkedCheck(linkedCheck))return
+      if(probed)linkedCheck.input=[context.suffix,context.detected]
+      if(!validLinkedCheck(linkedCheck,extra||probed))return
       // Additional replay stages require both current permissions. Never
       // send aliases, help answers or even technical buckets to this track.
       if(replaying&&replayStage(step,check.flow,check.scope))
@@ -161,6 +180,8 @@ export function createChecks({active,platform,testing,trace,win=window,nav=navig
         'Random keys connect a build across visits. The owner sees steps, errors, help choices, time ranges, browser and device class, scale, file type, size band and version. '+
         (input.checked&&!navigation()?'Your earlier choice excludes draft controls and street transitions. ':
           'Includes draft controls, entering or leaving unbuilt streets and loading results. ')+
+        (input.checked&&!inspection()?'Your earlier choice excludes file checks and delivery details. ':
+          'Includes extension category, detected format, renewal file checks, AI link taps, delivery stages and whether a file became playable. Build links can carry the source channel, such as X. Each browser needs its own permission to report it. ')+
         'No names, files or locations. With replay on, its timeline shows stages. Stop in Help. Reports expire within 7 days.'
     }
   }
@@ -183,7 +204,7 @@ export function createChecks({active,platform,testing,trace,win=window,nav=navig
     unavailable=false
     try{
       if(allow)win.localStorage.setItem(links,JSON.stringify({
-        v:linkPermission,navigation:1,generation:random(),until:Date.now()+week,builds:{},attempts:{}
+        v:linkPermission,navigation:1,inspection:1,generation:random(),until:Date.now()+week,builds:{},attempts:{}
       }))
       else win.localStorage.removeItem(links)
     }catch{unavailable=true}
@@ -228,5 +249,5 @@ export function createChecks({active,platform,testing,trace,win=window,nav=navig
       flush();refresh()
     })
   }
-  return {record,enabled,allowed,once,reason,choice,set,flush,linked,setLinked,navigation}
+  return {record,enabled,allowed,once,reason,choice,set,flush,linked,setLinked,navigation,inspection,recorded}
 }

@@ -44,7 +44,13 @@ def arrange(s):
   for c in data['checks']:
    if data['mode']=='linked':
     assert data['permission']=='builder-link-1'
-    assert set(c)==set('build attempt step latency flow scope resumed file size version count'.split())
+    keys=set('build attempt step latency flow scope resumed file size version count'.split())
+    if 'input' in c:
+     assert data.get('detail')=='builder-input-1' and len(c['input'])==2
+     assert c['input'][0] in ('br_json','json','zip','double','other')
+     assert c['input'][1] in ('binary','image','pdf','html','text','zip','empty','json','json_like','unknown')
+     keys.add('input')
+    assert set(c)==keys
     assert len(c['build'])==len(c['attempt'])==32
     s.links.append(c)
    s.steps.append(c)
@@ -161,7 +167,7 @@ def guided(s):
  assert 'GPT-6.3 Astra' in s.at('#mapSheet').inner_text() and 'Claude Opus 5.6' in s.at('#mapSheet').inner_text()
  dimensions(s,'#kitButton')
  s.shot('kit-selection',False)
- grow=s.at('.area-step .more:enabled').first
+ grow=s.at('.city-size button:last-child:enabled').first
  if grow.count():
   s.click(grow)
   h.current(s,'build')
@@ -304,16 +310,18 @@ def layouts(s):
    s.p.keyboard.type('Helsinki')
    s.at('#findResults button').filter(has_text='Helsinki').first.wait_for()
    s.p.keyboard.press('Enter')
-  s.at('#cityDownload').wait_for(timeout=65000)
+  # The same UGS minimum under the actual tapped city marker since V66.
+  s.at('#kitButton:enabled').wait_for(timeout=65000)
+  assert s.at('.geographic-info').is_visible() and s.at('.city-size').count()
   h.settled(s)
   assert '1 Kit' in s.at('#mapSheet').inner_text() and '3 Preview' in s.at('#mapSheet').inner_text()
   assert s.e("document.querySelector('#mapSheet').scrollWidth<=document.querySelector('#mapSheet').clientWidth+1")
   if not s.mobile:assert 'Helsinki' in s.at('#siteName').inner_text()
   s.shot('city-'+str(w),False)
-  if height>=700:dimensions(s,'#cityDownload')
+  if height>=700:dimensions(s,'#kitButton')
   else:
-   s.at('#cityDownload').scroll_into_view_if_needed()
-   dimensions(s,'#cityDownload')
+   s.at('#kitButton').scroll_into_view_if_needed()
+   dimensions(s,'#kitButton')
   if s.mobile:
    s.click('#modePlay')
    s.at('#creatorMap[data-mode=play]').wait_for()
@@ -327,7 +335,7 @@ def layouts(s):
    s.p.keyboard.press('Escape')
   s.at('#creatorMap').wait_for(state='hidden')
   assert not s.steps and not values(s)
-  h.log('PASS',w,height,'HUD, Build sheet, available and playable cities, direct centre, Play and exit')
+  h.log('PASS',w,height,'HUD, Build sheet, available and playable cities, one geographic minimum, Play and exit')
 
 def interrupts(s):
  """Control only browser failures. Leave the game, map checks, picker and Worker intact."""

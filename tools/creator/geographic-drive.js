@@ -20,6 +20,7 @@ G.crossRoad=(waypoints,power=1,cruise=16,limit=1200)=>{
    G.hot.vehicle.update(dt,steer,gas)
    G.hot.malmo.field.update(...G.where())
    G.created.tick(dt,false)
+   if(!(n%3))targets(dt*3)
    const d=Math.hypot(m.x-u,m.z-v)
    const inside=!!G.created.current?.regional
    if(inside!==previous){

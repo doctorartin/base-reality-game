@@ -108,7 +108,7 @@ class Session:
   self.bad=[]
   def route(r):
    u=urlparse(r.request.url)
-   if u.hostname!='playtest.invalid':return r.abort()
+   if u.hostname!=urlparse(origin).hostname:return r.abort()
    if u.path.startswith(('/api/','/regions/')) or u.path in ('/session-active','/cities.gz'):return worker.respond(r,self.fixture)
    if not release and u.path=='/game.js':return r.fulfill(body=app,content_type='text/javascript')
    if u.path=='/check-street.js' or release and u.path in ('/','/game.js','/style.css','/interiors','/play'):return worker.respond(r)
@@ -290,7 +290,7 @@ def kit(s,check='',save_to=None):
  s.at('#uploadFinished').wait_for()
  s.click('.notice-info summary')
  text=s.at('#mapSheet').inner_text()
- assert '24-hour notice' in text and 'No reservation' in text,text
+ assert 'kit does not reserve' in text and '24-hour notice' not in text,text
  assert s.at('#mapSheet .build-steps li').count()==3
  assert f.value.suggested_filename==s.at('#downloadAgain').get_attribute('title')
  if check:assert f.value.suggested_filename==check+' Builder Kit.zip'
@@ -305,7 +305,7 @@ def kit(s,check='',save_to=None):
    assert all(name in z.namelist() for name in ('examples/malmo.json','view-draft.py','viewer/game.js.gz'))
    f.value.save_as(save_to)
    log('ZIP-only handoff',release['basis'],Path(save_to).stat().st_size)
-  note=z.read('START.md').decode()
+  note=z.read('START.md').decode()+'\n'+z.read('BUILD.md').decode()
   audit=json.loads(z.read('coverage.json'))
   assert audit['ground']['verified']==0 and audit['aerial']['verified']==0
   assert all(k['ground']=='unverified' for k in audit['sections'])
@@ -1060,14 +1060,14 @@ def journey(s):
  assert s.at('#uploadFinished').is_visible()
  assert s.at('#mapSheet .build-steps li').count()==3
  s.click('.notice-info summary')
- assert '24-hour notice' in s.at('#mapSheet').inner_text() and 'No reservation' in s.at('#mapSheet').inner_text()
+ assert 'kit does not reserve' in s.at('#mapSheet').inner_text() and '24-hour notice' not in s.at('#mapSheet').inner_text()
  assert download.value.suggested_filename==s.at('#downloadAgain').get_attribute('title')=='Mariedalsvägen Builder Kit.zip'
  with zipfile.ZipFile(download.value.path()) as z:
   site=json.loads(z.read('site.json'))
   assert site['selection']['block'] and site['plan']['targetMinutes']==minutes
   assert [site['selection']['lon'],site['selection']['lat']]==[12.98312,55.591492]
   assert site['plan']['steps']==[1,0,0,0]
-  assert str(minutes)+' minutes' in z.read('START.md').decode()
+  assert str(minutes)+' minutes' in z.read('BUILD.md').decode()
   assert_painted(s,painted,site)
   assert site['plan']['footprint']==revised
   assert 'Mariedalsvägen 3D package.br.json' in z.read('START.md').decode()
@@ -1233,7 +1233,7 @@ def faults(s):
   m=json.loads(z.read('map.json'))
   assert m['lookup']=='unavailable' and m['sparse'] is None and not m['vectors']
   assert json.loads(z.read('coverage.json'))['lines'] is None
-  assert 'Geometry lookup failed' in z.read('START.md').decode()
+  assert 'Geometry lookup failed' in z.read('BUILD.md').decode()
   assert json.loads(z.read('work.json'))['detail']=='approximate'
   assert json.loads(z.read('site.json'))['mark']==site['mark']
  s.click('#closeSheet')

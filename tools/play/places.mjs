@@ -17,6 +17,16 @@ const pkg=nativePlan(site,{},'Quayside · local practice')
 waterfront(pkg)
 const check=p=>checkPackage(p,site,false).play
 const {checkPackage:offline}=await import('data:text/javascript;base64,'+Buffer.from(portable).toString('base64'))
+// New kits opt into exploration without generated challenges, and keep the
+// optional courier route on this documented stretch of quay.
+const currentKit=check(pkg)
+assert.deepEqual(offline(pkg,site,false).play,currentKit)
+assert.equal(currentKit.items[0].kind,'toolkit')
+assert.deepEqual(currentKit.routes.map(r=>[r.kind,r.source]),[['delivery','courier']])
+// Exercise the exact V66 example through import, publication, scoring and
+// revision. Old authored grapple equipment and generated routes still work.
+delete pkg.play.autoActivities
+pkg.play.items[0]={id:'hook',kind:'grapple',x:-1,z:1}
 const play=check(pkg)
 assert.deepEqual(offline(pkg,site,false).play,play)
 assert.equal(play.shops[0].kind,'equipment')

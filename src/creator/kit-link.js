@@ -1,6 +1,7 @@
 // The fragment reopens a public selection. It is not a credential and
 // cannot read a draft, carry a file, make a claim or start a download.
 // Never forward the current URL, a filename, a user label or a draft ID.
+import {referralChannels} from './check-codes.js'
 import {selectionKey,siteFor} from './site.js'
 import {verifyPlan} from './city-plan.js'
 
@@ -47,11 +48,18 @@ async function transcode(bytes,mode){
     size+=value.length
   }
 }
-export async function buildLink(row,qa=false){
+const publicLabelId=value=>Number.isSafeInteger(value)&&value>0&&value<=0xffffffff
+export async function buildLink(row,qa=false,source=''){
   if(!portableKit(row))return null
   const p=row.expectedPlan
   const city=p?[p.cityId,p.scale,p.chunks.map(selection),row.district??null,!!row.estimated]:null
   const data=[city,city?null:selection(row.selection),row.street||null,row.engineIndex===1?1:0,row.ticket||'']
+  const sourceClass=!qa&&referralChannels.includes(source)?source:null
+  // Public vector lookup only. A personal title, player position and
+  // creator pass must never travel with a map handoff.
+  const label=!city&&!row.street&&row.selection?.block?.startsWith('ug1:')&&publicLabelId(row.publicLabel)
+  if(label)data.push(sourceClass,row.publicLabel)
+  else if(sourceClass)data.push(sourceClass)
   let raw=new TextEncoder().encode(JSON.stringify(data))
   if(raw.byteLength>limit)throw Error('Build link too large')
   let kind='u'
@@ -70,20 +78,23 @@ export async function readLink(hash,atlas){
   if(kind==='d')bytes=await transcode(bytes,new DecompressionStream('deflate'))
   if(bytes.length>limit)reject()
   const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
-  if(!Array.isArray(data)||data.length!==5)reject()
-  const [city,s,street,engine,ticket]=data
+  if(!Array.isArray(data)||data.length<5||data.length>7)reject()
+  const [city,s,street,engine,ticket,channel,publicLabel]=data
+  if(data.length===6&&!referralChannels.includes(channel))reject()
+  if(data.length===7&&(city!==null||street!==null||!publicLabelId(publicLabel)||
+      typeof s?.block!=='string'||!s.block.startsWith('ug1:')||channel!==null&&!referralChannels.includes(channel)))reject()
   if(typeof ticket!=='string'||ticket&&!/^[a-zA-Z0-9_-]{16}$/.test(ticket)||![0,1].includes(engine))reject()
   if(city){
     if(s!==null||street!==null||!Array.isArray(city)||city.length!==5)reject()
     const [cityId,scale,chunks,district,estimated]=city
     if(district!==null&&!(typeof district==='string'&&/^[a-z0-9_-]{1,60}$/i.test(district))||typeof estimated!=='boolean')reject()
     const {plan,sites}=verifyPlan(atlas,{cityId,scale,chunks,name:'Build'})
-    return {ticket,engine,plan,sites,district,estimated}
+    return {ticket,engine,plan,sites,district,estimated,...(channel?{channel}:{})}
   }
   if(street!==null&&(!Array.isArray(street)||street.length!==2||!street.every(Number.isSafeInteger)||
     street[0]<0||street[1]<0||street[1]>3||s?.kind!=='area'||!s.block))reject()
   if(!s||!['area','extension','interior'].includes(s.kind)||s.kind==='extension'&&!s.block)reject()
   const site=siteFor(atlas,s)
   if(selectionKey(s)!==selectionKey(site.selection))reject()
-  return {ticket,engine,street,site}
+  return {ticket,engine,street,site,...(channel?{channel}:{}),...(publicLabel?{publicLabel}:{})}
 }

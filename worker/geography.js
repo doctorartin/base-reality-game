@@ -19,7 +19,7 @@ export const sequence=async q=>(await q('SELECT COALESCE(MAX(seq),0) seq FROM ma
 export function centreMask(city){
   return {kind:'area',city:city.id,ring:centreOutline(city).source.guide.outline,reserved:true,centre:true}
 }
-export async function activeAreas({rows,now,assets,account}){
+export async function activeAreas({rows,now,assets,account,ignoreDelivery}){
   const holds=await rows('SELECT ref,uid,expires,block FROM geographic_reservations WHERE expires>? ORDER BY ref',now)
   const records=holds.map(({ref,uid,expires,block})=>{
     const [ids,minutes,terrain,ring]=JSON.parse(block.slice(4))
@@ -27,6 +27,14 @@ export async function activeAreas({rows,now,assets,account}){
     return {ref,kind:'area',reserved:true,own,expires,ring,units:{ids},
       ...(own?{selection:geographicSelection(ids,ring,minutes,terrain)}:{})}
   })
+  // Only short-lived, verified progress creates public activity. Do not
+  // expose a writer, reader, precise event time, private file or its title.
+  const jobs=await rows('SELECT target,active_until FROM creator_inbox WHERE active_until>? AND expires>? AND reader<>?',now,now,ignoreDelivery||'')
+  for(const job of jobs){
+    const block=JSON.parse(job.target).selection.block
+    const [ids,,,ring]=JSON.parse(block.slice(4))
+    records.push({kind:'area',reserved:true,building:true,ring,units:{ids},expires:Math.ceil(job.active_until/60000)*60000})
+  }
   const legacy=await rows('SELECT city,uid,expires FROM city_reservations WHERE expires>? ORDER BY city',now)
   if(legacy.length){
     const cities=new Map((await cityIndex(assets)).map(c=>[c.id,c]))

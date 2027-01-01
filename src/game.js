@@ -1,4 +1,6 @@
-import {api as gameApi,shareAfterKnockout,track} from './community.js'
+import {areaCrossings} from './creator/crossings.js'
+import {archiveAttempt} from './creator/archive-checks.js'
+import {api as gameApi,builderChecks,shareAfterKnockout,track} from './community.js'
 import {knockoutFall} from './knockout.js'
 import {playerFeedback} from './player-feedback.js'
 import {observePlay} from './play-observer.js'
@@ -2005,7 +2007,12 @@ async function start() {
   await (account??bindCommunity(player))
   const invitation=await activity.load()
   counters.reset(hp,balance)
-  await contributions({resolve:map.open.resolve,
+  // Only an actual file input can arm a first-draw check. Neither demo
+  // content nor reopening a room is a new selection.
+  let pendingArchive=null
+  const probeArchive=(file,kind)=>archiveAttempt(builderChecks,file,kind,kind==='room'?'interior':'block',
+    finish=>{pendingArchive={inside:kind==='room',finish}})
+  await contributions({resolve:map.open.resolve,probeArchive,
     release,notify,
     checkShellPlacement(unit){
       const at=unit.label+' at X/Z '+unit.center.join(', ')+' m'
@@ -2174,23 +2181,29 @@ async function start() {
   window.onblur = release
   document.addEventListener('visibilitychange', release)
   window.addEventListener('resize', release)
-  let lastRegion=null,clearCrossing
-  const crossing=el('streetCrossing')
-  function showRegion(regional,x,z){
-    if(lastRegion?.regional===regional){lastRegion.x=x;lastRegion.z=z;return}
-    const place=el('place')
-    if(place)place.dataset.wild=regional?'yes':'no'
+  let clearCrossing,wild
+  const visitSurface=areaCrossings(),crossing=el('streetCrossing')
+  function showRegion(regional,pending,x,z,dt){
+    if(wild!==regional){
+      wild=regional
+      const place=el('place')
+      if(place)place.dataset.wild=regional?'yes':'no'
+    }
+    const here=created.current?.place
+    const surface=stockActive||inside||rail?.active||!hp?null:
+      pending?'pending':regional?'unbuilt':here?.draft?'preview':'public'
+    const change=visitSurface(x,z,dt,surface)
+    if(!change)return
     clearTimeout(clearCrossing)
     crossing.hidden=true
-    if(lastRegion!==null&&!stockActive&&!inside&&(!created.current||created.connected)&&!rail?.active&&hp&&
-       Math.hypot(lastRegion.x-x,lastRegion.z-z)<15){
-      crossing.textContent=regional?'Entering an unbuilt area':'Welcome to '+(created.connected?created.current.place.name:crossingName(x,z,malmo.street(x,z)))
-      crossing.dataset.enter=regional?'yes':'no'
-      crossing.hidden=false
-      for(const a of crossing.getAnimations())a.currentTime=0
-      clearCrossing=setTimeout(()=>{crossing.hidden=true},3050)
-    }
-    lastRegion={regional,x,z}
+    if(change==='reset')return
+    crossing.textContent=change==='unbuilt'?'Entering an unbuilt area':
+      change==='preview'?'Entering preview area · Not yet published':
+      'Welcome to '+(here?.name||crossingName(x,z,malmo?.street(x,z)))
+    crossing.dataset.enter=change==='unbuilt'?'yes':'no'
+    crossing.hidden=false
+    for(const a of crossing.getAnimations())a.currentTime=0
+    clearCrossing=setTimeout(()=>{crossing.hidden=true},3050)
   }
   const onRegionalGround=()=>!!(!classic&&!inside&&!stockActive&&!created.current&&malmo&&!rail?.active&&unbuiltStreet(player.x,player.z))
   const onUnbuiltStreet=()=>!draftId&&onRegionalGround()
@@ -2374,7 +2387,7 @@ async function start() {
     visit.action(hug)
     if(hug||!ranged(balance.equipped))release()
   }
-  const kit=interiorKit(editor,preview)
+  const kit=interiorKit(editor,preview,probeArchive)
   function gameMarker(){
     const pos=inside?returnPose:player
     if(!pos)return
@@ -3544,11 +3557,12 @@ async function start() {
     }
     hints(interaction,controlsUsed.touch,paused()?0:dt)
     // Editing is explicit. No missed double tap can open the atlas.
-    const regional=onUnbuiltStreet()
-    const pendingStreet=regional&&created.pendingStreet
-    regionalBuild(regional&&!pendingStreet)
-    showRegion(regional,x,z)
-    const buildDoor=!regional&&!classic&&doorway&&interaction?.target===doorway&&
+    const outsideCoverage=onRegionalGround()
+    const pendingStreet=outsideCoverage&&created.pendingStreet
+    const regional=outsideCoverage&&!pendingStreet
+    regionalBuild(!draftId&&regional)
+    showRegion(regional,pendingStreet,x,z,dt)
+    const buildDoor=!outsideCoverage&&!classic&&doorway&&interaction?.target===doorway&&
       (homeAction?.anchor===doorway||interaction.primary===openAction)&&
       canBuildInterior(doorway)
     if(buildDoor||linkedGeneric){
@@ -4333,6 +4347,11 @@ async function start() {
     }
     if(inspectSkip)player.g.updateMatrixWorld()
     else drawPeople(renderer,inside ? room.scene : outside.scene, camera)
+    if(pendingArchive&&!inspectSkip){
+      const r=pendingArchive
+      pendingArchive=null
+      if(r.inside===inside&&ready)try{r.finish()}catch{}
+    }
     if(track.capture){
       replayReady=ready
       try{track.capture(now,readReplayScene)}catch{} // Drop a failed sample, never a game frame.

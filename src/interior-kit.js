@@ -89,7 +89,7 @@ save_scene(scene,${JSON.stringify(files.model)})
   return {prompt,filename:files.kit,bytes:storeZip({...artFiles,'PROMPT.md':prompt,'room.json':JSON.stringify({...example,items:[]}),'export.py':exporter})}
 }
 
-export function interiorKit(editor,preview){
+export function interiorKit(editor,preview,probeArchive){
   const el=id=>editor.querySelector('#'+id)
   const input=el('roomFile'),error=el('error'),intro=el('roomChoices'),result=el('roomReturn')
   let kit,slot,saved,epoch=0
@@ -162,12 +162,18 @@ export function interiorKit(editor,preview){
     input.value=''
     if(!file)return
     const current=++epoch
+    const report=probeArchive?.(file,'room')
     error.textContent=''
     try{
       if(!/\.zip$/i.test(file.name)||file.size>artLimit)throw Error('Choose a 3D Package ZIP up to 8 MiB.')
       const raw=await readInterior(new Uint8Array(await file.arrayBuffer()),slot)
-      if(current===epoch&&editor.open)enter(raw)
-    }catch(e){if(current===epoch&&editor.open)error.textContent=e.message}
+      if(current!==epoch||!editor.open)return report?.('interrupted')
+      enter(raw)
+      report?.(editor.open?'schema':'accepted')
+    }catch(e){
+      report?.(!file.size?'empty':!/\.zip$/i.test(file.name)?'extension':file.size>artLimit?'limit':e)
+      if(current===epoch&&editor.open)error.textContent=e.message
+    }
   }
   editor.addEventListener('close',()=>epoch++)
   return {open(door,savedRaw){

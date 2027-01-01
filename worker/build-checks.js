@@ -1,6 +1,6 @@
 import {bounded} from './scene.js'
 import {platforms} from '../src/input-context.js'
-import {outcomes,validCheck,failure,helpAnswer,validLinkedCheck,linkPermission,browserClasses} from '../src/creator/check-codes.js'
+import {inputGrant,outcomes,validCheck,failure,helpAnswer,validLinkedCheck,linkPermission,browserClasses} from '../src/creator/check-codes.js'
 import {builderReport,perDay} from '../src/creator/builder-evidence.js'
 
 const day=t=>new Date(t).toISOString().slice(0,10)
@@ -17,8 +17,8 @@ const store=`WITH room(id) AS (
   SELECT coalesce((SELECT slot FROM builder_attempts WHERE attempt=? AND flow=?),max(slot)+1,?)
   FROM builder_attempts WHERE slot BETWEEN ? AND ?
 )
-INSERT INTO builder_attempts(slot,day,release,platform,browser,build,attempt,flow,scope,resumed,file,size,version,steps,latency)
-SELECT id,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM room WHERE id<=?
+INSERT INTO builder_attempts(slot,day,release,platform,browser,build,attempt,flow,scope,resumed,file,size,version,suffix,detected,steps,latency)
+SELECT id,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM room WHERE id<=?
 ON CONFLICT(attempt,flow) DO UPDATE SET
   build=CASE WHEN coalesce(json_extract(excluded.steps,'$."package.matched"'),
                            json_extract(excluded.steps,'$."package.unmatched"')) IS NOT NULL
@@ -33,6 +33,8 @@ ON CONFLICT(attempt,flow) DO UPDATE SET
   file=CASE WHEN excluded.file='unknown' THEN builder_attempts.file ELSE excluded.file END,
   size=CASE WHEN excluded.size='unknown' THEN builder_attempts.size ELSE excluded.size END,
   version=CASE WHEN excluded.version='unknown' THEN builder_attempts.version ELSE excluded.version END,
+  suffix=COALESCE(builder_attempts.suffix,excluded.suffix),
+  detected=COALESCE(NULLIF(builder_attempts.detected,'unknown'),excluded.detected,builder_attempts.detected),
   steps=json_patch(excluded.steps,builder_attempts.steps),
   latency=json_patch(excluded.latency,builder_attempts.latency)
 WHERE EXISTS (SELECT 1 FROM json_each(excluded.steps) AS s
@@ -49,6 +51,7 @@ function prepareLinked(data,ctx){
       groups.set(key,current)
     }
     if(Object.hasOwn(current.steps,step))continue
+    if(row.input&&(!current.input||current.input[1]==='unknown'))current.input=row.input
     for(const field of ['scope','file','size','version'])if(row[field]!=='unknown')current[field]=row[field]
     // The global chooser starts without a kit. Adopt the real alias
     // only after metadata validation, including a standalone upload
@@ -69,7 +72,7 @@ function prepareLinked(data,ctx){
   return [...counts,...Array.from(groups.values(),r=>q(store,
     r.attempt,r.flow,first,first,limit,today,release,data.platform,data.browser,
     r.build,r.attempt,r.flow,r.scope,+r.resumed,r.file,r.size,r.version,
-    JSON.stringify(r.steps),JSON.stringify(r.times),limit))]
+    r.input?.[0]??null,r.input?.[1]??null,JSON.stringify(r.steps),JSON.stringify(r.times),limit))]
 }
 
 // This route runs before visitor/analytics identity lookup in api(). Auth
@@ -112,8 +115,9 @@ export async function buildChecksApi(request,{admin,testing,write,url,now,source
   }
   if(!platforms.includes(data.platform)||!Array.isArray(data.checks)||!data.checks.length)return refuse()
   if(data.mode==='linked'){
-    if(keys!=='browser checks mode permission platform'||data.permission!==linkPermission||
-       !browserClasses.includes(data.browser)||data.checks.length>12||!data.checks.every(validLinkedCheck)||
+    const detail=data.detail===inputGrant
+    if(keys!==(detail?'browser checks detail mode permission platform':'browser checks mode permission platform')||data.permission!==linkPermission||
+       !browserClasses.includes(data.browser)||data.checks.length>12||!data.checks.every(r=>validLinkedCheck(r,detail))||
        request.headers.has('x-visit')||request.headers.has('referer'))return refuse()
     try{
       await batch([expire(),purge(),...prepareLinked(data,{q,now,today,release,first})])

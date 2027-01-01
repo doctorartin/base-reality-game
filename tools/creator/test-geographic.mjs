@@ -93,6 +93,9 @@ const at=(point,places=[])=>geographicPlan(atlas,g,places,point)
 for(const [what,p] of pins){
   const plan=at(p),[n,total]=verify([],plan,p),a=plan.choices[0]
   assert(n>1)
+  if(what==='Roskildevägen')assert.match(workPlan(a.site).comparison,/12 and 16 minutes/)
+  if(what==='Pildammarna'||what==='Pacific')assert(!workPlan(a.site).comparison)
+  assert(!workPlan(plan.choices[1].site).comparison)
   if(what==='Roskildevägen'||what==='Erik Dahlbergsgatan')assert(a.connected)
   console.log(what,Math.round(a.area)+' m²',a.terrain,a.connected?'shared':'separate',n,total+' min')
 }

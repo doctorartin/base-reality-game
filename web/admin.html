@@ -109,11 +109,22 @@
         <p>Count each kit once, under the first observed trigger. Include later attempts for that kit. A trigger cannot confirm a completed download or use of AI. A playable preview needs a rendered frame after a matching return.</p>
         <div id="linkTimes" class="table"></div>
         <p>Approximate gaps from server receipt times, rounded to minutes. Delayed reports can change the range. Missing follow-up stays unknown.</p>
+        <h4>File return paths</h4>
+        <div id="linkPaths" class="table"></div>
+        <p>One count per observed kit. An AI link opens the provider, only a valid pass can report a start. A builder can use both return paths. Earlier versions did not report every step.</p>
+        <details><summary>Time for a private return</summary>
+          <div id="linkDelays" class="table"></div>
+          <p>Measured from verified events observed by the issuing browser. Work time includes the assistant’s checks and transport. Missing evidence stays unknown.</p>
+        </details>
         <h4>Where attempts stopped</h4>
         <div id="linkOutcomes" class="table"></div>
         <p>Each step has its own denominator. An explicit decision to abandon a build differs from a canceled picker. A closed tab alone cannot establish either. Success takes priority over an earlier error in that attempt.</p>
         <h4>Reported failures</h4>
         <div id="linkProblems"></div>
+        <details><summary>Files selected → playable preview</summary>
+          <p>One row per group of voluntary selections. Extension and detected format are separate. Unobserved includes exits, incomplete reports and returns outside the reporting window. Renewals have no preview.</p>
+          <div id="linkFiles" class="table"></div>
+        </details>
         <details><summary>Steps, time ranges and file categories</summary><div id="linkRows" class="table"></div></details>
       </div>
       <h4>Optional help answers</h4>

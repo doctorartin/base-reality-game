@@ -625,7 +625,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
       }
       return asset(part)
     }
-    const nearbyPublic=neighbours.filter(p=>p.kind!=='interior'&&p.ring?.length&&!intersectsPlace(site,p)).map(p=>p.ring)
+    const nearbyPublic=neighbours
     return {parts,asset,destination,neighbours:nearbyPublic,perimeter:area?.perimeter,room:!!site.entry,regional:!!primary.asset?.regional}
   }
   function liveScene(m){

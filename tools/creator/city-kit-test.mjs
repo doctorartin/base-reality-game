@@ -42,6 +42,7 @@ try{
   const {output}=read('plan.json')
   assert.match(output,/Helsinki.* 3D package\.br\.json$/)
   assert(file(join(cwd,'START.md'),'utf8').includes('node city.mjs finish'))
+  assert(exec(process.execPath,['start.mjs'],{cwd,encoding:'utf8'}).includes('Kit inputs agree'))
   if(snapshot)for(const [path,bytes] of Object.entries(snapshot))assert(file(join(cwd,path)).equals(bytes))
   assert.match(file(join(cwd,'LICENSE.txt'),'utf8'),/creativecommons.org\/licenses\/by\/4.0/)
   assert.equal(file(join(cwd,'contract.mjs'),'utf8')===portable,true)
@@ -97,6 +98,10 @@ try{
     }
   }
   run('finish')
+  const complete=file(join(cwd,output))
+  assert(exec(process.execPath,['start.mjs','finish'],{cwd,encoding:'utf8'}).includes('Checked attachment'))
+  assert(complete.equals(file(join(cwd,output))))
+  assert.equal(read('manifest.json').output,output)
   assert(Array.isArray(read('seams.review.json').tasks))
   const pkg=read(output),result=checkCityPackage(pkg,atlas)
   const compact=await proposeCity(atlas,city,{adjust:-1})

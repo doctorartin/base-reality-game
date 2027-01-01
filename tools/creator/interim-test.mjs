@@ -3,6 +3,9 @@
 import assert from 'node:assert/strict'
 import {readFileSync as file} from 'node:fs'
 import {gunzipSync} from 'node:zlib'
+import {surveyLabels} from '../../src/creator/geo-labels.js'
+import {guideIndex} from '../../src/creator/geo-data.js'
+import {geographicPlan} from '../../src/creator/geo-plan.js'
 import {compactPlan,compactChoice,compactLevels} from '../../src/creator/compact-street.js'
 import {streetReference,streetDraft} from '../../src/creator/region-plan.js'
 import {reviewStreet} from '../../src/creator/quality.js'
@@ -89,6 +92,27 @@ for(const pos of [home,[996,-40],[1466.755,-912.945],[-758.04,1083.685],[909.525
 const ticket=localTicket()
 const row={ticket,kit:true,id:'secret-id',filename:'secret-file',name:'secret-custom',
   raw:'secret-package',build:'secret-build',email:'secret-user',engineIndex:1}
+{
+  const {site}=geographicPlan(atlas,guideIndex(unpack('creator/geographic-guides')),[],[13.0156171,55.6092669]).choices[0]
+  const vectors=['Frihamnsviadukten','Hornsgatan'].map(name=>({geometry:'street centreline',name}))
+  const names=surveyLabels({vectors})
+  const publicLabel=Array.from(names.keys())[1]
+  assert.equal(surveyLabels({vectors:vectors.reverse()}).get(publicLabel),'Hornsgatan')
+  assert.equal(surveyLabels({vectors:[]}).get(publicLabel),undefined)
+  const data={...row,selection:site.selection,publicLabel}
+  for(const qa of [false,true]){
+    const target=await readLink(new URL(await buildLink(data,qa,'x')).hash,atlas)
+    assert.equal(target.publicLabel,publicLabel)
+    assert.deepEqual(target.site.selection,site.selection)
+    assert.equal(target.channel,qa?undefined:'x')
+    assert(!JSON.stringify(target).includes('secret'))
+    const plain=await readLink(new URL(await buildLink({...data,publicLabel:'secret-user-title'},qa)).hash,atlas)
+    assert.equal(plain.publicLabel,undefined)
+    assert.equal(plain.channel,undefined)
+    assert.deepEqual(plain.site.selection,site.selection)
+  }
+  console.log('PASS original public survey street label only, canonical area, old links, QA attribution')
+}
 for(const choice of base.choices){
   const {site,street}=choice
   const item={...row,selection:site.selection,street}

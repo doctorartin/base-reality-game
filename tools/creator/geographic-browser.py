@@ -167,10 +167,40 @@ def route(s,goal,cross=None,street=False):
         assert segment['flips']==1 and segment['inside']==cross,(goal,segment)
     return segment['m']
 
+def ghost_walk(s):
+    # The southern edge opens into the unbuilt continuation. The north-east
+    # edge at x=62.59 is the actual signed edge of already-authored Malmö.
+    for target,inside in [([-45,84.8],False),([-37.16,78.27],True)]:
+        route(s,target,inside)
+        s.e('G.dt(20,7)')
+        notice=s.at('#streetCrossing').text_content()
+        assert notice==('Entering preview area · Not yet published' if inside else 'Entering an unbuilt area'),(notice,s.e('G.status()'))
+        assert s.at('#streetCrossing').is_visible()
+        assert s.at('#buildMode').is_hidden() and 'Review & publish' in s.at('#buildBadge').text_content()
+        if not inside:
+            assert s.at('#street').text_content()=='Unbuilt area'
+            assert s.at('#city').text_content()=='Help build it'
+            s.e("document.getElementById('streetCrossing').getAnimations().forEach(a=>{a.pause();a.currentTime=530})")
+            s.shot('preview-walk-out',False)
+            s.e("document.getElementById('streetCrossing').getAnimations().forEach(a=>a.play())")
+            s.click('#buildBadge')
+            assert s.at('#publishBuild').is_visible()
+            s.click('#closeBuildPanel')
+            h.log('PASS walk beyond private coverage, unbuilt HUD and original review')
+        else:
+            h.log('PASS return on foot',notice)
 def driver(s):
-    for p in [[-28.5,70],[-25.5,69.8],[-24.4,68]]:
+    import math
+    car=s.e("()=>G.actor().pkg.objects.find(o=>o.id==='parked')")
+    # Approach the door facing the carriageway. The assistant can put the
+    # car on either side of the road. Do not patch its location for the test.
+    x,z=car['x'],car['z']
+    a=math.radians(car['turn'])
+    side=1 if (x+24.72)*math.sin(a)+(z-67.55)*math.cos(a)<0 else -1
+    dx,dz=1.89*side*math.sin(a),1.89*side*math.cos(a)
+    for p in [[x+dx-3.1*math.cos(a),z+dz+3.1*math.sin(a)],[x+dx,z+dz]]:
         route(s,p)
-    s.e('G.lookAt([-25.52,66.61])')
+    s.e('p=>G.lookAt(p)',[x,z])
     assert s.at('#primaryHint').inner_text()=='Enter car'
     s.click('#primaryHint')
     s.e('G.dt(35,52)')
@@ -189,7 +219,36 @@ def drive(s,direction,start=False):
     assert len(result['speeds'])==1,result
     speed,x,z,inside=result['speeds'][0]
     assert inside==(direction<0) and speed*direction>8 and abs(x-62.59)<1 and abs(z+3.94)<1,result
+    private=s.e('!!G.created.primary?.draft')
+    words=s.at('#streetCrossing').text_content()
+    if private:
+        assert words.startswith('Welcome to ' if direction>0 else 'Entering preview area · Not yet published'),words
+        assert 'Unbuilt area' not in s.at('#street').text_content()
+        assert s.at('#buildMode').is_hidden() and s.at('#buildBadge').is_visible()
+        assert 'Review & publish' in s.at('#buildBadge').text_content()
+    h.log('PASS crossing feedback',words)
     h.log('PASS drive',round(result['total'],1),'m, signed speed',round(speed,2),'m/s at seam, max step',round(result['maxStep'],3))
+
+def ghost_drive(s):
+    # Follow the same road south-west out to the continuation and back.
+    # Start seated on the private side, in reverse after the Malmö crossing.
+    course=[[4,43.2],[-25.4,68.3],[-39.69,80.43],[-49,88.45]]
+    for route,direction,expect in [(course,-1,'Entering an unbuilt area'),
+             ([[-39.69,80.43],[-25.4,68.3],[4,43.2],[27,23.58]],1,'Entering preview area · Not yet published')]:
+        result=s.e('a=>G.crossRoad(...a)',[route,direction,10 if direction<0 else 14])
+        assert result['remaining']<1.6 and result['body'] and result['seated'],result
+        assert result['maxAltitude']<.001 and result['maxStep']<.4,result
+        assert len(result['speeds'])==1,result
+        speed,x,z,inside=result['speeds'][0]
+        assert inside==(direction>0) and speed*direction>8 and abs(x+39.69)<2 and abs(z-80.43)<1,result
+        assert s.at('#streetCrossing').text_content()==expect,(expect,s.e('G.status()'))
+        assert s.at('#buildMode').is_hidden() and s.at('#buildBadge').is_visible()
+        if direction<0:
+            assert s.at('#streetCrossing').is_visible()
+            s.e("document.getElementById('streetCrossing').getAnimations().forEach(a=>{a.pause();a.currentTime=530})")
+            s.shot('preview-drive-out',False)
+            s.e("document.getElementById('streetCrossing').getAnimations().forEach(a=>a.play())")
+        h.log('PASS drive through unbuilt seam',round(speed,2),'m/s',expect)
 
 def publish(s):
     s.e('G.dt(10,1)')
@@ -197,6 +256,8 @@ def publish(s):
     s.click('#buildBadge')
     s.click('#publishBuild')
     assert s.at('#anonymousPublish').is_disabled()
+    assert not s.at('#publishRights').is_checked()
+    s.shot('rights',False)
     s.at('#publishRights').check()
     before=s.e('G.savedPose()')
     s.click('#anonymousPublish')
@@ -204,10 +265,33 @@ def publish(s):
         !document.querySelector('#buildFeedback').hidden||document.querySelector('#verifyPublication')""",polling=200,timeout=60000)
     assert s.e("location.search.startsWith('?build=')"),s.at('#buildPanel').inner_text()
     assert s.e('G.savedPose()')==before
+    s.at('#getUpdateKit').wait_for()
+    s.shot('published',False)
     s.click('#closeBuildPanel')
     assert s.e('!G.created.primary.draft && !G.created.primary.place.by && G.created.primary.place.own')
     assert s.writes.count('/api/creator/publish')==1 and not s.steps and not s.bad
     h.log('PASS rights, isolated anonymous publication, same car, position and velocity')
+
+def check_mounted(s,raw,info):
+    # The same regional selection can be authored with different placements.
+    # Check the returned package, not the object count from a different kit.
+    pkg=json.loads(raw)
+    houses=pkg['street']['houses']
+    assert len(houses)==2 and len(pkg['objects'])>0
+    assert info['topology'][:3]==[len(houses),len(pkg['objects']),sum(bool(v.get('entry')) for v in houses)],info
+    assert info['topology'][3]>=len(houses) and info['model'] and info['visible'],info
+    if not pkg.get('play'):
+        assert info['topology'][:4]==[2,8,2,7],info  # original V66 route
+    assert s.e('''pkg=>{
+      const a=G.actor().pkg,same=(u,v)=>JSON.stringify(u)===JSON.stringify(v)
+      const houses=rows=>rows.map(h=>[h.id,h.ring,h.entry,h.levels,h.wall,h.roof])
+      const objects=rows=>rows.map(o=>[o.id,o.mesh,o.x,o.z])
+      return a.pin===pkg.pin&&a.selection.block===pkg.selection.block&&
+        same(a.street.lanes,pkg.street.lanes)&&
+        same(houses(a.street.houses),houses(pkg.street.houses))&&
+        same(objects(a.objects),objects(pkg.objects))
+    }''',pkg)
+    h.log('PASS matching pin, footprint, every lane, wall, entrance and object',info['topology'])
 
 def visit(s,site,raw,reload):
     if reload:
@@ -229,15 +313,16 @@ def visit(s,site,raw,reload):
     for goal,inside in [([44,9.28],True),([77,-14.29],False),([44,9.28],True)]:
         route(s,goal,inside)
     info=s.e('G.details()')
-    assert info['visible'] and info['authored'] and not info['preview'] and info['topology'][:4]==[2,8,2,7],info
-    assert s.e('pkg=>JSON.stringify(G.actor().pkg.street.lanes)===JSON.stringify(pkg.street.lanes)',json.loads(raw))
+    assert info['visible'] and info['authored'] and not info['preview'],info
+    check_mounted(s,raw,info)
     h.log('PASS',round(distance,1),'m approach and three crossings, reload',reload,info['topology'])
     if not reload:
         route(s,[31,20])
         s.e('G.lookAt([10,-8])')
         s.shot('public-facade')
         return
-    route(s,[30.8,14])
+    # Cross by the zebra, keeping clear of the submitted lamp post and trees.
+    route(s,[31,20])
     # The exact pavement clips can move a doorway to another frontage.
     # Approach the submitted entrance from its outward normal on foot.
     houses=json.loads(raw)['street']['houses']
@@ -245,7 +330,7 @@ def visit(s,site,raw,reload):
     if house['entry'][0]!=2:
         house=houses[1]
         assert house['entry'][0]==2
-        for waypoint in [[7,19],[-13,19]]:
+        for waypoint in [[7,19],[-13,19],[-21,12.4]]:
             route(s,waypoint)
     j,t=house['entry']
     a,b=house['ring'][j],house['ring'][(j+1)%len(house['ring'])]
@@ -273,14 +358,24 @@ def pair(raw,site):
         journey.open_build(s)
         s.file('#uploadBuild',raw)
         s.at('#confirmPreview').wait_for()
+        s.p.bring_to_front()
+        h.settled(s)
+        s.shot('confirm',False)
         h.confirm(s)
         journey.play(s)
         info=s.e('q=>G.configure(q)',site['selection'])
-        assert info['preview'] and info['topology'][:4]==[2,8,2,7],info
+        assert info['preview'],info
+        check_mounted(s,raw,info)
         assert info['collision']==['published',None,'published']
+        s.click('#globe')
+        s.at('#previewMap').wait_for()
+        s.shot('preview-map',False)
+        s.click('#stayPreview')
+        ghost_walk(s)
         driver(s)
         drive(s,1,True)
         drive(s,-1)
+        ghost_drive(s)
         drive(s,1)
         second.main('/?qa=owner&area=MMA-STORTORGET')
         second.e('q=>G.configure(q)',site['selection'])

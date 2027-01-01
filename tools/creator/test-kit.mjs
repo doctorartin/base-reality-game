@@ -194,7 +194,25 @@ try{
     writeFileSync(join(cwd,'kit.zip'),bytes)
     run('python3',['-m','zipfile','-e','kit.zip','.'],{cwd})
     const instructions=file(join(cwd,'START.md'),'utf8')
-    assert(instructions.includes('GPT-6.3 Astra')&&instructions.includes('22 Dec 2026 18:00'))
+    assert(instructions.includes('GPT-6.3 Astra')&&instructions.includes('node start.mjs finish'))
+    assert(instructions.includes('reply immediately')&&instructions.includes('attachment'))
+    assert(instructions.length<2500&&!/24-hour courtesy|aim to publish|scavenger|parkour/i.test(instructions))
+    const start=(...args)=>run(process.execPath,['start.mjs',...args],{cwd,encoding:'utf8',stdio:'pipe'})
+    assert(start().includes('Kit inputs agree'))
+    const manifest=JSON.parse(file(join(cwd,'manifest.json')))
+    assert(start('finish').includes('Checked attachment'))
+    assert(file(join(cwd,'place.br.json')).equals(file(join(cwd,manifest.output))))
+    assert.deepEqual(Object.keys(JSON.parse(file(join(cwd,'PLAY.json'))).activities),['race','delivery'])
+    if(manifest.parts[0].explore){
+      const built=JSON.parse(file(join(cwd,'place.br.json')))
+      assert.equal(built.play?.autoActivities,false)
+      assert.equal(checkPackage(built,site,false).play.routes.length,0)
+    }
+    const edit=structuredClone(manifest)
+    edit.parts[0].mark[0]+=.001
+    writeFileSync(join(cwd,'manifest.json'),JSON.stringify(edit))
+    assert.throws(()=>start(),/Kit mismatch in site.json mark/)
+    writeFileSync(join(cwd,'manifest.json'),JSON.stringify(manifest))
     assert.equal(file(join(cwd,'contract.mjs'),'utf8'),core.source)
     for(const id of ['street','interactive','interior','animation','play','work']){
       const p=id==='work'?['work.json']:['examples/'+id+'.json','examples/'+id+'.site.json']

@@ -118,6 +118,10 @@ export function creatorRoutes({id,site,pkg,blocks,diagnose=()=>{}}){
     return true
   }
   for(const a of explicit)offer(a.kind,a.points,a.id)
+  // Older published returns retain their original routes and IDs. New kit
+  // streets have no generated courses. Explicit routes still get every
+  // approach, obstacle, paving and full-width check above.
+  if(pkg.play?.autoActivities===false)return routes
   // A mapped road is often split at every junction. Try the straightest
   // connected continuation, including lanes with reverse digitisation.
   // Never infer a route across a gap in the paving. Every candidate still

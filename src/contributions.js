@@ -96,7 +96,7 @@ export async function checkStreet(unit,bytes){
  original.material.dispose()
  return {scene,by,groundRing:authoredJoin?centralplanGround.combinedGroundXZ:null}
 }
-export async function contributions({resolve,install,addStreet,checkShellPlacement,enter,notify}){
+export async function contributions({resolve,probeArchive,install,addStreet,checkShellPlacement,enter,notify}){
  const submit=el('commitQuay'), file=el('quayFile'),terms=el('quayTerms'),
    status=el('transferStatus'), demo=el('tryQuay'),hud=el('quayHud'),guide=el('guide'),empty=el('emptySlot')
  let busy=false,active=false
@@ -112,6 +112,7 @@ export async function contributions({resolve,install,addStreet,checkShellPlaceme
    const id=location.hash.split('/')[1]
    const target=chosen?streets.find(u=>u.id===id):null
    const frontage=chosen?frontageAtId(id):null
+   const report=chosen&&probeArchive?.(chosen,'exterior')
    const note=chosen?status:el('sampleStatus')
    busy=true
    update()
@@ -153,12 +154,14 @@ export async function contributions({resolve,install,addStreet,checkShellPlaceme
      note.textContent=''
      if(!initial){
        enter(false,target?.center)
+       report?.('accepted')
        if(target?.cityReach)await offerSubmission(target,bytes)
        else if(target?.catalog)notify(target.report,6000)
        else notify((target?.label||'Quay A')+' · This tab only',2600)
      }
    }catch(e){
      if(initial)throw e
+     if(chosen)report?.(!chosen.size?'empty':!/\.zip$/i.test(chosen.name)?'extension':e instanceof StreetRepair?'placement':e)
      if(target?.cityReach)event("invalid",id)
      note.classList.add('bad')
      note.textContent=e instanceof StreetRepair?e.message:e.repair||failure[e.message]||failure.model

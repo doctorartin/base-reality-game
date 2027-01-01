@@ -131,6 +131,7 @@ export const linkedSteps={
   'kit.copied':'Build link copied'
 }
 export const browserClasses=['chromium','firefox','safari','other','unknown']
+export const returnTimes=['2to5m','5to15m','15to30m','30to60m','60to120m','over2h']
 export const latencyBuckets=['under1s','1to5s','5to30s','30to120s','over120s','unknown']
 export const alias=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value)
 export const linkedFailure=step=>failure(step)||['ghost.failed','draft.failed','reservation.failed','kit.storage_failed','kit.prepare_failed','kit.download_failed'].includes(step)
@@ -144,13 +145,54 @@ export const helpAnswer=step=>typeof step==='string'&&step.startsWith('help.')&&
 export function replayStage(step,flow,scope){
   return linkedStage(step,flow,scope)&&!step.startsWith('help.')
 }
-export function validLinkedCheck(check){
+// A new, voluntary disclosure is required for these diagnostics. Keep
+// new dimensions out of the old tab counters and of replay packets.
+export const inputGrant='builder-input-1'
+export const suffixes=['br_json','json','zip','double','other']
+export const detections=['empty','zip','json','json_like','binary','text','image','pdf','html','unknown']
+export const validInput=v=>Array.isArray(v)&&v.length===2&&suffixes.includes(v[0])&&detections.includes(v[1])
+// Only an existing channel class may survive an intentional handoff. No
+// referring URL, ad ID, free-form campaign, click ID or player identity.
+export const referralChannels='friend meta instagram facebook google tiktok youtube reddit x snapchat bing newsletter linkedin'.split(' ')
+// These legacy pickers have their own validation and a first-draw gate.
+// An original ZIP is only a restoration, never a playable world.
+export const archiveKinds=['archive.original','archive.room','archive.exterior']
+export const archiveOutcomes=['accepted','restored','extension','empty','limit','read','container','schema','stale',
+  'life','clearance','placement','render','mismatch','model','occupied','interrupted','storage','registry'].map(k=>'archive.'+k)
+export const inputSteps={
+  ...Object.fromEntries([...archiveKinds,...archiveOutcomes,'archive.playable'].map(k=>[k,'Legacy ZIP · '+k.slice(8)])),
+  ...Object.fromEntries(referralChannels.flatMap(k=>[['channel.'+k,'Source · '+k],['transfer.'+k,'Build link · '+k]])),
+  'input.playable':'Original upload reached a playable frame after return',
+  'assistant.codex':'Codex link tapped',
+  'assistant.claude':'Claude link tapped',
+  'delivery.opted':'Private delivery enabled',
+  'delivery.started':'Assistant reported starting',
+  'delivery.checking':'Assistant reported validation',
+  'delivery.available':'Validated delivery available',
+  'delivery.received':'File retrieved in the issuing browser',
+  'delivery.playable':'Private return reached a playable frame',
+  'delivery.failed':'Delivery unavailable',
+  'delivery.expired':'Delivery expired',
+  'delivery.revoked':'Delivery revoked',
+  'delivery.renewed':'Delivery access renewed',
+  'world.mounted':'Published geometry mounted'
+}
+export function inputStage(step,flow,scope){
+  if(typeof step!=='string'||!Object.hasOwn(inputSteps,step)||!scopes.includes(scope))return false
+  if(step.startsWith('archive.'))return flow==='import'
+  return step==='world.mounted'?flow==='publish':flow==='import'||flow==='retry'
+}
+export function validLinkedCheck(check,detail=false){
   if(!check||typeof check!=='object'||Array.isArray(check))return false
   const {step,flow,scope,file,size,version,build,attempt,resumed,latency,count}=check
-  if(Object.keys(check).length!==11||!alias(build)||!alias(attempt)||attempt===build||
-     typeof resumed!=='boolean'||typeof count!=='boolean'||!latencyBuckets.includes(latency)||
-     flow==='renew'||!files.includes(file)||!sizes.includes(size)||!versions.includes(version))return false
+  const probed=Object.hasOwn(check,'input')
+  if(probed&&(!detail||!['import','retry','renew'].includes(flow)||!validInput(check.input)||
+    !/^(?:chooser\.selected|upload\.|file\.|json\.|package\.|registry\.|storage\.|site\.|renew\.|archive\.)/.test(step)))return false
+  if(Object.keys(check).length!==(probed?12:11)||!alias(build)||!alias(attempt)||attempt===build||
+     typeof resumed!=='boolean'||typeof count!=='boolean'||!(latencyBuckets.includes(latency)||detail&&step?.startsWith?.('delivery.')&&returnTimes.includes(latency))||
+     flow==='renew'&&!probed||!files.includes(file)||!sizes.includes(size)||!versions.includes(version))return false
   if(flow==='navigation'&&(resumed||file!=='unknown'||size!=='unknown'||version!=='unknown'))return false
+  if(inputStage(step,flow,scope))return detail&&!count&&(probed===step.startsWith('archive.'))
   if(linkedStage(step,flow,scope))return !count
   return validCheck({step,flow,scope,file,size,version})
 }

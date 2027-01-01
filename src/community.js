@@ -55,7 +55,7 @@ const silent=()=>{}
 export const sharingLoop=escapeTest||stage?{payoff:silent,city:silent,describe:silent,dismiss:silent}:
   sharing(find,journey,(id,...args)=>share(id||here(),...args),entryPlan)
 if(escapeTest)for(const id of ['shareHere','copyHere','guideMoment','invite','shareBuild'])find(id).style.display='none'
-export async function api(url,body,editingKey){
+export async function api(url,body,editingKey,returnKey){
   if(stage)throw Error('Replay is offline.')
   if(playtest){
     if(url==='world')return {signed:false,places:[]}
@@ -70,6 +70,14 @@ export async function api(url,body,editingKey){
   // public catalog. This flag grants no access and never carries an ID.
   if(driveOnly&&query.get('drive')==='existing'&&url.startsWith('creator/'))
     init.headers['X-BR-Readback']='1'
+  if(url==='creator/delivery'||returnKey!==undefined){
+    if(location.protocol!=='https:'||url!=='creator/delivery'||!body||editingKey||
+       typeof returnKey!=='string'||!/^brr_[a-f0-9]{64}$/.test(returnKey))throw Error('Use the saved kit in the original browser.')
+    init.headers.Authorization='Bearer '+returnKey
+    init.redirect='error'
+    init.referrerPolicy='no-referrer'
+    init.signal=AbortSignal.timeout(16000)
+  }
   if(editingKey){
     if(!/^creator\/(publish|publish-city|notice|rollback|history)(\?id=p-[a-f0-9]{32})?$/.test(url)||
       !/^[a-f0-9]{64}$/.test(editingKey))throw Error('This editing key cannot be used here.')

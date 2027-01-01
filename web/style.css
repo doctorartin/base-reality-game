@@ -1320,7 +1320,7 @@ body:has(#buildBadge:not([hidden])) #playLimit:not([hidden]){width:max-content;m
   #mapSheet{padding-top:21px;max-height:49dvh}
   #atlasNav{margin-top:5px}
   #atlasControls{bottom:calc(38px + var(--sheet))}
-  #creatorMap[data-stage=browse] #atlasControls{bottom:80px}
+  #creatorMap[data-stage=browse] #atlasControls{bottom:calc(80px + var(--sheet))}
 }
 @media(max-width:760px) and (orientation:landscape) and (min-width:586px){
   #atlasTools .map-line{width:calc(100% - 258px)}
@@ -1388,7 +1388,9 @@ header:has(#wanted:not([hidden])) .stat-delta{top:calc(100% + 40px)}
 
 /* World-scale city markers and the shared build sheet. */
 #placeMarks .map-label[data-status]{--label:#ffdf66;--ink:#392900}
-#placeMarks .map-label[data-status="Founded"]{--label:#89f1c0;--ink:#083c33}
+#placeMarks .map-label:is([data-status="Founded"],[data-status="Published"]){--label:#89f1c0;--ink:#083c33}
+#placeMarks .map-label[data-status=Partial]{--label:#acedd4;--ink:#04493d}
+#placeMarks .map-label[data-status=Partial] span{border:1.5px solid #006347}
 #placeMarks .map-label[data-status] span,#placeMarks .map-label[data-status]::after{color:var(--ink);background:var(--label)}
 #placeMarks .map-label[data-status] span{font-size:12px;padding:5px 9px}
 #placeMarks .map-label[data-status]:is(:hover,:focus-visible) span{border-color:var(--ink)}
@@ -1813,8 +1815,8 @@ body:has(#touchGuides .stick.shown) #speed:not([hidden])~#actions{bottom:calc(va
 #previewMap .preview-tools{z-index:2}
 #previewMap .preview-credit{position:absolute;bottom:10px;right:9px;font-size:10px;background:#fffd;color:#234039;border-radius:5px;padding:3px 4px;pointer-events:none}
 @media(max-height:520px){#previewMap .preview-tools{grid-template-columns:repeat(2,1fr)}}
-#buildBody label.publication-rights{display:flex;align-items:center;gap:12px;padding:8px 0;min-height:44px;font-weight:650;cursor:pointer}
-#buildBody .publication-rights input{width:22px;height:22px;flex:none;margin:0;padding:0;accent-color:#005448}
+#buildCommands label.publication-rights{display:flex;align-items:center;gap:12px;padding:8px 0;min-height:44px;font-weight:650;cursor:pointer}
+#buildCommands .publication-rights input{width:22px;height:22px;flex:none;margin:0;padding:0;accent-color:#005448}
 #buildCommands a.text-link{display:block;text-align:center;padding:11px 6px}
 
 /* Geographic area · the existing horizontal Kit → AI → Preview sheet. */
@@ -1826,4 +1828,166 @@ body:has(#touchGuides .stick.shown) #speed:not([hidden])~#actions{bottom:calc(va
 @media (max-height:680px){
  #mapSheet .geographic-info{font-size:12px;gap:2px 9px;margin:0 0 4px}
  #mapSheet .geographic-limit{font-size:11.5px}
+}
+
+/* Contribution sheets use the visible window. The header, certification
+   and actions stay put while only long details scroll. */
+#buildPanel{
+ --bt:max(8px,env(safe-area-inset-top));--bb:max(8px,env(safe-area-inset-bottom));
+ --bl:max(9px,env(safe-area-inset-left));--br:max(9px,env(safe-area-inset-right));
+ --room:calc(var(--visible-h) - var(--bt) - var(--bb));
+ inset:calc(var(--visible-y) + var(--bt)) calc(var(--visible-r) + var(--br)) calc(var(--visible-b) + var(--bb)) calc(var(--visible-x) + var(--bl));
+ width:min(452px,calc(var(--visible-w) - var(--bl) - var(--br)));max-height:var(--room);
+}
+#buildPanel[data-task][open]{display:flex;flex-direction:column;overflow:hidden;padding:13px clamp(14px,4vw,22px) 16px;background:#fff}
+#buildPanel[data-task] .br-heading{margin:0 0 2px}
+#buildPanel[data-task] #buildTitle{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:clamp(21px,5vw,25px);margin:0 0 7px;line-height:1.13;flex:none}
+#buildPanel[data-task] #buildBody,.confirm-info{min-height:0;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:#75af9f #e8f4ee}
+#buildPanel[data-task] #buildBody p{margin:2px 0 7px;font-size:14px;line-height:1.37}
+#buildPanel[data-task] #buildBody p.br-box{padding:9px 11px}
+#buildPanel[data-task] #buildBody .text-link{padding:5px 0;min-height:33px;font-size:14px}
+#buildPanel[data-task] #buildBody .area-details{margin:1px 0}
+#buildPanel[data-task] #buildBody summary::after{content:'＋';float:right;text-decoration:none}
+#buildPanel[data-task] #buildBody details[open] summary::after{content:'−'}
+#buildPanel[data-task] #buildBody summary{padding:8px 0;color:#005448;min-height:36px;font-size:14px;font-weight:650;cursor:pointer}
+#buildPanel[data-task] #buildFeedback{flex:none;padding:7px 10px;margin:6px 0;max-height:15vh;overflow:auto;line-height:1.25}
+#buildPanel[data-task] #buildCommands{flex:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:7px;margin:7px 0 0}
+#buildPanel[data-task] #buildCommands :is(button,a){grid-column:auto;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px 5px;width:100%;min-height:44px;font-size:14px;line-height:1.2;font-weight:650}
+#buildPanel[data-task]:not([data-task=success]) #buildCommands .br-primary,
+#buildPanel[data-task] #buildCommands .publication-rights,
+#buildPanel[data-task=review] #buildCommands button:nth-child(2):not(:last-child),
+#buildPanel[data-task=rights] #buildCommands :last-child:nth-child(3){grid-column:1/-1}
+#buildPanel[data-task] #buildCommands .br-primary{font-size:15px;background:#005448;border-color:#005448;color:white}
+#buildPanel[data-task] #buildCommands .br-primary:disabled{background:#e5ebe8;border-color:#e5ebe8;color:#51655e;cursor:not-allowed}
+#buildPanel[data-task] #buildCommands :focus-visible{outline-offset:-3px}
+#buildPanel[data-task] #buildCommands label.publication-rights{font-size:14px;margin:0;padding:5px 0;color:#173c35;line-height:1.25;border-top:1px solid #dfece7}
+#buildPanel[data-task] #buildCommands a.text-link{color:#075549;text-decoration:underline;text-underline-offset:3px}
+#buildPanel[data-scroll=down] .br-heading::before,#buildPanel[data-scroll=up] .br-heading::before{
+ order:1;margin-left:auto;content:'Scroll ↓';font-size:12px;color:#116650;font-weight:640}
+#buildPanel[data-scroll=up] .br-heading::before{content:'Scroll ↑'}
+#buildPanel[data-task] #closeBuildPanel{order:2;width:40px;height:40px}
+#creatorMap[data-mode=build] #mapSheet:has(#buildPanel[data-task][open]){
+ z-index:8;bottom:var(--base);max-height:calc(100% - var(--base) - max(env(safe-area-inset-top),8px));padding:0;overflow:hidden}
+#mapSheet:has(#buildPanel[data-task][open])::before{display:none}
+#mapSheet #buildPanel[data-task][open]{max-height:var(--room);padding:11px 15px 13px;overflow:hidden}
+
+/* Keep the verified pin, the production steps and the file action together. */
+#creatorMap[data-stage=confirm] #mapSheet:not(:has(dialog[open])){
+ --review-space:min(69%,max(197px,calc(100% - 190px)));
+ z-index:7;max-height:var(--review-space);display:flex;flex-direction:column;overflow:hidden;
+ padding:20px max(16px,4vw) max(8px,env(safe-area-inset-bottom))}
+#creatorMap[data-stage=confirm] #mapSheet:not(:has(dialog[open])) #sheetContent{min-height:0;display:flex;flex-direction:column}
+#creatorMap[data-stage=confirm] #mapSheet #closeSheet{top:12px;right:9px;width:38px;min-height:38px;z-index:2}
+#creatorMap[data-stage=confirm] #mapSheet #siteName{text-wrap:balance;font-size:clamp(20px,5vw,25px);padding-right:7px;margin:0 29px 4px 0}
+#creatorMap[data-stage=confirm] #mapSheet :is(p.private-note,p.area-meta,p.compact){margin:4px 0;line-height:1.28}
+#creatorMap[data-stage=confirm] #mapSheet .build-steps{margin:5px 0}
+#creatorMap[data-stage=confirm] #mapSheet #sheetContent .journey-links #allDrafts{margin:0}
+#creatorMap[data-stage=confirm] .confirm-actions{flex:none}
+#creatorMap[data-stage=confirm] #sheetContent .journey-links{line-height:1.18}
+#creatorMap[data-stage=confirm] #mapSheet #sheetContent .journey-links .text-link{margin:0;padding:5px 2px;min-height:35px;font-size:13px}
+#creatorMap[data-stage=confirm] #sheetContent[data-scroll=down] .confirm-actions::before,
+#creatorMap[data-stage=confirm] #sheetContent[data-scroll=up] .confirm-actions::before{display:block;text-align:center;content:'Scroll for details ↓';color:#116650;font-size:12px;font-weight:600;background:#eff8f5}
+#creatorMap[data-stage=confirm] #sheetContent[data-scroll=up] .confirm-actions::before{content:'Scroll up ↑'}
+:root[data-hud=compact] #buildPanel[data-task][open]{padding:6px 12px 8px}
+:root[data-hud=compact] #buildPanel[data-task] #buildTitle{font-size:17px;-webkit-line-clamp:1;margin:0 0 4px}
+:root[data-hud=compact] #buildPanel[data-task] #buildCommands{gap:4px;margin-top:3px}
+:root[data-hud=compact] #buildPanel[data-task] #buildCommands :is(button,a,label.publication-rights){padding:4px;min-height:36px;font-size:13px}
+:root[data-hud=compact] #buildPanel[data-task] #buildBody p{font-size:13px;margin:2px 0 3px}
+:root[data-hud=compact] #creatorMap[data-stage=confirm] #mapSheet:not(:has(dialog[open])){max-height:calc(100% - 12px);padding:12px 13px 6px}
+@media(min-width:660px) and (max-height:450px){
+ #creatorMap[data-stage=confirm] #mapSheet:not(:has(dialog[open])){width:min(390px,49vw);bottom:6px;max-height:calc(100% - 18px);padding-inline:13px}
+}
+
+/* On a short screen the draft action belongs beside the location, away
+   from the right thumb. Keep the transition separate from both rows. */
+@media(max-width:1000px){
+  body:has(#buildBadge:not([hidden])){
+    --review-top:calc(var(--visible-y) + max(18px,env(safe-area-inset-top)) + 92px);
+    --review-gap:0px
+  }
+  body:has(#buildBadge:not([hidden])):has(#wanted:not([hidden])){--review-gap:31px}
+  body #buildBadge:not([hidden]){
+    left:var(--edge);right:auto;top:calc(var(--review-top) + var(--review-gap));bottom:auto;
+    width:max-content;height:auto;max-height:70px;min-height:44px;max-width:min(242px,calc(100vw - 152px));line-height:1.28
+  }
+  body:has(#buildBadge:not([hidden])) header #place.arrive{
+    top:calc(168px + var(--review-gap));max-width:min(258px,85vw)
+  }
+  body:has(#place[data-wild=yes]) #buildBadge span[data-locality]::after{display:none}
+  body:has(#buildBadge:not([hidden])) header #place[data-wild=yes].arrive{
+    top:calc(151px + var(--review-gap));gap:5px;padding:8px 10px
+  }
+  body:has(#buildBadge:not([hidden])) #place[data-wild=yes] strong{font-size:14px}
+  body:has(#buildBadge:not([hidden])) #place[data-wild=yes] #city{display:inline}
+  body:has(#buildBadge:not([hidden])) #place[data-wild=yes] #city::before{content:' · '}
+}
+@media(max-height:520px) and (max-width:1000px){
+  body:has(#buildBadge:not([hidden])){--review-top:calc(var(--visible-y) + max(9px,env(safe-area-inset-top)) + 88px)}
+  body:has(#buildBadge:not([hidden])) header #place.arrive{top:calc(163px + var(--review-gap))}
+  body:has(#buildBadge:not([hidden])) header #place[data-wild=yes].arrive{top:calc(145px + var(--review-gap))}
+}
+@media(max-width:615px){
+  body:has(#buildBadge:not([hidden])) #streetCrossing{
+    top:calc(var(--review-top) + var(--review-gap) + 106px);
+    max-width:96vw;padding:9px 13px;font-size:14px
+  }
+  /* The preview badge already identifies the draft during arrival. */
+  body:has(#streetCrossing:not([hidden])):has(#buildBadge:not([hidden])) header #place:not([data-wild=yes]){visibility:hidden}
+  body:not(:has(#buildBadge:not([hidden]))) #streetCrossing{top:calc(max(14px,env(safe-area-inset-top)) + 164px)}
+  body:not(:has(#buildBadge:not([hidden]))):has(#wanted:not([hidden])) #streetCrossing{top:calc(max(14px,env(safe-area-inset-top)) + 199px)}
+}
+@media(max-height:410px) and (min-width:505px){
+  body #streetCrossing, body:has(#buildBadge:not([hidden])) #streetCrossing,
+  body:not(:has(#buildBadge:not([hidden]))) #streetCrossing{
+    top:max(6px,env(safe-area-inset-top));max-width:calc(100vw - 315px);font-size:13px;padding:5px 10px
+  }
+}
+
+/* Private return lives in the kit step only. A compact, voluntary choice. */
+#mapSheet .private-opt,#mapSheet .pass-terms{color:#164d46;font-size:14px;line-height:1.28;text-align:center}
+#mapSheet .private-opt{display:flex;gap:8px;align-items:center;justify-content:center;min-height:36px;font-weight:650;cursor:pointer}
+.private-opt input{accent-color:#00594e;width:19px;height:19px;flex:none;margin:0}
+#mapSheet .pass-terms{margin:0 auto 4px;max-width:39em}
+#mapSheet .pass-terms summary{cursor:pointer;padding:6px;color:#415f58;font-size:13px}
+#mapSheet .pass-terms p{margin:0 auto 6px;max-width:38em;font-size:13px;text-align:left;line-height:1.35}
+#mapSheet .return-panel{padding:0 10px;background:#e6f8f2;border-radius:12px}
+#mapSheet .return-panel summary{font-weight:700;color:#094b41}
+#mapSheet .return-panel .journey-links{margin-top:0}
+#mapSheet .return-panel [hidden]{display:none}
+#mapSheet .pass-option{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:0 10px}
+#mapSheet .pass-option .pass-terms{margin:0}
+#mapSheet .pass-option .pass-terms[open]{flex-basis:100%}
+#mapSheet .pass-option summary{padding:9px 0}
+#mapSheet .private-opt,#mapSheet .pass-option summary{font-size:13px;letter-spacing:-.08px}
+#mapSheet .pass-terms .text-link[hidden]{display:none}
+@media (max-width:740px) and (orientation:portrait){
+ #creatorMap[data-stage=build] #mapSheet:has(.geographic-info),
+ #creatorMap[data-stage=downloaded] #mapSheet{
+   max-height:min(67%,max(210px,calc(100% - 216px - env(safe-area-inset-top) - env(safe-area-inset-bottom))))
+ }
+}
+@media (max-height:710px) and (max-width:740px){
+ #creatorMap[data-mode=build] #mapSheet:has(.geographic-info),
+ #creatorMap[data-stage=downloaded] #mapSheet{
+   padding-top:18px;padding-bottom:max(5px,env(safe-area-inset-bottom))
+ }
+ #creatorMap[data-mode=build] #mapSheet:has(.geographic-info) .build-steps,
+ #creatorMap[data-stage=downloaded] #mapSheet .build-steps{margin:4px 0}
+ #creatorMap[data-mode=build] #mapSheet .area-heading h2{margin-bottom:3px}
+ #creatorMap[data-stage=downloaded] .kit-ready{margin:4px 0}
+ #creatorMap[data-mode=build] #mapSheet :is(#kitButton,#uploadFinished,#externalKit){min-height:42px;padding-block:7px;margin-top:3px}
+ #creatorMap[data-stage=downloaded] #mapSheet #uploadFinished.text-link,
+ #creatorMap[data-stage=downloaded] #sheetContent #confirmZIP,
+ #creatorMap[data-stage=downloaded] #mapSheet .journey-links .text-link{padding-block:3px;margin:0 auto;min-height:34px}
+ #creatorMap[data-stage=downloaded] #mapSheet .ai-tiles{margin:4px 0}
+ #creatorMap[data-stage=downloaded] #mapSheet .ai-tiles a{flex-direction:row;gap:6px;min-height:48px;font-size:15px}
+ #creatorMap[data-stage=downloaded] #mapSheet .ai-tiles .assistant-mark{width:24px;height:24px}
+ #creatorMap[data-stage=downloaded] #mapSheet .ai-tiles .outside-arrow{right:4px;top:3px;width:13px;height:13px}
+ #creatorMap[data-mode=build] #mapSheet p.journey-copy{margin:4px 0;line-height:1.28}
+ #creatorMap[data-mode=build] #mapSheet #uploadBuild{min-height:34px;padding-block:4px}
+ #mapSheet .pass-option{gap:0 6px}
+}
+@media (max-width:355px){
+ #mapSheet .pass-option summary,#mapSheet .private-opt{font-size:12px}
+ #mapSheet .private-opt{gap:5px}
 }

@@ -7,6 +7,7 @@ LICENSE
 README.md
 STOCKHOLM.md
 docs/activity-routes.md
+docs/builder-concierge.md
 docs/characters.md
 docs/city-index.md
 docs/creator-occupancy.md
@@ -26,6 +27,8 @@ drizzle/0009_replay_guard.sql
 drizzle/0010_builder_evidence.sql
 drizzle/0012_guest_areas.sql
 drizzle/0013_geographic.sql
+drizzle/0014_builder_files.sql
+drizzle/0015_creator_delivery.sql
 drizzle/meta/_journal.json
 package-lock.json
 package.json
@@ -78,6 +81,7 @@ src/contacts.js
 src/contributions.js
 src/control.js
 src/controls.js
+src/creator/archive-checks.js
 src/creator/area-controls.js
 src/creator/area-owner.js
 src/creator/area-return.js
@@ -104,12 +108,18 @@ src/creator/city-safety.js
 src/creator/city-stream.js
 src/creator/cladding.js
 src/creator/compact-street.js
+src/creator/concierge.js
 src/creator/connected.js
 src/creator/construction.js
 src/creator/context.gz
 src/creator/contours.js
 src/creator/contract.js
+src/creator/coverage-map.js
+src/creator/crossings.js
 src/creator/decks.js
+src/creator/delivery-kit.js
+src/creator/delivery-protocol.js
+src/creator/delivery.js
 src/creator/directions.js
 src/creator/evidence.js
 src/creator/examples.js
@@ -626,6 +636,8 @@ tools/creator/city-kit-test.mjs
 tools/creator/city-plan-test.mjs
 tools/creator/city-ui-test.mjs
 tools/creator/continuous-browser.py
+tools/creator/contribution-layout.py
+tools/creator/delivery-browser.py
 tools/creator/district-sample.mjs
 tools/creator/district-test.mjs
 tools/creator/draft-navigation.py
@@ -663,7 +675,10 @@ tools/creator/survey.mjs
 tools/creator/test-blocks.mjs
 tools/creator/test-checks.mjs
 tools/creator/test-cities.mjs
+tools/creator/test-concierge-map.mjs
+tools/creator/test-delivery.mjs
 tools/creator/test-evidence.mjs
+tools/creator/test-file-inputs.mjs
 tools/creator/test-geographic-surveys.mjs
 tools/creator/test-geographic-terrain.mjs
 tools/creator/test-geographic.mjs
@@ -823,6 +838,7 @@ worker/build-checks.js
 worker/cities.js
 worker/covers.js
 worker/creator.js
+worker/delivery.js
 worker/geography.js
 worker/guest-areas.js
 worker/guides.js

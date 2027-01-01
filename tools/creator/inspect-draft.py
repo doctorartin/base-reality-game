@@ -195,7 +195,9 @@ def render(browser,data,package,args,report,nearby,ua=None):
        }
     })""",package)
     t=time.monotonic()
-    page.goto(LOCAL+'/?draft=kit-test',wait_until='domcontentloaded')
+    # This isolated offline render is a QA session. Do not invite a replay,
+    # grant consent, or let a prompt cover the draft and controls.
+    page.goto(LOCAL+'/?draft=kit-test&qa=owner',wait_until='domcontentloaded')
     print('Opening private draft. Cold software WebGL may take several minutes.',flush=True)
     page.wait_for_function("() => !!window.brDraftViews || document.querySelector('#loadingScreen')?.hidden || document.querySelector('#recovery')?.hidden===false",timeout=600000,polling=280)
     if not page.evaluate('!!window.brDraftViews'):
@@ -206,6 +208,8 @@ def render(browser,data,package,args,report,nearby,ua=None):
     advance=lambda frames,paint=True:page.evaluate('a=>'+play+'.advance(a,48,'+('true' if paint else 'false')+')',frames)
     out=args.out
     def hud(key):
+        if page.locator('#traceInvite').is_visible():
+            raise ValueError('Replay prompt over offline kit viewer')
         page.screenshot(path=out/(key+'.jpg'),quality=92,type='jpeg',timeout=200000)
         report['captures'].append({'file':key,'hud':True,**state(),**image_record(out,key)})
     hud('input-arrival' if args.interactions else 'arrival')

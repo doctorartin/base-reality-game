@@ -88,23 +88,23 @@ def issue(s):
     s.at('#kitButton:enabled').wait_for()
     h.settled(s)
     assert 'Hornsgatan' in s.at('#sheetContent').inner_text()
-    assert s.at('#changeStreet').is_visible() and s.at('#expandStreet').is_visible()
+    assert s.at('#changeStreet').is_visible() and s.at('.city-size button:last-child').is_enabled()
     size=s.at('.city-size output')
     first=size.inner_text()
     clear_map(s,'.city-size')
     h.log('Starting area',first)
     s.shot('horn',False)
-    s.click('#expandStreet')
+    s.click('.city-size button:last-child')
     s.at('#kitButton:enabled').wait_for()
     h.settled(s)
     assert size.inner_text()!=first
     h.log('Expanded area',size.inner_text())
-    s.click('[aria-label="Shrink street area"]')
+    s.click('.city-size button:first-child')
     s.at('#kitButton:enabled').wait_for()
     h.settled(s)
     assert size.inner_text()==first
     # Change area and come back via the actual coordinate search.
-    for coords,original in [('55.6092393, 13.0147195',False),('55.6092669, 13.0156171',True)]:
+    for coords,original in [('55.5947009, 12.992765',False),('55.6092669, 13.0156171',True)]:
         s.click('#changeStreet')
         assert not s.at('#kitButton').count()
         s.at('#findAddress').fill(coords)
@@ -151,9 +151,16 @@ def issue(s):
     assert site['ring']==j.values(s)[0]['ring']
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         survey=json.loads(z.read('map.json'))
-        street=survey['streetArea']
-        assert len(street['buildings'])==1 and len(street['blocks'])==1
-        assert sum(bool(a) for a in street['blocks'][0]['sides'])==1
+        if 'units' in site:
+            # Since the universal partition the exact existing unit, not an
+            # arbitrary frontage count, is the handoff contract.
+            units,_,_,boundary=json.loads(site['selection']['block'][4:])
+            assert site['ring']==boundary and len(units)==1
+            assert site['units']['ids']==units and site['units']['minutes']<=600
+        else:
+            street=survey['streetArea']
+            assert len(street['buildings'])==1 and len(street['blocks'])==1
+            assert sum(bool(a) for a in street['blocks'][0]['sides'])==1
         assert json.loads(z.read('world/index.json'))['selection']==[site['ring']]
         assert len(json.loads(z.read('world/edges.json'))[0]['roads'])>=2
     assert 'Download not confirmed' in s.at('#mapSheet').inner_text()
@@ -189,9 +196,16 @@ def reprepare(s,url,site,data):
     open_link(s,url)
     s.at('#kitButton:enabled').wait_for()
     wait_map(s)
-    assert s.at('#expandStreet').is_visible()
+    if site.get('units'):
+        # The link is a frozen receipt, not a fresh map tap. Resizing here
+        # would silently switch to a different area in the recipient browser.
+        assert not s.at('.city-size button:enabled').count()
+        assert s.at('#kitButton').is_enabled()
+    else:
+        assert s.at('.city-size button:last-child').is_enabled()
     assert not j.values(s)
     assert 'Same selected area' in s.at('#mapSheet').inner_text()
+    assert 'Hornsgatan' in s.at('#sheetContent').inner_text()
     s.shot('reopened',False)
     other=j.download(s,'#kitButton')
     _,again=j.finish(other)
@@ -199,13 +213,10 @@ def reprepare(s,url,site,data):
     with zipfile.ZipFile(io.BytesIO(data)) as a,zipfile.ZipFile(io.BytesIO(other)) as b:
         differ=[p for p in a.namelist() if p not in b.namelist() or a.read(p)!=b.read(p)]
         h.log('Independent preparation',len(other),j.digest(other),'ZIP identical',data==other,'different member count',len(differ))
-        # A courtesy notice may be issued in a later minute. No other changes.
         assert sorted(a.namelist())==sorted(b.namelist())
-        assert not differ or differ==['START.md'],differ
-        def neutral(z):
-            return re.sub(rb'Aim to publish by .+? local time',b'Courtesy date',z.read('START.md'))
-        assert neutral(a)==neutral(b)
-        h.log('PASS',len(a.namelist()),'members checked, only courtesy date allowed to differ')
+        assert not differ,differ
+        assert data==other
+        h.log('PASS',len(a.namelist()),'identical manual kit members, no competing notice')
     assert 'Download not confirmed' in s.at('#mapSheet').inner_text()
     s.click('#stepAI')
     s.shot('ai',False)

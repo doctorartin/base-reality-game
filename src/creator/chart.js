@@ -1,4 +1,5 @@
 // One map for play, building selection, street extensions and kit handoff.
+import {paintCoverage,previewOutline} from './coverage-map.js'
 import {mapNames} from './geo-labels.js'
 import {paintContext} from './geo-context.js'
 import {previewName} from './build-path.js'
@@ -103,6 +104,11 @@ function border(c,ll,v,fill,stroke,w=1){
   const p=ll.map(pt=>v.project(pt))
   if(p.some((q,i)=>i&&Math.abs(q[0]-p[i-1][0])>180/v.scale))return
   shape(c,p,fill,stroke,w)
+}
+function savedBorder(c,v,ring,kit){
+  if(kit)return border(c,ring,v,'#ffcb264a','#dca000',2.6)
+  border(c,ring,v,'#bdffe9a8')
+  previewOutline(c,()=>border(c,ring,v))
 }
 export function placeLabel(model,ll){
   const city=atCity(model.atlas,ll)
@@ -484,6 +490,7 @@ export function chart(canvas,model,pick){
       if(!button){button=mapButton(kind);marks.append(button);buttons.set(id,button)}
       if(kind==='label'&&button.firstChild.textContent!==text)button.firstChild.textContent=text
       if(action.globalCity)button.dataset.status=action.globalCity.status
+      if(action.place&&!action.place.sample&&!action.place.protectedOnly)button.dataset.status='Published'
       if(action.localDraft)button.dataset.status=action.localDraft.kit?'Started':'Private'
       if(kind==='door'){
         if(id==='door')button.setAttribute('aria-current','location')
@@ -562,7 +569,7 @@ export function chart(canvas,model,pick){
         if(!model.cityLabels?.length){
           for(const [city,a] of Object.entries(model.atlas.cities))put(city,'label',a.geo[0],cityNames[city],{city},cityNames[city])
         }else for(const priority of [true,false])for(const globalCity of model.cityLabels){
-          if(model.spawn&&!globalCity.founder)continue
+          if(model.spawn&&!globalCity.founder&&!globalCity.built.length)continue
           if((globalCity.status!=='Unfounded'||density(globalCity,v.metres))!==priority)continue
           const {name,country,id,ll,status}=globalCity
           if(!globalCity.founder&&localCities.has(id))continue
@@ -635,17 +642,23 @@ export function chart(canvas,model,pick){
     for(const k of ['malmo','stockholm','world'])get('atlas'+k[0].toUpperCase()+k.slice(1)).setAttribute('aria-pressed',String(city===k))
     for(const [k,a] of Object.entries(atlas.cities)){
       if(v.metres>55||district&&district[0]!==k||mDist(v.center,a.geo[0])>5000+v.metres*Math.hypot(w,h))continue
-      const ring=a.outline.map(p=>project(a.geo,p))
       buildings(c,v,model,k)
-      border(c,ring,v,v.metres<1?'#32c38426':'#23bd8150','#008361',2.2)
     }
-    if(v.metres<30)for(const p of live)if(p.kind!=='interior'&&p.ring?.length)
-      border(c,p.ring,v,'#29bd8061','#007b5f',1.9)
+    paintCoverage(c,v,atlas,live)
     if(model.building&&v.metres<25){
       c.save();c.setLineDash([5,4])
       for(const row of model.reservations||[]){
-        if(row.expires>Date.now()+(model.serverDelta||0))
-          border(c,row.ring,v,'#51534c22','#626a66',1.65)
+        if(row.expires<=Date.now()+(model.serverDelta||0))continue
+        border(c,row.ring,v,'#51534c22','#626a66',1.65)
+        if(row.building&&v.metres<3){
+          const [l,b,r,t]=row.ring.map(v.project.bind(v)).reduce(([l,b,r,t],[x,y])=>
+            [Math.min(l,x),Math.min(b,y),Math.max(r,x),Math.max(t,y)],[Infinity,Infinity,-Infinity,-Infinity])
+          const x=(l+r)/2,y=(b+t)/2
+          if(!inside(x,y,w,h)||Math.max(r-l,t-b)<42)continue
+          rounded(c,x-33,y-11,66,22,10,'#4e5e5b')
+          c.font='600 12px system-ui';c.fillStyle='#fff';c.textAlign='center'
+          c.fillText('Building',x,y+4)
+        }
       }
       c.restore()
     }
@@ -674,12 +687,12 @@ export function chart(canvas,model,pick){
       for(let i=model.local.pins.length-1;i>=0;i--){
         const row=model.local.pins[i]
         if(!row.ring?.length||mDist(v.center,row.pin)>2000+v.metres*Math.hypot(w,h))continue
-        border(c,row.ring,v,row.kit?'#ffcb264a':'#5ee3a966',row.kit?'#dca000':'#006547',2.4)
+        savedBorder(c,v,row.ring,row.kit)
       }
     }
     if(model.buildArea?.ring?.length){
       const kit=stage==='downloaded'
-      border(c,model.buildArea.ring,v,kit?'#ffcb264a':'#5ee3a966',kit?'#dca000':'#006547',2.8)
+      savedBorder(c,v,model.buildArea.ring,kit)
     }
     const geo=model.areaPlan?.mode==='geographic'
     const street=geo||model.areaPlan?.mode==='street'

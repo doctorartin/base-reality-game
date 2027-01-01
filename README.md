@@ -1,10 +1,16 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V66 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V67 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V66 · Build on land or water
+## Production V67 · From a map pin to a playable place
+
+Mint marks public coverage. Zoom in to see its edges. A yellow outline marks your selection. A dashed **Preview** outline marks a private draft. In connected areas you can drive across the outline and review the draft from either side.
+
+Download your kit and attach it to the assistant. The kit asks it to check the location, build the area and return one downloadable **.br.json**. Keep the file. You can upload it in Build even if your original tab has closed. [Private return](docs/builder-concierge.md) is optional for eligible small areas when available.
+
+### Build on land or water
 
 Open **Build** and tap the place you want to make. A street, park, river, field or island can be the starting point. The yellow outline contains the point you chose. **+** adds a complete neighbour. **−** reverses the last addition. A shared edge follows the existing built area. Water, walls and elevation still affect where players can travel.
 
@@ -34,7 +40,7 @@ Choose **Stop and delete replays** in Help to stop sharing and remove live acces
 
 In [Build](https://playbasereality.com/?create=area), choose **Upload a package** or **Upload a revision**. Choose the finished `.br.json` file. If a check fails, follow the repair message. For a package error, use **Copy repair prompt** and give it to the builder who has your kit. Choose **Upload repaired package** when the replacement is ready. Keep your original until the preview works.
 
-Build checks are off by default. You can send one error report or turn on **Share build checks** for this tab in Help. These reports group technical outcomes. They omit filenames, package contents and account identifiers. Your private draft stays in this browser until you choose to publish. Renewing a reservation is a separate action that sends a checkpoint for validation.
+Build checks are off by default. You can send one error report or turn on **Share build checks** for this tab in Help. With permission, these reports group file endings, detected formats, size ranges, validation codes and playable outcomes. Reports omit names, contents and account identifiers. Manual preview uses local storage. If you request private return, the server validates the file and holds an encrypted copy for collection. Publication still needs your review and confirmation. Renewing a reservation is a separate action that sends a checkpoint for validation.
 
 ## Controls and pursuit
 
