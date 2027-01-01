@@ -169,7 +169,7 @@ export function* attachSteps(site,pkg,scene,place,sky,surround,preview){
   const arrival=checked.arrival||site.spawn
   const [startX,startZ]=world(...arrival),[cx,cz]=world(0,(t+b)/2)
   group.name='Shared · '+pkg.name
-  group.position.set(origin[0],0,origin[1]);group.rotation.y=angle;group.scale.set(scale,1,site.regional?Math.hypot(frame[2][0]-origin[0],frame[2][1]-origin[1]):scale)
+  group.position.set(origin[0],0,origin[1]);group.rotation.y=angle;group.scale.set(scale,1,site.regional||site.aligned?Math.hypot(frame[2][0]-origin[0],frame[2][1]-origin[1]):scale)
   const street=pkg.street?yield* renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surround,preview):null
   if(!street)paving(site,group)
   const modern=pkg.format===currentFormat||pkg.format===districtFormat

@@ -1,6 +1,7 @@
 // Public site contract. Use the same signed outline, frames and connection
 // identifiers in the picker, local check, live claim and game. No user frames.
 import {areaOf,edgeDistance,roomEnvelope} from './contract.js'
+import {geographic,decodeGeographic,interiorsOverlap,metreAt,worldLon} from './geo-ring.js'
 export const cityNames={malmo:'Malmö',stockholm:'Stockholm'}
 export const modes={area:'New area',extension:'Street extension',infill:'Outdoor addition',interior:'Interior'}
 export const groupOf=site=>site.kind==='interior'?'interior':'area'
@@ -66,11 +67,13 @@ export function geoOverlap(a,b){
 export function intersectsPlace(a,b){
   if(a.kind==='interior'||b.kind==='interior')
     return a.kind===b.kind&&a.city===b.city&&a.key===b.key
+  if(a.units||b.units||geographic(a.selection)||geographic(b.selection))
+    return interiorsOverlap(a.ring,b.ring)
   return geoOverlap(a.ring,b.ring)
 }
 const frame=[[0,0],[1,0],[0,1]]
 const standalone=[[18000,18000],[18001,18000],[18000,18001]]
-const geoFrame=(lon,lat)=>[[lon,lat],[lon+1/(111320*Math.cos(lat*Math.PI/180)),lat],[lon,lat-1/111320]]
+const geoFrame=(lon,lat)=>[[lon,lat],[lon+1/metreAt(lat),lat],[lon,lat-1/111320]]
 // Fetch nearby geometry before a boundary exists. This reference frame is
 // never a selection and cannot be submitted to the kit or publication API.
 export function surveyFrame([lon,lat]){
@@ -146,6 +149,12 @@ export function extensionSelection({city,key},ring){
   const {size,block}=blockSelection([0,0],ring)
   return {kind:'extension',city,key,size,block}
 }
+// A new + is only a single unbuilt point outside the surveyed mouth.
+// Pixel scale never changes the point. Keep edgePin for old signed ZIPs.
+export function streetMouth(city,key){
+  const {o,right}=city.extensions[key]
+  return project(city.geo,[o[0]+right[1]*3,o[1]-right[0]*3])
+}
 export const edgePin=site=>project(site.geo,[0,-34]).map((v,i)=>precision(i?v:wrap(v)))
 function extensionOutline(c,cityFrame,half,selection){
   const fault=()=>fail('This block cannot meet the protected street end. Try another +.')
@@ -164,14 +173,16 @@ export function siteFor(atlas,selection){
   if(!selection||typeof selection!=='object'||Array.isArray(selection))fail('Choose a place on the map first.')
   const {kind,key,city,lon,lat,size}=selection
   let outline,cityFrame=frame,game=frame,geo,bounds,label,entry,spawn,joins=[],source=[],reserve=[],mark
+  let frozen,units
   if(kind==='area'){
     const custom=Object.hasOwn(selection,'block')
     exact(selection,custom?'block kind lat lon size':'kind lat lon size')
-    if(!Number.isFinite(lon)||!Number.isFinite(lat)||lon< -180||lon>180||Math.abs(lat)>89.95||!custom&&!permittedSize.includes(size))
+    if(!Number.isFinite(lon)||!Number.isFinite(lat)||lon< -180||lon>180||Math.abs(lat)>(geographic(selection)?90:89.95)||!custom&&!permittedSize.includes(size))
       fail('Use a valid map point and a supported site size.')
     const h=size/2
     geo=geoFrame(lon,lat);game=standalone;bounds=[-h,-h,h,h];spawn=[0,h-4,0]
-    if(custom)({outline,spawn}=decodeBlock(selection))
+    if(geographic(selection))({outline,spawn,units,ring:frozen}=decodeGeographic(selection,geo))
+    else if(custom)({outline,spawn}=decodeBlock(selection))
     label='New area'
   }else{
     // Retain already-issued rectangular sites and existing links.
@@ -212,19 +223,21 @@ export function siteFor(atlas,selection){
     geo=cityFrame.map(p=>project(c.geo,p))
   }
   const [l,t,r,b]=bounds
-  const ring=(outline||[[l,t],[r,t],[r,b],[l,b]]).map(p=>project(geo,p).map((n,i)=>precision(i?n:wrap(n))))
+  const ring=frozen||(outline||[[l,t],[r,t],[r,b],[l,b]]).map(p=>project(geo,p).map((n,i)=>precision(i?n:wrap(n))))
   if(kind==='area'){
     const a=ring.map(p=>delta(geo[0],p))
     for(const c of Object.values(atlas.cities)){
       if(mDist(c.geo[0],geo[0])>5500)continue
       const visited=c.outline.map(p=>delta(geo[0],project(c.geo,p)))
-      if(overlaps(a,visited,1.25))fail('Inside the playable map. Choose a building or a marked street end.')
+      if(units?interiorsOverlap(ring,c.outline.map(p=>project(c.geo,p))):overlaps(a,visited,1.25))
+        fail('Inside the playable map. Choose a building or a marked street end.')
     }
   }
   mark=kind==='extension'&&outline?edgePin({geo}):project(geo,[(l+r)/2,(t+b)/2]).map((n,i)=>precision(i?n:wrap(n)))
-  return {selection,kind,city,key,label,...(outline?{outline}:{}),bounds,spawn,entry,joins,source,reserve,ring,geo,mark,cityFrame,game,pin:atlas.pin}
+  if(units)mark=project(geo,spawn).map((n,i)=>i?n:worldLon(n))
+  return {selection,kind,city,key,label,...(outline?{outline}:{}),...(units?{units}:{}),bounds,spawn,entry,joins,source,reserve,ring,geo,mark,cityFrame,game,pin:atlas.pin}
 }
 export function contractOf(site){
   return JSON.stringify([site.selection.kind,selectionKey(site.selection),site.ring,site.joins,site.entry])
 }
-export const briefSite=s=>({kind:s.kind,city:s.city,key:s.key,ring:s.ring})
+export const briefSite=s=>({kind:s.kind,city:s.city,key:s.key,ring:s.ring,...(s.units?{units:s.units}:{})})

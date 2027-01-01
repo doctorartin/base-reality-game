@@ -1,6 +1,6 @@
 # Contribute to Base Reality
 
-[Play](https://playbasereality.com/) · [V64 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+[Play](https://playbasereality.com/) · [V66 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
 
 For replay changes, use synthetic data in a local test database. Run `npm run test:replay` with Python, Playwright and Chromium available. For the in-game path, build a local preview with `BR_CREATOR_PREVIEW=1 npm run build`, then run `python3 -B tools/replay/entry-test.py --decline --owner`. The test uses an isolated site and a fixture owner. A normal production bundle keeps the invitation off on local test domains. Run `npm run build` again for the standard build. Verify a fresh decline, a separate opt-in and deletion. Test recovery after a missing chunk. Keep private samples and deletion receipts out of commits. Public clones do not grant access to the hosted owner viewer.
 
@@ -18,9 +18,9 @@ Use the standard walker in a community street. The game supplies its pickup and 
 
 ## Add a place
 
-1. Open [**Build**](https://playbasereality.com/?create=area) under the minimap or switch from **Play** to **Build** on the map. Find a city by name. Yellow labels offer a city centre. Mint labels have a playable world. Use **Change area** to pick a street, choose a neighbourhood where available, or draw a smaller area. You can also tap a street, search coordinates, use a yellow **+** at the playable edge or choose an available building entrance.
-2. Check the highlighted boundary, time estimate and streets. Use **+** and **−** to adjust the area before you choose **Download builder kit**. Start small. Building a full city centre can take 10+ hours of AI-agent work. Downloading a ZIP does not claim an area.
-   If your app blocks downloads, choose **Open in browser to download** or **Copy build link**. Another browser can prepare the same eligible selection. Keep the original ZIP and stay in the original browser for local drafts and anonymous edits. Check Downloads yourself.
+1. Choose **Build** under the minimap or on the map. Find a city or tap an unbuilt point. **Build here** and yellow **+** markers work the same way. You can start with a park, lake, street, field or another place. A building or connection to a town is optional.
+2. Check the yellow boundary. **+** adds a whole neighbouring unit. **−** reverses the last addition. Use **Change area** to start at a different point. Check the estimate before choosing **Download builder kit**. New selections have a planning limit of about ten hours. A kit alone gives no exclusive rights. The [selection guide](docs/universal-selection.md) explains the boundaries and the limits of the map data.
+   If a browser blocks downloads, choose **Open in browser to download** or **Copy build link**. Another browser can prepare the same eligible area. Keep the ZIP and any private files with you.
 
 3. Tap **2 AI** to choose an assistant. Opening the link leaves your file on your device. Attach the ZIP to an assistant with code execution and file tools. We recommend [GPT-6.3 Astra](https://deploymentsafety.openai.com/gpt-6-3-astra) or [Claude Opus 5.6](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6). You can ask “Read START.md, build the selected area, run the supplied checks and return the finished .br.json as a downloadable attachment.” Keep the ZIP. A link to a file on the assistant’s computer alone won’t transfer it to your device.
 4. Save the finished file. Choose **Upload .br.json**. If the tab closed, open **Resume build** in the same browser. The yellow outline is your saved area. **Download ZIP again** retrieves the exact saved kit. You can also choose **Upload a package** directly on the map. Select the finished file. Keep the ZIP, individual sections, work.json and progress.br.json for the assistant. Check the highlighted location and area, then choose **Preview world**. A file from another browser can still be checked without the original ZIP.
@@ -30,7 +30,7 @@ Use the standard walker in a community street. The game supplies its pickup and 
 
 ### Connect your street
 
-If the kit contains `world/map.svg`, open it for context. Check `world/index.json` and `world/edges.json` before laying out the street, crossings and complete buildings in the outline. A usable street with a pavement and at least one complete building can qualify. Keep the adjoining unbuilt side traversable. Keep the exact selected boundary and respect neighbouring contributions. Test the approaches in both directions. Check buildings, pavement, cars, waterfronts and usable street props in the private preview.
+If the kit contains `world/map.svg`, open it for context. Check `world/index.json` and `world/edges.json` before laying out the street, crossings and complete buildings in the outline. Where the unit has no street, use its actual paths, terrain or water. Leave barriers and incompatible elevations intact. Keep the adjoining unbuilt side traversable. Keep the exact selected boundary and respect neighbouring contributions. Test the approaches in both directions. Check buildings, pavement, cars, waterfronts and usable street props in the private preview.
 
 ### Keep your work
 

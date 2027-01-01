@@ -3,28 +3,31 @@
 // https://openfreemap.org/tos/ · https://openmaptiles.org/schema/
 import Pbf from 'pbf'
 import {classifyRings,VectorTile} from '@mapbox/vector-tile'
-const n=2**14,rad=Math.PI/180
-const col=lon=>(lon+180)*n/360
-const row=lat=>(1-Math.asinh(Math.tan(lat*rad))/Math.PI)*n/2
+import {sourceDate} from './geo-patch.js'
+const rad=Math.PI/180
+const col=(lon,n)=>(lon+180)*n/360
+const row=(lat,n)=>(1-Math.asinh(Math.tan(lat*rad))/Math.PI)*n/2
 const url='https://tiles.openfreemap.org/planet/latest/14/'
 const maxBytes=3000000
 const kinds={building:'building outline',transportation:'street centreline',transportation_name:'street label',
   water:'water edge',waterway:'waterway',landuse:'land use',landcover:'land cover',park:'park'}
 const within=(v,l,h)=>v>=l&&v<=h
-function decode(bytes,x,y,[west,south,east,north],vectors,seen){
+const surveyLayers={...kinds,mountain_peak:'peak'}
+delete surveyLayers.transportation_name
+function decode(bytes,x,y,[west,south,east,north],vectors,seen,n,survey){
   const pbf=new Pbf(bytes)
   const tile=new VectorTile(pbf)
   if(!Object.keys(tile.layers).length||pbf.pos!==bytes.length)throw Error('Invalid vector tile')
-  for(const [layer,geometry] of Object.entries(kinds)){
+  for(const [layer,geometry] of Object.entries(survey?surveyLayers:kinds)){
     const src=tile.layers[layer]
     if(!src)continue
     if(src.length>50000||!within(src.extent,1,65536))throw Error('Unusable vector layer')
     // Filter using the tile-local bounding box before expanding any path.
-    const left=(col(west)-x)*src.extent,right=(col(east)-x)*src.extent
-    const top=(row(north)-y)*src.extent,bottom=(row(south)-y)*src.extent
+    const left=(col(west,n)-x)*src.extent,right=(col(east,n)-x)*src.extent
+    const top=(row(north,n)-y)*src.extent,bottom=(row(south,n)-y)*src.extent
     for(let i=0;i<src.length;i++){
       const f=src.feature(i)
-      if(f.type!==2&&f.type!==3)continue
+      if(f.type!==2&&f.type!==3&&geometry!=='peak')continue
       const [l,t,r,b]=f.bbox()
       if(l>right||r<left||b<top||t>bottom)continue
       const tags={}
@@ -42,7 +45,7 @@ function decode(bytes,x,y,[west,south,east,north],vectors,seen){
           const a=path[j?j-1:path.length-1]
           return (p.y>top)!==(a.y>top)&&left<p.x+(a.x-p.x)*(top-p.y)/(a.y-p.y)?!hit:hit
         },false)
-        if(path.length<2||!enclosed&&!path.some((p,j)=>{
+        if(geometry!=='peak'&&path.length<2||!enclosed&&!path.some((p,j)=>{
           const prev=path[j-1]||p
           return Math.min(prev.x,p.x)<=right&&Math.max(prev.x,p.x)>=left&&
             Math.min(prev.y,p.y)<=bottom&&Math.max(prev.y,p.y)>=top
@@ -66,8 +69,9 @@ function decode(bytes,x,y,[west,south,east,north],vectors,seen){
     }
   }
 }
-async function readTile(path,signal){
-  const r=await fetch(path,{credentials:'omit',referrerPolicy:'origin',signal})
+async function readTile(path,signal,survey){
+  const r=await fetch(path,survey?{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal}:
+    {credentials:'omit',referrerPolicy:'origin',signal})
   if(r.status!==200||!r.body||Number(r.headers.get('content-length'))>maxBytes||
     /(?:html|json|text\/)/i.test(r.headers.get('content-type')||''))throw Error('No vector tile')
   const reader=r.body.getReader(),parts=[]
@@ -81,17 +85,23 @@ async function readTile(path,signal){
   if(!bytes)throw Error('Missing tile data')
   return new Uint8Array(await new Blob(parts).arrayBuffer())
 }
-export async function vectorExtract([west,south,east,north]){
-  if(west< -180||east>=180||south< -85.05||north>85.05)throw Error('Outside vector coverage')
+export const vectorExtract=bounds=>extract(bounds,false)
+export const surveyExtract=bounds=>extract(bounds,true)
+async function extract([west,south,east,north],survey){
+  if(west< -180||east>180||south< -85.05||north>85.05)throw Error('Outside vector coverage')
+  const lat=Math.max(Math.abs(south),Math.abs(north))
+  const z=survey?lat>82?11:lat>75?12:lat>63?13:14:14
+  const n=2**z
+  const root=survey?'https://tiles.openfreemap.org/planet/'+sourceDate+'/'+z+'/':url
   const bounds=[west,south,east,north],tiles=[],vectors=[],seen=new Set()
-  for(let x=Math.floor(col(west));x<=Math.floor(col(east));x++)
-    for(let y=Math.floor(row(north));y<=Math.floor(row(south));y++)
-      tiles.push([x,y,url+x+'/'+y+'.pbf'])
+  for(let x=Math.floor(col(west,n));x<=Math.min(n-1,Math.floor(col(east,n)));x++)
+    for(let y=Math.floor(row(north,n));y<=Math.floor(row(south,n));y++)
+      tiles.push([x,y,root+x+'/'+y+'.pbf'])
   if(!tiles.length||tiles.length>4)throw Error('Outside download limits')
   // Sequential, at most 12 MB decompressed, never requested on pan or zoom.
   // A single missing tile invalidates the whole lookup. No partial success.
-  const signal=AbortSignal.timeout(6800)
-  for(const [x,y,path] of tiles)decode(await readTile(path,signal),x,y,bounds,vectors,seen)
+  const signal=AbortSignal.timeout(survey?3600:6800)
+  for(const [x,y,path] of tiles)decode(await readTile(path,signal,survey),x,y,bounds,vectors,seen,n,survey)
   return {vectors,tiles:tiles.map(t=>t[2]),lookup:'openfreemap',source:'https://openfreemap.org/',
     license:'OpenFreeMap · © OpenMapTiles (CC BY 4.0) · © OpenStreetMap contributors (ODbL 1.0). Natural Earth places · public domain.',
     sparse:vectors.filter(v=>v.geometry!=='street label').length<9}

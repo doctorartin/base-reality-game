@@ -1,5 +1,7 @@
 // An editable starting plan, never a claim about an unobserved street.
 // Every placement is on a source line or explicitly marked as inferred.
+import {nearLon} from './geo-ring.js'
+import {geographicGround} from './geo-terrain.js'
 import {contours,identify,plannedHouses} from './survey.js'
 import {blockIntervals,edgeDistance,areaOf,starterChecks,districtFormat,currentFormat,budgetsFor,threshold,approach,continuation,partyWall,occupancyVersion} from './contract.js'
 import {section,streetWidth,footStreet,planWidth} from './street-plan.js'
@@ -22,11 +24,12 @@ export function nativePlan(site,map,name,coverage={},version=3){
   }
   const ext=site.kind==='extension'
   const [l,t,r,b]=site.bounds,lines=[]
+  const terrain=version===3&&geographicGround(site,map,coverage)
   let rows=[],skipped=[]
   const point=p=>p.map(round)
   let outlines=0
   const lane=(p,q,w,row,ref,id)=>{
-    const segment=clipped(p,q,[l,t,r,ext?-8:b])
+    const segment=clipped(p,q,[l,t,r,ext?-8:b],!!terrain)
     if(!segment||w<3||w>16||length(segment.flat())<2)return
     const surf=row?.tags?.surface,foot=!!row&&footStreet(row)
     const finish=['sett','cobblestone','unhewn_cobblestone'].includes(surf)?'cobble':
@@ -37,7 +40,8 @@ export function nativePlan(site,map,name,coverage={},version=3){
       // Millimetre-rounded survey segments can graze an outline just
       // outside the valid street. Retain them only in the source map.
       if(site.outline&&ends.some(p=>edgeDistance(site.outline,...p)<-1e-6))continue
-      if(length(ends.flat())>=2)lines.push({strip:[...ends.flat(),w],finish,foot,ref,id})
+      const strip=[...ends.flat(),w]
+      if(length(strip)>=2&&(!terrain||terrain.clear(strip)))lines.push({strip,finish,foot,ref,id})
     }
   }
   if(ext){
@@ -51,9 +55,13 @@ export function nativePlan(site,map,name,coverage={},version=3){
   if((!ext||site.outline)&&map.lookup!=='unavailable')for(const [i,row] of (map.vectors||[]).entries()){
     const path=row.points||row.lonLat?.map(q=>point(local(site.geo,q)))
     if(!path?.length)continue
-    if(row.geometry==='street centreline'&&!row.tags?.brunnel){
+    if(row.geometry==='street centreline'&&(terrain?terrain.usable(row):!row.tags?.brunnel)){
       const id=identify(site,row,path)
-      for(let j=1;j<path.length;j++)lane(path[j-1],path[j],version===3?planWidth(row):streetWidth(row),row,i,id)
+      // A shared path must derive from the same world coordinates in
+      // both kits. Rounding local metres first makes the two mouths drift.
+      const line=terrain&&row.lonLat?.length===path.length?
+        row.lonLat.map(([x,y])=>local(site.geo,[nearLon(x,site.geo[0][0]),y])):path
+      for(let j=1;j<line.length;j++)lane(line[j-1],line[j],version===3?planWidth(row):streetWidth(row),row,i,id)
     }else if(version===2&&row.geometry==='building outline'&&path.length>=3){
       const ring=section(path,r-.23)
       if(!ring.length)continue
@@ -84,6 +92,13 @@ export function nativePlan(site,map,name,coverage={},version=3){
   const pkg={...original,format:version===3?currentFormat:districtFormat,street:{version,ground:hard?'pavement':'lawn',lanes,houses:[]},
     objects:[],meshes:[],credit:'© OpenStreetMap contributors (ODbL 1.0) · Estimate only. Review omitted outlines, all finishes, storeys, openings, planting and street activity.'}
   if(version===3&&hard)for(const p of paths)if(p.strip[4]<=3.2&&!p.foot&&p.finish==='road'&&map.lookup==='regional')p.finish='pavement'
+  if(terrain?.open){
+    pkg.street.ground='concrete'
+    pkg.street.patches=[terrain.open]
+    pkg.credit='© OpenStreetMap contributors (ODbL 1.0) · Open water. The small dry landing is a game approximation, no real facility is implied.'
+    // Keep out-of-reference roofs in the survey, never over the water.
+    rows=[]
+  }
   if(paths.some(p=>p.finish!=='road'))pkg.street.paving=paths.map(p=>p.finish)
   // Validate through the actual checker. During assembly an otherwise
   // valid shell can temporarily lack its first usable doorway or resident.
@@ -97,6 +112,16 @@ export function nativePlan(site,map,name,coverage={},version=3){
   }
   const houses=pkg.street.houses
   const spawn=!ext&&lanes.length?approach(site,lanes[0]):site.spawn
+  if(terrain&&!terrain.open){
+    for(const patch of terrain.proposals){
+      const patches=pkg.street.patches??=[]
+      if(patches.length>=24)break
+      patches.push(patch)
+      if(!valid(true))patches.pop()
+      else coverage.terrain.modeledWater++
+    }
+    if(!pkg.street.patches?.length)delete pkg.street.patches
+  }
   const ready=[]
   // Reserve the entire street first. A temporarily accessible side door
   // must never cost us the attached wing filling that space later.
@@ -153,7 +178,7 @@ export function nativePlan(site,map,name,coverage={},version=3){
     source.status=source.parts.every(q=>q.status==='retained')?'retained':
       source.parts.some(q=>q.status==='retained')?'partly retained':'omitted'
   }
-  if(!ext&&version===3&&map.lookup!=='unavailable'){
+  if(!ext&&!terrain?.open&&version===3&&map.lookup!=='unavailable'){
     // A mapped pedestrian square is pavement. Turning each side into
     // a road would invent a route and four false crossings.
     for(const entry of coverage.inventory||[]){
@@ -208,6 +233,7 @@ export function nativePlan(site,map,name,coverage={},version=3){
       for(const side of [-1,1])if(add(id,kind,at(f,side*(w/2+offset)),side===1?yaw>0?yaw-180:yaw+180:yaw))break
     }
   }
+  if(terrain?.open)for(const d of [2.4,-2.4])if(add('landing-seat','bench',point([spawn[0],spawn[1]+d])))break
   if(!pkg.objects.some(o=>o.mesh==='br/walker@1')){
     for(const sign of [-1,1])if(add('resident','walker',point([spawn[0]+sign*2.3,ext?-11:spawn[1]-4]),0,{outfit:7}))break
   }

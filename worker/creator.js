@@ -1,4 +1,6 @@
 import {anonymous,guestUid,publicationError} from './guest-areas.js'
+import {activeAreas,reserveArea,guardGeography,sequence} from './geography.js'
+import {survey} from './guides.js'
 import {cityApi} from './cities.js'
 import {bounded} from './scene.js'
 import {checkPackage,maxBytes} from '../src/creator/contract.js'
@@ -77,13 +79,15 @@ async function legacy(rows,areas,assets){
   }
   return result
 }
-export async function legacyGuard(q,rows,areas,id,examples=[]){
+export async function legacyGuard(q,rows,areas,id,examples=[],assets,now=Date.now()){
+  const seq=await sequence(q)
   const count=(await q('SELECT count(*) n FROM creator_versions').first()).n
   const record=legacyItem(areas,{id})
   const list=count?(await rows('SELECT meta FROM creator_current')).map(i=>JSON.parse(i.meta)):[]
   for(const entry of examples)list.push(entry.place)
+  if(record)list.push(...await activeAreas({rows,assets,now}))
   const conflict=id===postal?list.find(p=>p.kind==='interior'&&p.key.startsWith(postal+'.entry.')):record&&occupied(record,list)
-  return {count,conflict}
+  return {count,conflict,seq}
 }
 export async function creatorReport(rows,from,to){
   const start=Date.parse(from),end=Date.parse(to)+day
@@ -104,7 +108,9 @@ export async function creatorReport(rows,from,to){
   }),reports,uncredited}
 }
 export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path,testing}){
+  const geo={q,rows,assets,now,account:uid}
   const action=path.slice('creator/'.length)
+  if(action==='survey'&&write)return survey(geo,request,raw)
   const guest=await anonymous(request,{q,action,write,id,visitor,now,batch,digest})
   if(guest instanceof Response)return guest
   if(guest){uid=guest.uid;admin=false}
@@ -135,9 +141,11 @@ export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profi
     }
     return [...live,...examples.map(r=>r.place),...await legacy(rows,areas,assets)]
   }
+  if(write&&['reserve-area','release-area'].includes(action))
+    return reserveArea(geo,action,request,raw,await catalog(assets),snapshots)
   if(['builder','cities','reserve','renew','release','publish-city'].includes(action))
     return cityApi({action,write,request,id,uid,admin,assets,q,rows,now,batch,digest,raw,areas,guest,
-      atlas:()=>catalog(assets),snapshots,occupied,metadata})
+      account:geo.account,atlas:()=>catalog(assets),snapshots,occupied,metadata})
   const notices=async()=>(await rows('SELECT footprint,issued FROM creator_kits WHERE downloaded>0 AND issued>? AND visitor<>?',now-day,visitor||''))
     .map(r=>({...JSON.parse(r.footprint),until:r.issued+day}))
   if(!write&&action==='catalog'){
@@ -146,7 +154,7 @@ export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profi
     const {seq}=await q('SELECT COALESCE(MAX(seq),0) seq FROM map_revision').first()
     const since=new URL(request.url).searchParams.get('since')
     if(since===String(seq))return json({seq,unchanged:true})
-    return json({places:await snapshots(true),notices:since===null?await notices():[],now,seq})
+    return json({places:await snapshots(true),...(since===null?{reservations:await activeAreas(geo)}:{}),notices:since===null?await notices():[],now,seq})
   }
   if(!write&&action==='play'&&validId(id)){
     // The isolated guest study is deliberately absent from the catalog,
@@ -184,14 +192,16 @@ export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profi
     let data,site
     const atlas=await catalog(assets)
     try{
-      // Only a kit notice carries the long, canonical street outline.
-      data=await raw(request,8192)
+      // The geographic receipt includes the full inherited perimeter.
+      data=await raw(request,24576)
       site=siteFor(atlas,data.selection)
     }catch(e){return bad(e.message||'Choose an available site.')}
     const key=selectionKey(site.selection)
     const current=await snapshots()
     const conflict=occupied(site,current)
     if(conflict&&!(conflict.id===data.edit&&conflict.own))return bad('Already built · '+conflict.name+'. Choose another place.',409)
+    const refusal=await guardGeography(geo,atlas,site,current,{revision:!!conflict})
+    if(refusal)return refusal
     const when=()=>q('SELECT issued FROM creator_kits WHERE visitor=? AND selection=?',visitor,key).first()
     const existing=await when()
     const warning=async()=>(await notices()).find(r=>intersectsPlace(r,site))?.until
@@ -270,6 +280,8 @@ export async function creatorApi(request,{batch,digest,assets,areas,q,rows,profi
     const list=await snapshots()
     const conflict=occupied(site,list,id)
     if(conflict)return bad('Already built · '+conflict.name+'. Your draft is saved. Pick another location and rebase it.',409)
+    const refusal=await guardGeography(geo,atlas,site,list,{revision:!!previous})
+    if(refusal)return refusal
     const rev=(previous?.rev||0)+1
     let r
     try{r=await q('INSERT INTO creator_versions (id,rev,uid,created,category,meta,body,source) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COALESCE(MAX(seq),0) FROM map_revision)=?',

@@ -1,4 +1,6 @@
 // One map for play, building selection, street extensions and kit handoff.
+import {mapNames} from './geo-labels.js'
+import {paintContext} from './geo-context.js'
 import {previewName} from './build-path.js'
 import {density} from './city-index.js'
 import {showBearing,locationPin} from './player-marker.js'
@@ -15,7 +17,7 @@ import capitals from '../capitals.json' with {type:'json'}
 import {Viewport} from '../viewport.js'
 import {pinRing} from './picker.js'
 import {bounds2} from './contours.js'
-import {cityNames,wrap,mDist,project,selectionKey,contains,delta,atCity,local} from './site.js'
+import {cityNames,wrap,mDist,project,selectionKey,contains,delta,atCity,local,streetMouth} from './site.js'
 const inflate=b=>new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
 let earth,surveyed
 // Share the existing licensed extracts with the walk map. Do not fetch
@@ -63,9 +65,10 @@ export function lookup(atlas,places){
     for(const [key,d] of Object.entries(c.doors))marks.interior.push({
       ll:project(c.geo,[d[1],d[2]]),label:d[0],selection:{city,key,kind:'interior'}})
     for(const [key,o] of Object.entries(c.extensions))marks.extension.push({
-      ll:project(c.geo,o.o),label:c.connections[key].name||cityNames[city]+' · Street end',selection:{city,key,kind:'extension'}})
+      ll:streetMouth(c,key),label:c.connections[key].name||cityNames[city]+' · Street end',selection:{city,key,kind:'extension'}})
   }
   const database=[
+    ...mapNames,
     ...Object.entries(cityCentre).map(([city,ll])=>({city,ll,label:cityNames[city]})),
     ...marks.extension.filter(m=>!m.label.endsWith('end')),
     ...compact(marks.interior.filter(m=>m.label!=='Malmö'&&!m.selection.key.startsWith('facade.'))),
@@ -216,7 +219,7 @@ function fallback(c,v,{earth,building,cityLabels}){
   grid(c,v)
   const corners=[[0,0],[0,h],[w,h],[w,0]].map(p=>v.at(p))
   const region=regionalScene()
-  if(region&&regionalLayer(c,v,region,true))
+  if(region&&regionalLayer(c,v,region,true,building?paintContext:null))
     return corners.every(p=>regionAt(p))?'Malmö · OSM snapshot':'Partial Malmö map'
   if(v.metres<14){
     // Retain a local extract while dragging *out* of its surveyed bounds.
@@ -395,6 +398,23 @@ export function chart(canvas,model,pick){
     if(!points?.length)return go(p,.4,animate)
     const [l,t,r,b]=bounds2(points.map(q=>delta(p,q)))
     const {w,h}=layout(),wide=(r-l),tall=(b-t)
+    if(model.stage==='build'&&model.areaPlan?.mode==='geographic'){
+      // Leave space for a pinned, stable size control, provider credit and
+      // the pin head. On short screens use the width beside the control.
+      const k=Math.max(.56,111320*Math.cos(p[1]*Math.PI/180))
+      const short=h<208
+      const width=w-(short?0:64),bottom=h-34
+      const top=short?49:55,space=Math.max(56,bottom-top)
+      const roomy=short&&w>=354
+      const m=Math.max((wide+10)/Math.max(88,width-32),
+        (tall+8)/space,minSpan/Math.max(112,Math.min(width-26,h-57,465)),
+        // Even a pin exactly at the top corner must have a clear head.
+        roomy?Math.max(-l/179,r/130):b/Math.max(45,bottom-95))
+      const pinY=Math.max(roomy?top:Math.min(95,bottom-10),(bottom+top)/2-(t+b)/(2*m))
+      const middle=width/2-(l+r)/(2*m)
+      const pinX=roomy&&pinY<95?Math.max(201,Math.min(w-152,middle)):middle
+      return go([p[0]-(pinX-w/2)*m/k,p[1]+(pinY-h/2)*m/111320],m,animate)
+    }
     const m=Math.max((wide+12)/Math.max(115,w-106),(tall+19)/Math.max(110,h-115),minSpan/Math.max(155,Math.min(w-78,h-65,465)))
     go([p[0]+(l+r)/2/(111320*Math.cos(p[1]*Math.PI/180)),p[1]-(t+b)/2/111320],m,animate)
   }
@@ -524,7 +544,7 @@ export function chart(canvas,model,pick){
           drawn.add(id)
         }
       }
-      if(model.stage==='city'&&model.cityStep==='preview'||model.stage==='build'&&model.areaPlan?.mode==='street'){
+      if(model.stage==='city'&&model.cityStep==='preview'||model.stage==='build'&&['street','geographic'].includes(model.areaPlan?.mode)){
         cityHandle(area,v,model,marks,buttons,drawn,pick,position)
       }else if(model.stage==='build'&&model.areaPlan?.directional){
         blockHandles(area,v,model,marks,buttons,drawn,pick)
@@ -563,13 +583,9 @@ export function chart(canvas,model,pick){
         let plus=0
         for(const row of model.marks?.extension||[]){
           if(model.spawn||plus>=5)break
-          const c=model.atlas.cities[row.selection.city],{o,right}=c.extensions[row.selection.key]
-          // Keep the tap target on the exterior, and the actual surveyed
-          // mouth unchanged. Never cover another live footprint with a +.
-          const step=Math.min(34,Math.max(3,22*v.metres))
-          const ll=project(c.geo,[o[0]+right[1]*step,o[1]-right[0]*step])
-          if(atCity(model.atlas,ll)||model.live.some(p=>p.kind!=='interior'&&p.ring?.length&&contains(p.ring,ll)))continue
-          if(put('join-'+selectionKey(row.selection),'plus',ll,'Expand at '+row.label,{row}))plus++
+          const {ll}=row
+          if(atCity(model.atlas,ll)||model.reservations?.some(p=>!p.own&&p.expires>Date.now()+(model.serverDelta||0)&&contains(p.ring,ll)))continue
+          if(put('join-'+selectionKey(row.selection),'plus',ll,'Expand at '+row.label,{row,ll}))plus++
         }
         // Keep the existing collision/overlap mask for labels, joins and
         // real touch targets. Only reveal nearby detail as scale allows.
@@ -625,6 +641,14 @@ export function chart(canvas,model,pick){
     }
     if(v.metres<30)for(const p of live)if(p.kind!=='interior'&&p.ring?.length)
       border(c,p.ring,v,'#29bd8061','#007b5f',1.9)
+    if(model.building&&v.metres<25){
+      c.save();c.setLineDash([5,4])
+      for(const row of model.reservations||[]){
+        if(row.expires>Date.now()+(model.serverDelta||0))
+          border(c,row.ring,v,'#51534c22','#626a66',1.65)
+      }
+      c.restore()
+    }
     if(!model.building&&stage==='browse')regionalScene()?.guide?.chart(c,v)
     if(!model.drag)highlight(c,v,model)
     if(model.stage==='city'&&model.proposal){
@@ -657,7 +681,13 @@ export function chart(canvas,model,pick){
       const kit=stage==='downloaded'
       border(c,model.buildArea.ring,v,kit?'#ffcb264a':'#5ee3a966',kit?'#dca000':'#006547',2.8)
     }
-    const street=model.areaPlan?.mode==='street'
+    const geo=model.areaPlan?.mode==='geographic'
+    const street=geo||model.areaPlan?.mode==='street'
+    if(geo&&model.stage==='build'&&model.chosen.units.length>1){
+      c.save();c.setLineDash([4,4])
+      for(const part of model.chosen.units)border(c,part.ring,v,null,'#a9820b91',1)
+      c.restore()
+    }
     const roofs=model.buildArea?.footprints||(street&&model.chosen?.footprints)
     if(roofs?.length&&v.metres<5){
       c.save()
@@ -675,8 +705,11 @@ export function chart(canvas,model,pick){
     }
     if(street&&(!model.gameMarker?.()||mDist(model.gameMarker().ll,model.areaPlan.here)>v.metres*16)){
       const [x,y]=v.project(model.areaPlan.here)
-      c.beginPath();c.arc(x,y,6,0,Math.PI*2);c.fillStyle='#dca600';c.fill()
-      c.lineWidth=2;c.strokeStyle='#fff';c.stroke()
+      if(geo)locationPin(c,x,y,'#e6b000',0,model.gameMarker?.()&&v.project(model.gameMarker().ll))
+      else{
+        c.beginPath();c.arc(x,y,6,0,Math.PI*2);c.fillStyle='#dca600';c.fill()
+        c.lineWidth=2;c.strokeStyle='#fff';c.stroke()
+      }
     }
     const point=street||model.buildArea||model.proposal||model.cityStep==='custom'?null:model.drag||model.point
     if(point&&(!model.site?.entry&&!model.room||model.published)){

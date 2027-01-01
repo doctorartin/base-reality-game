@@ -35,6 +35,8 @@ with ZipFile(archive, 'w') as z:
             asset = 'cityIndex'
         if name == 'src/malmo/street-offers.gz':
             asset = 'streetOffers'
+        if name == 'src/creator/geographic-guides.gz':
+            asset = 'geography'
         entry = ZipInfo('malmo-junction/' + name)
         z.writestr(entry, data, compress_type=ZIP_STORED if at >= 0 or asset else ZIP_DEFLATED)
         if asset:

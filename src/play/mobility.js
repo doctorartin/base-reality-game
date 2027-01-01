@@ -73,8 +73,8 @@ export function startFleet(ride,asset,lists){
     const [x,z]=asset.world(q.x,q.z)
     add(q.kind,{id:q.id,x,z,angle:asset.angle+q.turn*PI/180})
   }
-  ride.marina.creator(asset,add,rows)
-  return ()=>{for(const m of installed)ride.remove(m)}
+  const detachWater=ride.marina.creator(asset,add,rows)
+  return ()=>{detachWater?.();for(const m of installed)ride.remove(m)}
 }
 
 // A few known pull-ins around the station. The fallback bays use the same

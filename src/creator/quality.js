@@ -98,7 +98,7 @@ export function reviewStreet(checked,site,map={}){
   const water=patches.filter(p=>p.surface==='water')
   const crossing=[]
   for(const [i,row] of (map.vectors||[]).entries()){
-    if(!['water','waterway','water area'].includes(row.geometry)||!row.points?.length)continue
+    if(!['water','waterway','water area','water edge'].includes(row.geometry)||!row.points?.length)continue
     const inside=row.points.some(p=>inClaim(site,p))||row.points.some(([x,z],j,list)=>{
       if(!j)return false
       const [u,v]=list[j-1]

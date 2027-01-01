@@ -7,12 +7,14 @@ export function pinRing([x,y],size){
 }
 // Build one index per catalogue snapshot, shared by search, camera and picker.
 // The marks are hints. Only siteFor can supply an actual package boundary.
-export function availableMarks(atlas,marks,places){
+export function availableMarks(atlas,marks,places,geographic=false){
   const taken=new Set(places.filter(p=>p.kind==='interior').map(p=>selectionKey(p.selection||p)))
   const outdoors=places.filter(p=>p.kind!=='interior'&&p.ring?.length)
   const open=mark=>{
     if(mark.selection.kind==='interior')return !taken.has(selectionKey(mark.selection))
     if(!outdoors.length)return true
+    if(geographic&&mark.selection.kind==='extension')
+      return !outdoors.some(p=>contains(p.ring.map(v=>delta(mark.ll,v)),[0,0]))
     const site=siteFor(atlas,mark.selection)
     return !outdoors.some(p=>intersectsPlace(site,p))
   }

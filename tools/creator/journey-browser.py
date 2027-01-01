@@ -15,7 +15,11 @@ def download(s,target):
 def values(s):
  return s.e("""()=>new Promise((resolve,reject)=>{
   const db=indexedDB.open('base-reality.creator',1)
+  db.onerror=()=>reject(db.error)
   db.onsuccess=()=>{
+   if(!db.result.objectStoreNames.contains('builds')){
+    db.result.close();reject(Error('Missing draft store'));return
+   }
    const q=db.result.transaction('builds').objectStore('builds').getAll()
    q.onsuccess=()=>{db.result.close();resolve(q.result.filter(r=>!r.shared||r.summary?.id===r.id).map(r=>{
     const d=r.summary||r

@@ -4,7 +4,6 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {resolveObjectURL} from 'node:buffer'
 import {execFileSync} from 'node:child_process'
-import {proposeCity,estimatedCity} from '../../src/creator/city-plan.js'
 import {cityIndex,cityLabels,density} from '../../src/creator/city-index.js'
 import {build} from 'esbuild'
 import {setTimeout as wait} from 'node:timers/promises'
@@ -55,7 +54,11 @@ Object.assign(globalThis,{window:globalThis,self:globalThis,location:url,Image:c
   document:{getElementById:el,body:el('body'),createElement:n=>new Node(n),createElementNS:(_,n)=>new Node(n),addEventListener:blank},
   Path2D:class{constructor(){return canvas}},ResizeObserver:class{observe(){}},
   matchMedia:()=>({matches:true}),requestAnimationFrame:cb=>frames.push(cb),cancelAnimationFrame:blank,addEventListener:blank,
-  fetch:path=>worker.fetch(path.startsWith('/api/')?req(path.slice(5)):new Request(new URL(path,url)),env)})
+  fetch:async(path,options={})=>{
+    if(/^https?:/.test(path))return new Response('',{status:503})
+    const body=options.method==='POST'?JSON.parse(options.body):null
+    return worker.fetch(path.startsWith('/api/')?req(path.slice(5),null,body):new Request(new URL(path,url)),env)
+  }})
 const mod={exports:{}}
 new Function('module',run.outputFiles[0].text)(mod)
 const {bindStudio,openStudio,studioLandings}=mod.exports
@@ -112,82 +115,86 @@ if(process.argv[2]){
   db.close()
   process.exit(0)
 }
-async function downloadSelection(adjust){
-  download=archive=null
-  await button('cityDownload').click()
-  assert.equal(download,'Helsinki centre Builder Kit.zip',el('siteNote').textContent)
-  assert(has('ZIP ready')&&has('Download not confirmed')&&has('Upload .br.json')&&button('downloadAgain')&&button('needHelp')&&button('stepAI'))
-  const inspect="import sys, io, zipfile; print(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read('plan.json').decode())"
-  const {plan}=JSON.parse(execFileSync('python3',['-c',inspect],{input:new Uint8Array(await archive.arrayBuffer())}))
-  assert.deepEqual(plan,(await proposeCity(atlas,hel,{adjust})).plan)
-  el('creatorBack').click()
-}
+// Previously issued centres and districts keep their original plan and
+// manifest (also exercised by the optional fixture import above). No new
+// city entry point may generate a different, fixed founder polygon.
 const paint=()=>{for(const frame of frames.splice(0))frame()}
 const handle=()=>el('placeMarks').children.find(n=>n.className==='area-step city-size')
-async function selected(hours,area,limit){
-  await until(()=>button('cityDownload')&&has('~'+hours+' h with AI'))
+const area=()=>Number(handle().children[1].textContent.replace(/[^\d]/g,''))
+const label=()=>button('siteName').textContent
+async function selected(name,count=1){
+  await until(()=>button('kitButton')&&!button('kitButton').disabled&&button('areaEffort'))
   paint()
   assert(handle(),'Selected area should have map controls')
-  const [less,amount,more]=handle().children
-  assert.equal(amount.textContent,area+' km²')
-  assert.equal(less.disabled,limit==='min')
-  assert.equal(more.disabled,limit==='max')
-  assert.equal(has('3 extra hours of AI work'),limit==='max')
-  assert(has('10+ hours')&&has('Not playable yet')&&has('get founder credit')&&has('Finland'))
-  assert(!button('cityCentre')&&!button('cityKit'))
-  assert(button('changeArea')&&has('Pick a street')&&has('Choose a neighbourhood'))
-  assert(button('cityDetails').hidden&&button('cityDownload').textContent==='Download builder kit'&&has('GPT-6.3 Astra')&&has('Claude Opus 5.6'))
-  assert(!has('Unfounded')&&!has('Founded')&&!has('survey'))
+  const [less,amount]=handle().children
+  assert(amount.textContent.endsWith(' m²')&&area()>0)
+  assert.equal(less.disabled,count===1)
+  assert.equal(label(),name)
+  assert(!button('cityDownload')&&!button('cityKit')&&!button('cityDistrict')&&!button('cityBlock'))
+  assert(button('changeStreet')&&button('kitButton').textContent.includes('Download builder kit'))
+  assert(has('Sign in to reserve 72 hours')&&has('GPT-6.3 Astra')&&has('Claude Opus 5.6'))
+  assert(Number(button('areaEffort').dataset.minutes)>0&&Number(button('areaEffort').dataset.minutes)<=600)
+  if(count>1)assert(has(count+' connected units'))
+  else assert(has('Minimum · 1 unit'))
+  return area()
+}
+async function change(name,index,count){
+  const before=area()
+  assert(!handle().children[index].disabled)
+  handle().children[index].click()
+  const after=await selected(name,count)
+  assert(index===0?after<before:after>before)
+  return after
+}
+async function downloadSelection(count){
+  const m=area(),title=label(),minutes=+button('areaEffort').dataset.minutes
+  download=archive=null
+  await button('kitButton').click()
+  await until(()=>!!download||has('Retry download'))
+  assert(download?.endsWith('.zip'),el('siteNote').textContent)
+  await until(()=>button('downloadAgain')&&button('needHelp')&&button('stepAI'))
+  assert(has('ZIP ready')&&has('Download not confirmed')&&has('Upload .br.json'))
+  const inspect="import sys, io, zipfile; print(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read('site.json').decode())"
+  const site=JSON.parse(execFileSync('python3',['-c',inspect],{input:new Uint8Array(await archive.arrayBuffer())}))
+  assert.equal(site.units.ids.length,count)
+  assert.equal(site.units.minutes,minutes)
+  const {siteFor}=await import('../../src/creator/site.js')
+  const {measures}=await import('../../src/creator/geo-ring.js')
+  assert.deepEqual(siteFor(atlas,site.selection).ring,site.ring)
+  assert.equal(Math.round(measures(site.ring).area),m)
+  console.log('PASS downloaded exact',title,m,count,minutes)
+  el('creatorBack').click()
+}
+async function choose(name){
+  el('atlasWorld').click()
+  el('findAddress').value=name
+  el('findAddress').oninput()
+  assert.equal(el('findResults').firstChild.lastChild.textContent,'Build')
+  await el('findResults').firstChild.click()
+  return selected(name)
 }
 for(const size of [[320,568],[360,670],[1120,744]]){
   ;[w,h]=size
   await openStudio({mode:'area',cityId:'658225'})
-  await selected(11,'0.35')
-  button('cityInfo').click()
-  assert(!button('cityDetails').hidden&&has('Sign in to reserve 72 hours')&&has('31 named streets')&&has('85 buildings'))
-  button('cityInfo').click()
-  assert(button('cityDetails').hidden)
-  const group=handle()
-  group.firstChild.click()
-  await selected(10,'0.28','min')
-  group.firstChild.click()
-  assert(has('61 buildings'))
-  if(w===320)await downloadSelection(-1)
-  group.lastChild.click()
-  await selected(11,'0.35')
-  assert(has('1 extra hour of AI work'))
-  group.lastChild.click()
-  await selected(14,'0.44','max')
-  group.lastChild.click()
-  assert.equal(handle(),group)
-  assert(has('125 buildings'))
-  if(w===1120)await downloadSelection(1)
-  await button('cityDistrict').click()
-  paint()
-  assert(!handle()&&has('Kluuvi')&&has('Kaartinkaupunki')&&has('Pick on the map'))
-  await all(sheet).find(n=>n.textContent.startsWith('Kluuvi')).click()
-  await until(()=>button('cityDownload'))
-  paint()
-  assert(!handle()&&!has('10+ hours'))
-  el('creatorBack').click()
-  assert(has('Choose a neighbourhood'))
-  el('creatorBack').click()
-  await selected(14,'0.44','max')
+  const start=await selected('Helsinki')
   handle().firstChild.click()
-  await selected(11,'0.35')
-  assert(!has('extra hours of AI work'))
-  await button('cityBlock').click()
+  assert.equal(area(),start)
+  const larger=await change('Helsinki',2,2)
+  await change('Helsinki',2,3)
+  assert.equal(await change('Helsinki',0,2),larger)
+  assert.equal(await change('Helsinki',0,1),start)
+  await button('changeStreet').click()
   assert.equal(el('creatorMap').dataset.stage,'browse')
   for(let n=0;n<7;n++)el('atlasMinus').click()
   paint()
-  const label=el('placeMarks').children.find(n=>n.action?.globalCity?.id==='658225')
-  assert(label&&label.dataset.status==='Unfounded','Helsinki should be selectable at regional zoom')
-  assert.equal(label.firstChild.textContent,'Helsinki')
-  assert(label.title.includes('Build')&&!label.title.includes('Unfounded'))
-  const touch={clientX:140,clientY:100,pointerId:1,button:0,target:{closest:k=>k==='button'?label:null}}
+  const mark=el('placeMarks').children.find(n=>n.action?.globalCity?.id==='658225')
+  assert(mark&&mark.dataset.status==='Unfounded','Helsinki should be selectable at regional zoom')
+  assert.equal(mark.firstChild.textContent,'Helsinki')
+  assert(mark.title.includes('Build')&&!mark.title.includes('Unfounded'))
+  const touch={clientX:140,clientY:100,pointerId:1,button:0,target:{closest:k=>k==='button'?mark:null}}
   el('atlasMap').onpointerdown(touch)
   el('atlasMap').onpointerup(touch)
-  await selected(11,'0.35')
+  assert.equal(await selected('Helsinki'),start)
   el('atlasWorld').click()
   paint()
   const founded=el('placeMarks').children.find(n=>n.dataset.status==='Founded')
@@ -202,104 +209,35 @@ for(const size of [[320,568],[360,670],[1120,744]]){
     assert(stops.includes(spawned)&&!el('creatorMap').open)
     await openStudio({mode:'area'})
   }
-  el('atlasWorld').click()
-  el('findAddress').value='Helsinki'
-  el('findAddress').oninput()
-  assert.equal(el('findResults').firstChild.lastChild.textContent,'Build')
-  await el('findResults').firstChild.click()
-  await selected(11,'0.35')
-  if(w===360){
-    await downloadSelection(0)
-    await selected(11,'0.35')
-  }
-  if(w===360){
-    // Use real, locally bundled street data from a second city. On a
-    // dense grid a smaller budget used to select a larger footprint.
-    el('atlasWorld').click()
-    el('findAddress').value='Leipzig'
-    el('findAddress').oninput()
-    await el('findResults').firstChild.click()
-    await until(()=>button('cityDownload')&&has('Leipzig'))
-    paint()
-    const area=()=>parseFloat(handle().children[1].textContent)
-    const start=area()
-    async function change(index){
-      handle().children[index].click()
-      await wait(0)
-      paint()
-      assert(button('cityDownload')&&!sheet.inert)
+  assert.equal(await choose('Helsinki'),start)
+  if(w===320)await downloadSelection(1)
+  if(w===1120){
+    assert.equal(await change('Helsinki',2,2),larger)
+    await downloadSelection(2)
+    const minimum=await choose('Leipzig')
+    const sizes=[minimum]
+    while(!handle().lastChild.disabled){
+      sizes.push(await change('Leipzig',2,sizes.length+1))
+      assert(sizes.length<48)
     }
-    await change(0)
-    assert(area()<start)
-    await change(2)
-    assert.equal(area(),start)
-    await change(2)
-    const bigger=area()
-    assert(bigger>start&&has('Larger area'))
-    await change(2)
-    assert(area()>bigger&&handle().lastChild.disabled)
-    await change(0)
-    assert.equal(area(),bigger)
-    console.log('PASS Leipzig, four nested street-survey sizes, oversize warning and reversible adjustments')
-  }
-  if(w===360){
-    // A slow or unreachable map service may not block selection or replace
-    // the reviewed footprint. Exercise the downloaded ZIP via the real button.
-    let finish
-    const saved=globalThis.fetch
-    globalThis.fetch=path=>path.startsWith('https://tiles.openfreemap.org/')?
-      new Promise(resolve=>{finish=()=>resolve(new Response('',{status:503}))}):saved(path)
-    el('atlasWorld').click()
-    el('findAddress').value='Copenhagen'
-    el('findAddress').oninput()
-    el('findResults').firstChild.click()
-    await until(()=>button('cityDownload')&&has('Copenhagen'))
-    paint()
-    assert(finish&&button('cityDetails').hidden&&has('estimated area')&&!has('survey'))
-    const estimate=()=>{
-      const area=handle().children[1].textContent
-      assert(area.startsWith('≈'))
-      return parseFloat(area.slice(1))
-    }
-    const before=estimate()
+    assert(sizes.length>2&&has('~10 h'))
     handle().lastChild.click()
-    await wait(0);paint()
-    const bigger=estimate()
-    assert(bigger>before)
-    finish()
-    globalThis.fetch=saved
-    await wait(0);paint()
-    assert.equal(estimate(),bigger)
-    download=archive=null
-    await button('cityDownload').click()
-    assert.equal(download,'Copenhagen centre Builder Kit.zip',el('siteNote').textContent)
-    const inspect=`import sys, io, json, zipfile
-z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
-def read(path):return json.loads(z.read(path))
-geo=read('area.geojson')['features']
-plan=read('plan.json')['plan']
-assert len(geo)==len(plan['chunks'])==4
-assert 'redistributable local street' in z.read('START.md').decode()
-for i,feature in enumerate(geo):
- path='chunks/'+str(i+1)+'/'
- part=read(path+'site.json')
- assert feature['properties']['estimated'] and part['selection']==plan['chunks'][i]
- assert list(reversed(feature['geometry']['coordinates'][0][:-1]))==part['ring']
- assert read(path+'references.json')['area']['region']=='Copenhagen'
- assert read(path+'work.json')['street']['houses']==[]
-print(json.dumps(plan))`
-    const plan=JSON.parse(execFileSync('python3',['-c',inspect],{input:new Uint8Array(await archive.arrayBuffer())}))
-    const city=cities.find(c=>c.id==='2618425')
-    assert.deepEqual(plan,estimatedCity(atlas,city,{adjust:1}).plan)
-    console.log('PASS slow map fallback, late result ignored, exact resized Copenhagen ZIP, zero fabricated houses')
-    el('creatorBack').click()
-    await button('cityDistrict').click()
-    assert(has('Choose an area'))
-    el('creatorBack').click()
-    paint()
-    assert.equal(estimate(),bigger)
+    assert.equal(area(),sizes.at(-1))
+    for(let i=sizes.length-1;i>0;i--)assert.equal(await change('Leipzig',0,i),sizes[i-1])
+    console.log('PASS Leipzig reversible dense-city expansion to the budget',sizes.length)
   }
-  console.log('PASS yellow label, search, direct city link, compact/default/expanded areas, warning, district, block, founded city',w,h)
+  if(w===360){
+    // No live provider. The same pinned approximate patch must remain
+    // usable for a guest, including an exact ZIP with a resized footprint.
+    const empty=await choose('Copenhagen')
+    assert(has('Approximate area'))
+    await change('Copenhagen',2,2)
+    assert.equal(await change('Copenhagen',0,1),empty)
+    await change('Copenhagen',2,2)
+    await downloadSelection(2)
+    assert.equal(await choose('Copenhagen'),empty)
+  }
+  console.log('PASS search, city link, yellow label, growth, reversal, world, playable city',w,h)
 }
 db.close()
 process.exit(0)

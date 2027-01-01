@@ -2,6 +2,7 @@
 // protected boundaries. Only off-city vector references need a portable
 // copy. Regional data stays installed and can improve across releases.
 import {backdropCost,checkSupplement,laneBox,laneFinish} from './contract.js'
+import {isGroundWay} from './geo-terrain.js'
 import {clipContours,rectLoop,bounds2,apart,signed,featureKey} from './contours.js'
 import {identify} from './survey.js'
 import {local} from './site.js'
@@ -71,6 +72,7 @@ export function localShapes(site,data,pkg={}){
     const path=row.points||convert(row.lonLat)
     if(!path?.length)continue
     const id=identify(site,row,path),kind=row.geometry
+    if(site.units&&kind==='street centreline'&&!isGroundWay(row))continue
     if(kind==='street centreline'||kind==='waterway'){
       const channel=kind==='waterway',width=channel?row.width||9:planWidth(row)
       if(width<1||width>34||row.tags?.brunnel==='tunnel')continue

@@ -24,8 +24,16 @@ import {streetNetwork} from './street-network.js'
 import {streetPlan,connectedPlan} from './blocks.js'
 import {connectedFrame} from './connected.js'
 import {ll as streetLL} from '../malmo/places.js'
-import {loadStreets,unloadStreets,compactPlan,compactLevels,streetPoint} from './compact-street.js'
-import {streetOptions,streetDraft,streetReference} from './region-plan.js'
+import {roadAt} from './geo-labels.js'
+import {geographicPlan} from './geo-plan.js'
+import {planWithSurveys} from './geo-patch.js'
+import {loadGuides,unloadGuides} from './geo-data.js'
+import {geographic} from './geo-ring.js'
+import {rememberBoundary,takeBoundary} from './area-return.js'
+import {edgePin} from './site.js'
+import {exactCoordinates} from './reference.js'
+import {loadStreets,unloadStreets,compactLevels} from './compact-street.js'
+import {streetDraft,streetReference} from './region-plan.js'
 import {regionalReference,extractReference,clipped} from './reference.js'
 import {chart,globe,lookup,referenceMap,placeLabel,tagPriority} from './chart.js'
 import {evidence,evidenceCounts} from './evidence.js'
@@ -866,7 +874,7 @@ const content=()=>el('sheetContent')
 const here=id=>selectionId===id&&el('creatorMap').open
 const stamp=label=>String(label||'').replace(/[<>{}\n\r]/g,'').trim().slice(0,48)
 function refreshIndex(allowBuild=true){
-  model.marks=allowBuild?availableMarks(model.atlas,model.lookup.marks,model.live):{extension:[],infill:[],interior:[]}
+  model.marks=allowBuild?availableMarks(model.atlas,model.lookup.marks,model.live,true):{extension:[],infill:[],interior:[]}
   // When several connectors compete for one touch target, prefer a named street.
   model.marks.extension=[...model.marks.extension].sort((a,b)=>Number(a.label.endsWith('Street end'))-Number(b.label.endsWith('Street end')))
   model.openKeys=new Set(Object.values(model.marks).flat().map(m=>selectionKey(m.selection)))
@@ -924,7 +932,7 @@ function focusSite(animate=true){
   const {controller:c,site,point,house}=model
   if(!point)return
   const points=house?.ll||site?.ring||[],span=house?64:site?.kind==='infill'?38:site?74:125
-  if(model.areaPlan?.mode==='street')c.frameSite([...points,model.areaPlan.here],point,span,animate)
+  if(['street','geographic'].includes(model.areaPlan?.mode))c.frameSite([...points,model.areaPlan.here],point,span,animate)
   else c.frameSite(points,point,span,animate)
 }
 function icon(host,path,cls=''){
@@ -1115,7 +1123,7 @@ function introduction(){
   if(model.aiGuide)assistantTiles(false)
   else node(content(),'p','Download the ZIP, attach it to '+assistants+', then upload the finished .br.json.','journey-copy')
 }
-const cityPrompt='Choose a yellow city or zoom in to pick an area.'
+const cityPrompt='Choose a yellow city or tap any unbuilt spot.'
 function moreDrafts(){
   const count=areaVersions(model.local?.choices||[]).length
   link(content(),model.stage==='browse'?'Your drafts':'All drafts'+(count?' ('+count+')':''),showDrafts,'allDrafts')
@@ -1124,7 +1132,7 @@ function buildHome(){
   const newest=model.local?.newest
   if(model.pickingBlock){
     heading('Choose an area')
-    note('Tap a street in '+model.pickingBlock+'. Use + and − to adjust the area.')
+    note('Tap any unbuilt spot. Use + and − to adjust the area.')
   }else if(newest){
     moreDrafts()
     heading('Choose an area')
@@ -1159,6 +1167,16 @@ const centreOf=d=>{
   return !d.shared&&!d.error&&!d.pending&&!d.trial&&plan?.scale==='centre'?plan.cityId:null
 }
 async function lastCentre(d){
+  if(geographic(d.selection)&&!d.shared&&!d.legacy&&!d.trial&&!d.pending&&!d.room){
+    const same=r=>r.selection?.block===d.selection.block
+    const local=await recentBuilds({all:true})
+    if(!local.some(r=>r.id===d.id&&!r.shared&&same(r)))throw Error('Refresh your drafts first.')
+    if(local.some(r=>r.id!==d.id&&same(r)&&!r.shared&&!r.pending&&!r.room))return
+    const result=await listPlaces()
+    const hold=result.reservations?.find(r=>r.own&&same(r)&&r.expires>result.now)
+    if(hold)return {ref:hold.ref,expires:hold.expires}
+    return
+  }
   const city=centreOf(d)
   if(!city)return
   const local=await recentBuilds({all:true})
@@ -1191,11 +1209,12 @@ async function askDelete(d){
     (versions.length>1?number+' of '+versions.length+' · ':'')+versionLabel(d))
   paragraph((d.kit&&!d.legacy?'This removes the kit and its saved ZIP.':d.kit?'This removes the saved area.':
     'This removes this version and its private preview data.')+' Other versions, downloaded files and published work stay unchanged.')
+  if(hold?.ref)paragraph('Deleting this last local version also releases your reservation for the selected area.')
   if(hold?.city)paragraph('This is your last saved centre here. Deleting it also releases your reservation, so another builder can reserve it.')
   if(hold?.guest)paragraph('You’re signed out. Deleting here won’t release an account reservation. Sign in first if you have one.')
   cancelDelete=()=>navigationCheck('draft.cancel')
   const cancel=command('Cancel',closePanel)
-  command(hold?.city?'Delete and release':'Delete from browser',async()=>{
+  command(hold?.city||hold?.ref?'Delete and release':'Delete from browser',async()=>{
     cancelDelete=null
     navigationCheck('draft.confirm')
     cancel.disabled=true
@@ -1204,11 +1223,12 @@ async function askDelete(d){
     try{
       const latest=await lastCentre(d)
       if(!visible())return
-      if(latest?.expires!==hold?.expires||latest?.guest!==hold?.guest)throw Error('changed')
-      if(hold?.city){
-        const result=await call('release',hold)
+      if(latest?.ref!==hold?.ref||latest?.expires!==hold?.expires||latest?.guest!==hold?.guest)throw Error('changed')
+      if(hold?.city||hold?.ref){
+        const result=await call(hold.ref?'release-area':'release',hold)
         if(result.released!==true)throw Error('unconfirmed')
         released=true
+        model.reservations=model.reservations?.filter(h=>hold.ref?h.ref!==hold.ref:h.city!==hold.city)
         navigationCheck('reservation.released')
         loadCities().catch(()=>{})
       }
@@ -1471,6 +1491,7 @@ function signIn(host,returnTo,label,ctx){
     if(ctx)signInOpened(new URL(returnTo,location.href).searchParams.get('draft'),ctx)
     track.handoff?.(ctx?'signin':undefined)
   }
+  return a
 }
 function selectCity(city){
   track('city',{city:Number(city.id),playable:+!!(city.founder||city.areas?.length||city.partial)})
@@ -1478,7 +1499,7 @@ function selectCity(city){
   model.saved??=model.controller.save()
   reset('city',city.ll)
   model.chosenCity=city
-  if(!city.founder){enterBuilder();return propose({scale:'centre'})}
+  if(!city.founder){enterBuilder();return selectionAt({ll:city.ll,name:city.name})}
   render()
   model.controller.go(city.ll,15)
 }
@@ -1486,8 +1507,8 @@ function chooseBlock(city){
   enterBuilder()
   dismiss(false)
   model.pickingBlock=city.name;render()
-  model.controller.go(city.id==='658225'?[24.944,60.1688]:city.ll,1.1)
-  el('atlasTip').lastChild.textContent='Tap a street to choose an area'
+  model.controller.go(city.ll,1.1)
+  el('atlasTip').lastChild.textContent='Tap any unbuilt spot'
 }
 function showProposal(p,options,growthFrom=null){
   model.growthFrom=growthFrom
@@ -1640,15 +1661,7 @@ function customDistrict(c){
   model.controller.go(c.id==='658225'?[24.944,60.1688]:c.ll,4)
 }
 function cityAlternatives(c,host=content()){
-  // Keep the original area-selection tools without making a new builder
-  // learn how publication and streaming divide a large project.
-  const options=node(host,'details','','other-areas')
-  node(options,'summary',c.founder?'Build an area':'Change area').id='changeArea'
-  const choices=node(options,'div','','city-links')
-  const named=cityDistricts(c).length
-  link(choices,named?'Choose a neighbourhood':'Choose another area',
-    ()=>named?cityMenu():customDistrict(c),'cityDistrict')
-  link(choices,'Pick a street',()=>chooseBlock(c),'cityBlock')
+  link(host,c.founder?'Build an area':'Change area',()=>chooseBlock(c),'changeArea')
 }
 function reservation(host,c){
   const reserved=c.reservation
@@ -2101,13 +2114,13 @@ function render(){
   }
   if(stage==='pending'){
     heading('Finding this place…')
-    note(model.problem?'Your pin is saved here. Retry to check the location.':'Checking street outlines and the playable map.')
+    note(model.problem?'Your pin is saved here. Retry to check the location.':'Checking shared boundaries and available units.')
     return
   }
   if(stage==='unavailable'){
     heading(model.name||'Choose another spot')
     note(model.reason)
-    if(model.join)action('See connected extension',()=>select(model.join.selection))
+    if(model.join)action('See adjacent area',()=>chooseGeography(model.join.ll,model.join.label))
     else if(model.streetBlocked)link(content(),'Change area',changeStreet,'changeStreet')
     else link(content(),'Back to map',()=>dismiss())
     return
@@ -2124,15 +2137,17 @@ function render(){
     return
   }
   if(stage==='downloaded')return receipt()
-  const street=model.areaPlan?.mode==='street'
+  const geo=model.areaPlan?.mode==='geographic'
+  const street=geo||model.areaPlan?.mode==='street'
   const h=heading(street?model.name.replace(/ · Malmö$/,''):model.name)
   if(street)changeArea(h)
   const row=line()
   if(site.entry||model.room)chip(row,'Interior · '+model.doorLabel)
+  else if(site.units)node(row,'span',[model.areaPlan?.city!==model.name?model.areaPlan?.city:'',geographicLabel(site)].filter(Boolean).join(' · '),'area-meta')
   else if(street)node(row,'span','Malmö · '+cityArea(model.chosen.area)+' · Street area','area-meta')
   else chip(row,model.edit?'Update · v'+model.edit.rev:site.kind==='extension'?'Connected extension':site.kind==='infill'?'Open space':'New area','gold')
-  if(!model.survey){
-    const b=action('Checking streets…',()=>{},'kitButton',true);b.disabled=true
+  if(!model.survey||geo&&model.adjusting){
+    const b=action('Checking map…',()=>{},'kitButton',true);b.disabled=true
     return
   }
   const audit=model.audit
@@ -2154,6 +2169,10 @@ function render(){
   engine.selectedIndex=model.engine
   engine.onchange=()=>{model.engine=engine.selectedIndex}
   node(extra,'p',model.room?coord(model.point)+' · 8 × 6 m room':coord(site.mark)+' · '+footprint(site),'compact')
+  if(site.units){
+    node(extra,'p','Planning estimate from terrain, size and available map detail. Downloading doesn’t reserve a place.','compact')
+    if(!model.edit&&!model.room)geographicReservation(extra,site)
+  }
   if(smart)node(extra,'p','Planning estimate based on area, street length and building outlines. Aim for about an hour for a small block. Keep the whole selection even if it takes longer.','compact')
   const report=node(extra,'div');report.id='kitEvidence'
   extra.ontoggle=()=>{
@@ -2165,7 +2184,10 @@ function render(){
   const unavailable=audit.status==='unavailable'
   if(model.room)note((model.edit?'Update v'+model.edit.rev+' · ':'')+'The kit includes your whole street. Replace this entrance’s generic room and upload one street file. Other rooms stay in place.')
   else if(site.kind==='extension')note('Connected to '+cityNames[site.city])
-  if(unavailable){
+  if(geo){
+    geographicInfo(model.areaPlan,model.chosen,heldFor(site))
+    if(unavailable)link(extra,'Retry map details',retryReference,'retryStreet')
+  }else if(unavailable&&!site.units){
     const n=node(content(),'div','Street details couldn’t load. The ZIP includes the outline and location.','notice')
     link(n,'Retry',()=>retryReference(),'retryStreet')
   }else if((site.kind==='area'||site.outline)&&!model.edit&&!model.room){
@@ -2191,8 +2213,8 @@ function render(){
     else if(audit.sparse)note('Limited map detail · Approximate layout')
   }
   if(smart&&model.choices.length&&!model.mappedPlan)blockLegend(content())
-  if(audit.approachWarning||audit.densityWarning)note(audit.approachWarning||audit.densityWarning)
-  if(model.warning)node(content(),'div','Someone else is building here until '+when(model.warning.until)+'. You can both build. The first valid publication gets the spot.','notice')
+  if(!site.units&&(audit.approachWarning||audit.densityWarning))note(audit.approachWarning||audit.densityWarning)
+  if(model.warning)node(content(),'div','Another kit was requested here. No reservation. The first valid publication gets the spot.','notice')
   introduction()
   const submit=action('Download builder kit',button=>downloadSelection(button,!!model.warning),'kitButton',true)
   icon(submit,'M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4')
@@ -2270,7 +2292,7 @@ function openElsewhere(row,route,links){
 function receipt(){
   const row=model.resumeRow
   const title=heading(previewName(row))
-  if(model.areaPlan?.mode==='street'){
+  if(['street','geographic'].includes(model.areaPlan?.mode)||geographic(row.selection)){
     const header=node(content(),'div','','area-heading')
     header.append(title)
     link(node(header,'div','','city-links'),'Change area',changeStreet,'changeStreet')
@@ -2336,60 +2358,204 @@ function receipt(){
 }
 // Build here uses the same map, catalogue, verified survey and ZIP receipt
 // as every other area. Only the source of the proposed boundary changes.
+// Every new footprint begins with the same geographic point. Legacy ZIPs
+// can still reopen their frozen outline but cannot create new fixed strips.
 async function offerStreet({pos,clear}){
+  return chooseGeography(streetLL(...pos),null,!!clear)
+}
+function liveHolds(){
+  return (model.reservations||[]).filter(r=>r.expires>serverTime())
+}
+const serverTime=()=>Date.now()+(model.serverDelta||0)
+function takeCatalog(data){
+  model.live=data.places
+  model.notices=data.notices
+  model.reservations=data.reservations||[]
+  model.serverDelta=Number.isFinite(data.now)?data.now-Date.now():0
+}
+function heldFor(site){
+  return liveHolds().find(r=>r.own&&r.selection?.block===site.selection.block)
+}
+function localPlan(guides,ll,places,id,index=0){
+  return planWithSurveys(guides,key=>call('survey',{key}),table=>{
+    const view=geographicPlan(model.atlas,table,places,ll)
+    for(let i=1;view&&i<=index;i++)if(!view.show(i))break
+    return view
+  },()=>here(id))
+}
+async function chooseGeography(ll,name,direct=false){
+  if(!model.ready)return
   activateBuild()
   model.saved??=model.controller.save()
-  reset('pending',streetLL(...pos))
+  reset('pending',ll)
   const id=selectionId
   render()
-  let plan,failed=false
+  model.controller.frameSite([],ll,150)
+  let plan
   try{
-    const streets=await loadStreets()
+    const guides=await loadGuides()
     if(!here(id))return
-    plan=compactPlan(model.atlas,model.live,pos,clear,streets)
-  }catch{failed=true}
-  if(!here(id))return
-  // Existing signed corridors and saved kits continue to work if the
-  // optional compact index is unavailable or has no approach from here.
-  if(clear&&(!plan||plan.alternate)){
-    const old=streetOptions(model.atlas,model.live,pos,clear)
-    if(old&&(!plan||!old.alternate))plan=old
-  }
-  if(!plan){
-    navigationCheck('street.blocked')
-    reset('unavailable',streetLL(...pos))
+    const holds=liveHolds()
+    const hit=holds.find(r=>contains(r.ring.map(v=>delta(ll,v)),[0,0]))
+    if(hit?.own&&hit.selection){
+      const prior=model.local?.choices?.find(q=>q.selection?.block===hit.selection.block&&!q.stale&&!q.error&&!q.pending&&!q.shared)
+      if(prior)return resumeBuild(prior)
+      return select(hit.selection,name)
+    }
+    plan=await localPlan(guides,ll,[...model.live,...holds],id)
+    if(!here(id))return
+    if(!plan){
+      navigationCheck('street.blocked')
+      reset('unavailable',ll)
+      model.streetBlocked=true
+      model.name=hit?'Reserved area':'Already built'
+      model.reason=hit?'Reserved until '+when(hit.expires)+'. Choose a different spot.':'This point is inside existing coverage. Choose an unbuilt spot.'
+      render()
+      if(hit?.own&&hit.city)reservation(content(),model.cityLabels?.find(c=>c.id===hit.city)||{id:hit.city,reservation:hit})
+      return
+    }
+  }catch{
+    if(!here(id))return
+    reset('unavailable',ll)
     model.streetBlocked=true
-    model.reason=failed?'Street details didn’t load. Try again or choose another street.':
-      'No open section with a complete building nearby. Choose another street on the map.'
+    model.reason='Couldn’t load the shared boundaries. Your pin hasn’t moved.'
     render()
-    if(failed)action('Try again',()=>offerStreet({pos,clear}))
+    action('Retry',()=>chooseGeography(ll,name,direct))
     return
   }
   navigationCheck('street.found')
-  const selected=plan.choices[0]
-  const saved=streetDraft(plan.choices,model.local?.choices)
+  // An exact saved build, never a similarly named city or another level.
+  const saved=streetDraft(plan.choices.slice(0,1),model.local?.choices)
   if(saved){
-    plan.index=saved.index
     await resumeBuild(saved.row)
     if(model.buildArea&&model.resumeRow?.id===saved.row.id){
-      model.direct=!!clear
+      model.direct=direct
       if(model.stage==='downloaded'){model.areaPlan=plan;render()}
     }
     return
   }
-  reset('build',selected.site.mark)
+  reset('build',ll)
   model.areaPlan=plan
-  // A HUD suggestion returns to the street. A manual map choice backs
-  // up to its prior sheet and keeps the selected place on screen.
-  model.direct=!!clear
-  return showStreet(0)
+  model.direct=direct
+  plan.requested=name
+  plan.label=stamp(name||plan.name||nearestName(plan.choices[0].site))
+  return showGeography(0)
+}
+async function showGeography(index){
+  if(model.stage!=='build')return
+  let plan=model.areaPlan
+  const id=++selectionId,previous=plan.index
+  let chosen=plan.show(index)
+  if(plan.missing?.()){
+    // The next growth step reached a new survey patch. Reconstitute the
+    // frontier without moving the original pin or any existing selection.
+    plan.index=previous
+    model.adjusting=true
+    render()
+    try{
+      const latest=await localPlan(await loadGuides(),plan.here,[...model.live,...liveHolds()],id,index)
+      if(!here(id))return
+      if(!latest?.choices[index]||latest.choices.slice(0,index+1).some((c,i)=>plan.choices[i]?.key!==c.key))throw Error()
+      latest.label=plan.label
+      latest.requested=plan.requested
+      model.areaPlan=plan=latest
+      chosen=plan.show(index)
+    }catch{
+      if(here(id)){
+        model.adjusting=false
+        render()
+        feedback('Couldn’t extend the shared map. Your area is unchanged. Retry in a moment.')
+      }
+      return
+    }finally{if(here(id))model.adjusting=false}
+  }
+  const site=chosen.site
+  Object.assign(model,{site,chosen,point:plan.here,survey:null,name:model.name||plan.label,canDrag:false})
+  restricted(el('siteNote'))
+  render();focusSite()
+  try{
+    const reference=await loadReference(site,id)
+    if(!here(id)||!reference)return
+    if(!index&&!plan.requested&&!chosen.units[0].ref.anchor&&['street','path','sparse','land'].includes(chosen.terrain)&&model.name===plan.label){
+      const road=roadAt(reference,local(site.geo,plan.here))
+      if(road)model.name=plan.label=stamp(road)
+    }
+    publishable(site,reference)
+    focusSite()
+  }catch{
+    if(!here(id))return
+    content().replaceChildren()
+    heading(model.name)
+    note('Couldn’t prepare your reference map. Your area is still selected.')
+    action('Retry',()=>showGeography(index))
+    link(content(),'Change area',changeStreet,'changeStreet')
+  }
+}
+async function returnFromReservation(params){
+  let existing
+  try{
+    const selection=takeBoundary(await pack('registry'))
+    if(selection)existing={selection}
+  }catch{}
+  params.delete('reserve')
+  history.replaceState(null,'','/?'+params)
+  await openStudio({mode:'area',existing})
+  if(!existing)feedback('Select the area again. No reservation was made.')
+}
+function geographicReservation(host,site){
+  const hold=heldFor(site)
+  if(hold)node(host,'p','Reserved for you until '+when(hold.expires),'compact')
+  if(!model.directory?.signed){
+    const login=signIn(host,'/?create=area&reserve=return','Sign in to reserve 72 hours')
+    login.addEventListener('click',()=>{
+      // A concave outline need not contain its own centre. Preserve the
+      // exact expansion locally, never a personal label or a URL payload.
+      try{rememberBoundary(site,model.atlas)}
+      catch{feedback('Sign in, then select this area again. No reservation was made.')}
+    })
+    return
+  }
+  const id=selectionId
+  link(host,hold?'Release reservation':'Reserve 72 hours',async()=>{
+    if(!here(id)||model.adjusting)return
+    model.adjusting=true
+    try{
+      const answer=await call(hold?'release-area':'reserve-area',hold?{ref:hold.ref,expires:hold.expires}:{selection:site.selection})
+      if(!here(id))return
+      if(hold&&!answer.released||!hold&&!answer.ref)throw Error('Refresh this point to verify your reservation.')
+      if(hold)model.reservations=model.reservations.filter(r=>r.ref!==hold.ref)
+      else model.reservations.push({...answer,reserved:true,own:true,selection:site.selection,kind:'area',ring:site.ring,units:site.units})
+      track(hold?'unreserve':'reserve')
+      model.adjusting=false
+      render()
+      feedback(hold?'Reservation released':'Reserved for 72 hours')
+    }finally{
+      if(here(id))model.adjusting=false
+    }
+  },hold?'releaseArea':'reserveArea')
+}
+function geographicInfo(plan,chosen,held){
+  const info=node(content(),'div','','geographic-info')
+  const share=chosen?.connected
+  const connected=node(info,'div',share?'✓ Shares a playable boundary':'Separate area','geographic-join')
+  connected.title=share?'The outlines meet. Terrain and crossings still need to match.':'You can build here without a neighbour.'
+  if(held)node(info,'div','Reserved for you','geographic-limit')
+  else if(chosen.stop)node(info,'div',chosen.stop,'geographic-limit')
+  else if(!plan.index)node(info,'div','Minimum · 1 unit','geographic-limit')
+}
+const unitLabel={land:'Land',street:'Street',park:'Park',sports:'Sports ground',field:'Field',forest:'Forest',
+  square:'Square',path:'Path',beach:'Beach',river:'River',water:'Water',island:'Island',shore:'Waterfront',mountain:'Mountain',sparse:'Approximate area'}
+function geographicLabel(site){
+  const {ids,terrain}=site.units
+  return ids.length>1?ids.length+' connected units':unitLabel[terrain]||'Geographic area'
 }
 async function resizeStreet(delta){
   const plan=model.areaPlan
-  if(model.stage!=='build'||plan?.mode!=='street'||!model.survey||!plan.choices[plan.index+delta])return
+  if(model.stage!=='build'||!['street','geographic'].includes(plan?.mode)||!model.survey||model.adjusting||!plan.choices[plan.index+delta])return
   recordCheck('area.resized',model.work)
   track('resize',{scale:'block',change:delta})
   model.linkedKit=false
+  if(plan.mode==='geographic')return showGeography(plan.index+delta)
   await showStreet(plan.index+delta)
 }
 async function showStreet(index){
@@ -2418,7 +2584,7 @@ async function showStreet(index){
 }
 function changeStreet(){
   dismiss(false)
-  model.pickingBlock='Malmö'
+  model.pickingBlock=true
   render()
 }
 function changeArea(title){
@@ -2427,7 +2593,7 @@ function changeArea(title){
   const links=node(header,'div','','city-links')
   link(links,'Change area',changeStreet,'changeStreet')
   const {choices,index}=model.areaPlan
-  if(model.stage==='build'&&model.survey&&choices[index+1])link(links,'Expand area +',()=>resizeStreet(1),'expandStreet')
+  if(model.areaPlan.mode==='street'&&model.stage==='build'&&model.survey&&choices[index+1])link(links,'Expand area +',()=>resizeStreet(1),'expandStreet')
 }
 function changeSection(choice){
   if(model.stage!=='build'||!model.choices.includes(choice)||!model.areaPlan?.directional)return
@@ -2621,6 +2787,10 @@ async function select(selection,name,edit=null,room=null,target=null){
   if(!model.ready)return
   activateBuild()
   const site=siteFor(model.atlas,selection)
+  if(site.kind==='extension'&&!edit&&!target&&!site.outline){
+    const row=model.lookup.marks.extension.find(p=>p.selection.city===selection.city&&p.selection.key===selection.key)
+    return chooseGeography(row?.ll||edgePin(site),name||row?.label||site.label)
+  }
   if(site.kind==='infill'&&!edit)return selectionAt({ll:site.mark})
   const overlap=conflictOf(site,model.live,edit?.id)
   if(site.entry&&overlap?.legacy)return blocked(site.mark,'This entrance has changed. Its original room cannot be replaced here.')
@@ -2646,25 +2816,6 @@ async function select(selection,name,edit=null,room=null,target=null){
     model.door=model.doors[0]
     model.doorLabel=model.door?.caption||'Entrance'
   }
-  if(site.kind==='extension'&&!edit&&!site.outline){
-    // Never draw the old narrow validation strip as a proposed build.
-    const pin=connectedFrame(site).pin
-    model.site=null;model.point=pin;model.stage='pending';render()
-    model.controller.frameSite([],pin,166)
-    try{
-      const data=await atEdge(site,id)
-      if(!data)return
-      const {plan,map,fault}=data
-      if(!plan)return blocked(pin,fault.message)
-      Object.assign(model,{stage:'build',areaPlan:plan,chosen:plan.initial,site:plan.initial.site})
-      publishable(model.site,map);focusSite()
-    }catch{
-      if(!here(id))return
-      heading('Street lookup unavailable')
-      action('Retry',()=>select(selection,name))
-    }
-    return
-  }
   render();focusSite()
   try{
     const reference=site.kind==='extension'&&site.outline?
@@ -2685,22 +2836,6 @@ function blocked(ll,reason){
   model.reason=model.join?'The block overlaps a playable area. A connected street end is '+Math.round(nearest.d)+' m away.':
     reason||'This block would overlap an existing area. Try a nearby street or a yellow + at the playable edge.'
   render();focusSite()
-}
-async function outside(ll,name,drag){
-  activateBuild()
-  reset('pending',ll)
-  const id=selectionId
-  render()
-  if(!drag)model.controller.frameSite([],ll,137)
-  const reference=await loadReference(surveyFrame(ll),id)
-  if(!reference)return
-  const fault={},plan=streetPlan(model.atlas,ll,reference,model.live,fault)
-  if(!plan)return blocked(ll,fault.message)
-  const {site}=plan.initial
-  Object.assign(model,{stage:'build',areaPlan:plan,chosen:plan.initial,site,
-    name:stamp(name||plan.name||nearestName(site))})
-  publishable(site,reference)
-  focusSite()
 }
 async function selectionAt(input){
   if(model.busy||model.stage==='restoring')return
@@ -2726,9 +2861,9 @@ async function selectionAt(input){
   if(input.door)return insideDoor(input.door)
   if(input.place)return showPlace(input.place)
   const {row,stop}=input
-  let ll=(input.ll||row?.ll||stop?.ll)?.map(precision)
+  let ll=input.ll||row?.ll||stop?.ll
   if(!ll)return
-  ll=[precision(wrap(ll[0])),Math.max(-85.05,Math.min(85.05,ll[1]))]
+  ll=[ll[0]>=-180&&ll[0]<=180?ll[0]:wrap(ll[0]),Math.max(-90,Math.min(90,ll[1]))]
   if(model.stage==='browse'&&model.building&&!model.pickingBlock&&!row&&!stop){
     const saved=model.local?.pins.find(d=>d.ring?.length&&mDist(d.pin,ll)<2500&&contains(d.ring.map(v=>delta(ll,v)),[0,0]))
     if(saved)return resumeBuild(saved)
@@ -2740,6 +2875,9 @@ async function selectionAt(input){
     const city=model.problem&&atCity(model.atlas,ll)
     if(city&&!row&&model.buildings)return play(ll,city,stop,buildingAt(model,city,ll))
     reset('pending',ll);model.queue=input;render();return
+  }
+  if(row?.selection?.kind==='extension'&&!row.selection.block){
+    return chooseGeography(row.ll,row.label)
   }
   if(row?.selection?.kind&&row.selection.kind!=='interior')return select(row.selection)
   const city=stop?.cityKey||atCity(model.atlas,ll)
@@ -2761,15 +2899,7 @@ async function selectionAt(input){
     if(hint)hint.textContent='That spot isn’t playable yet. Choose a marked place or switch to Build.'
     return
   }
-  // A tap on an approved continuation is the same operation as its +.
-  const seam=model.marks.extension.find(q=>mDist(ll,q.ll)<56&&
-    contains(siteFor(model.atlas,q.selection).ring.map(p=>delta(ll,p)),[0,0]))
-  if(seam)return select(seam.selection)
-  if(model.building){
-    const pos=streetPoint(ll)
-    if(pos)return offerStreet({pos})
-  }
-  return outside(ll,input.name,input.drag)
+  return chooseGeography(ll,input.name)
 }
 function handle(input){
   selectionAt(input).catch(e=>{fault('select',e);if(el('creatorMap').open)issue(e.message||'Try another point on the map.')})
@@ -2798,7 +2928,7 @@ async function downloadSelection(button,acknowledge){
     if(!present())return
     if(edit&&(!current.place.own||current.place.rev!==edit.rev))
       throw Error('This place changed. Get an update kit from its latest version.')
-    model.live=latest.places;model.notices=latest.notices
+    takeCatalog(latest)
     refreshIndex()
     const overlap=conflictOf(site,model.live,edit?.id)
     if(overlap)throw Error('This location now overlaps '+overlap.name+'. Choose another spot.')
@@ -2818,7 +2948,7 @@ async function downloadSelection(button,acknowledge){
       return
     }
     const deadline=when(result.until)
-    const scope=model.areaPlan?.directional?{mode:model.areaPlan.mode,levels:model.chosen.levels}:model.areaPlan?.mode==='street'?{mode:'street'}:null
+    const scope=site.units?{mode:'geographic'}:model.areaPlan?.directional?{mode:model.areaPlan.mode,levels:model.chosen.levels}:model.areaPlan?.mode==='street'?{mode:'street'}:null
     let version
     const zip=makeKit({site,atlas,core,snapshot,map,world,engine,deadline,name,original:model.room?.pkg||current?.pkg,
       edit,scope,onFormat:v=>{version=v}})
@@ -2956,7 +3086,7 @@ export function bindStudio(cancel,gameplay,plan,gameMarker,publicationView){
     track('map_exit')
     const done=model.returnView;model.returnView=null
     model.controller?.unmount()
-    unloadStreets()
+    unloadStreets();unloadGuides()
     model.spawn=false
     reset('browse')
     done?.()
@@ -3096,6 +3226,11 @@ export function afterStart(){
   }else if(active&&!active.draft&&params.get('saved')==='1')publishedInfo(active,true)
   else if(guestPreview()&&['fix','fault','overlap'].includes(params.get('trial')))trial(params.get('trial')).catch(e=>issue(e.message))
   else if(params.has('builder'))profileCard(params.get('builder')==='me'?null:params.get('builder')).catch(e=>issue(e.message))
+  else if(params.get('create')==='area'&&params.get('reserve')==='return')returnFromReservation(params)
+  else if(params.get('create')==='area'&&location.hash.startsWith('#at=')){
+    const point=exactCoordinates(location.hash.slice(4))
+    openStudio({mode:'area',point,ll:point,scale:1.6})
+  }
   else if(params.has('create'))openStudio({cityId:params.get('city'),mode:params.get('create'),door:params.get('door')?{slot:params.get('door')}:null})
   if(params.has('publish')||params.has('saved')){
     params.delete('publish');params.delete('saved');history.replaceState(null,'','/?'+params)
@@ -3225,7 +3360,7 @@ async function loadStudio(options={}){
   }).then(result=>{
     if(!same())return
     if(!Array.isArray(result?.places)||!Array.isArray(result.notices))throw Error('Missing shared catalog')
-    model.live=result.places;model.notices=result.notices
+    takeCatalog(result)
   })
   const [reg,cat,ctx]=await Promise.allSettled([registry,catalog,data,base])
   if(!same())return

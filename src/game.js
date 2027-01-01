@@ -177,7 +177,7 @@ async function start() {
     return mountStage({renderer,camera,outside,player,localLight})
   }
   const account=requested?null:bindCommunity(player)
-  const created=sharedMap(outside,player,identify,bindStreet,()=>vehicle.occupied?.place,navigationCheck,()=>vehicle.occupied)
+  const created=sharedMap(outside,player,identify,bindStreet,()=>vehicle.occupied?.place||player.basin?.place,navigationCheck,()=>vehicle.occupied)
   let creatorTarget=null,enteringPlace=false
   const dogWalker=outside.people.find(p=>p.studyBag&&p.head)
   const dog=dogWalker&&createDog(dogWalker,outside.scene)

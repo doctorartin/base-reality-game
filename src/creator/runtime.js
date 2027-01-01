@@ -1,3 +1,4 @@
+import {travelSite,neighbourRows,nextNeighbour} from './geo-travel.js'
 import {edgeDistance} from './contract.js'
 import {localPoint} from '../exterior.js'
 import {proximity} from '../malmo/proximity.js'
@@ -76,6 +77,10 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
     links.clear()
     for(const row of rows)if(row.regional)links.set(row.meta.id,row)
   }
+  // Standalone contributions can grow into a connected set without
+  // requiring the older city-batch format or a synthetic transfer point.
+  let approachRows=[],linked=false
+  const remoteArea=()=>primary?.site.kind==='area'&&!primary.place.batch&&!primary.asset?.regional&&!primary.area&&!primary.draft?.trial
   const regionalSession=()=>!primary||!!primary.asset?.regional||primary.site.kind!=='area'
   const invalidate=()=>{if(inflight)again=true;else nextRead=0}
   function refresh(conditional=false){
@@ -111,6 +116,13 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
       // An unpublished overlay never appears here. It wins locally over its own public revision.
       neighbours=listings.places.filter(p=>!obscures(p))
       for(const [id,m] of installed)m.street?.context?.(neighbours.filter(q=>q.id!==id))
+      if(remoteArea()){
+        approachRows=neighbourRows(primary,neighbours)
+        const seen=new Set(approachRows.map(row=>row.p.id))
+        retired=new Set([...installed].filter(([id,m])=>m!==primary.asset&&!seen.has(id)).map(([id])=>id))
+        sequence=listings.seq
+        return true
+      }
       if(primary?.site.kind==='area'&&!primary.asset?.regional)return
       const playable=neighbours.filter(p=>!p.legacy)
       const atlas=await pack('registry')
@@ -331,7 +343,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
   }
   function remove(m){
     m.detach?.();m.dispose();installed.delete(m.place.id)
-    if(m.place.batch&&!m.regional)dirty=true
+    if((m.place.batch||linked)&&!m.regional)dirty=true
   }
   function idle(run,timeout){
     if(globalThis.requestIdleCallback)requestIdleCallback(run,{timeout})
@@ -472,9 +484,57 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
       return
     }
   }
+  async function streamNeighbour(x,z){
+    if(waiting.size||!approachRows.length)return
+    const row=nextNeighbour(approachRows,installed,failed,x,z,performance.now())
+    if(!row)return
+    const {id,rev,ring}=row.p,old=installed.get(id)
+    const pinned=m=>m===primary.asset||m===occupied()||m===current||m===chamber||m.contains(player.x,player.z,-25)
+    if(old&&pinned(old))return
+    const victim=()=>{
+      const distance=m=>Math.hypot(m.cx-player.x,m.cz-player.z)-m.radius
+      return [...installed.values()].filter(m=>!pinned(m)&&distance(m)>Math.max(28,32-edgeDistance(row.ring,player.x,player.z)))
+        .sort((a,b)=>distance(b)-distance(a))[0]
+    }
+    if(!old&&installed.size>=5&&!victim())return
+    waiting.add(id)
+    let staged
+    try{
+      const res=await readBuild(id,false,true)
+      if(res.place.id!==id||res.place.rev!==rev||res.place.draft||res.place.batch||
+        JSON.stringify(ring)!==JSON.stringify(res.site.ring))throw Error('Map changed')
+      const candidate={...res,site:travelSite(primary.site,res.site)}
+      const task=prepareScene(candidate,true)
+      while(!staged){
+        await new Promise(resolve=>idle(resolve,30))
+        const until=performance.now()+3
+        do{
+          const it=task.next()
+          if(it.done){staged=it.value;break}
+        }while(performance.now()<until)
+      }
+      staged.group.visible=false
+      const drop=old||installed.size>=5&&victim()
+      if(!approachRows.includes(row)||installed.get(id)!==old||old&&pinned(old)||
+        !drop&&installed.size>=5||!clearArrival(staged,player,driving())||
+        nextNeighbour([row],installed,failed,player.x,player.z,performance.now())!==row)return
+      const ready=staged
+      staged=null
+      mount(candidate,true,ready)
+      if(drop){
+        if(drop===old){old.detach?.();old.dispose()}
+        else remove(drop)
+      }
+      linked=true
+      updateBounds()
+      ready.group.visible=true
+      fillCast()
+    }catch{failed.set(id,performance.now()+8000)}
+    finally{staged?.dispose();waiting.delete(id)}
+  }
   function updateBounds(){
     const assets=[...installed.values()]
-    bounds=cityBounds(assets)
+    bounds=cityBounds(assets,linked)
     dirty=false
     if(!primary?.area)for(const m of assets)m.street?.context?.(assets.filter(a=>a!==m).map(a=>a.site))
   }
@@ -486,15 +546,15 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
     if(inside)current=chamber
     else {
       const {x,z}=player
-      const city=!!primary?.place.batch&&!primary.asset?.regional
+      const remote=remoteArea(),city=!!primary?.place.batch&&!primary.asset?.regional||linked
       const refresh=age>(city&&primary?.area ? .18 : city ? .36 : .75)
       if(refresh){
         age=0
-        if(regionalSession()&&outside.malmo?.field&&!inflight&&performance.now()>=nextRead&&
+        if((remote||regionalSession()&&outside.malmo?.field)&&!inflight&&performance.now()>=nextRead&&
           !document.hidden&&globalThis.navigator?.onLine!==false)checkDirectory()
         for(const id of retired){
           const m=installed.get(id)
-          if(m===occupied())continue
+          if(m===occupied()||remote&&m?.contains(x,z,-18))continue
           if(m)remove(m)
           retired.delete(id)
         }
@@ -515,6 +575,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
         if(refresh&&m.group.visible&&m.street?.detail)m.street.detail(...m.here(x,z))
         if(m.contains(x,z,m.site.kind==='infill'?-1.8:0))current=m
       }
+      if(remote&&refresh)streamNeighbour(x,z)
       if(city){
         if(!current)current=Array.from(installed.values()).find(m=>m.contains(x,z,-.2))
         if(primary.area){
@@ -523,7 +584,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
             streamArea(current,x,z)
             fillCast()
           }else if(advanceScene)advanceScene(true)
-        }else if(refresh)streamCity(current,x,z)
+        }else if(refresh&&!remote)streamCity(current,x,z)
         const changed=dirty
         if(dirty)updateBounds()
         if(primary.area){

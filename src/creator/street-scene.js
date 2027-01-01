@@ -406,15 +406,19 @@ export function* renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surro
   const ground=pkg.street.ground||'lawn'
   const depth=quayDepth(site,pkg)
   let land=[[site.outline||quad((l+r)/2,(t+d)/2,r-l,d-t)]]
-  if(depth)for(const p of pkg.street.patches)if(p.surface==='water')
-    land=land.flatMap(poly=>clipContours(poly,p.ring,true))
+  if(depth)for(const p of pkg.street.patches)if(p.surface==='water'){
+    land=p.holes?p.holes.map(r=>[r]):land.flatMap(poly=>clipContours(poly,p.ring,true))
+  }
   for(const poly of land)b.surface(poly,remote?-.022:.002,ground==='lawn'?0xe0dcba:0xebe8e2,A[ground],ground==='lawn'?6.7:3.1)
   for(const [index,p] of (pkg.street.patches||[]).entries()){
     const wet=p.surface==='water',lawn=p.surface==='lawn'
     const level=wet&&depth?-depth:(remote?-.012:.0025)+index*.00005
-    b.surface([p.ring],level,wet?0x89b9bf:lawn?0xe0dcba:0xebe8e2,A[p.surface],lawn?6.7:3.1)
+    b.surface([p.ring,...(p.holes||[])],level,wet?0x89b9bf:lawn?0xe0dcba:0xebe8e2,A[p.surface],lawn?6.7:3.1)
     if(wet){
-      if(depth)quay(b,p.ring,depth,site)
+      if(depth){
+        if(p.holes)for(const ring of p.holes)quay(b,ring,depth,site)
+        else quay(b,p.ring,depth,site)
+      }
       blocks.push(waterBox(p,index))
     }
   }

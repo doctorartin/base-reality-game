@@ -67,14 +67,14 @@ export function* moorings(kind,ring,wet,dry){
   }
 }
 
-export function shoreTest(site,ring,blocks){
+export function shoreTest(site,ring,blocks,islets){
   const [l,t,r,b]=site.bounds
   const inside=(x,z,gap)=>x>l+gap&&x<r-gap&&z>t+gap&&z<b-gap&&
     (!site.outline||edgeDistance(site.outline,x,z)>=gap)
-  const dry=(x,z,gap)=>inside(x,z,gap)&&edgeDistance(ring,x,z)<=-gap&&
+  const dry=(x,z,gap)=>inside(x,z,gap)&&(edgeDistance(ring,x,z)<=-gap||!!islets?.some(r=>edgeDistance(r,x,z)>=gap))&&
     !(site.reserve||[]).some(([a,b,c,d])=>x>a-gap&&x<c+gap&&z>b-gap&&z<d+gap)&&
     !blocks.some(o=>touches(o,x,z,gap))
-  const wet=(x,z,gap)=>inside(x,z,gap)&&edgeDistance(ring,x,z)>=gap
+  const wet=(x,z,gap)=>inside(x,z,gap)&&edgeDistance(ring,x,z)>=gap&&!islets?.some(r=>edgeDistance(r,x,z)>-gap)
   return {wet,dry}
 }
 
@@ -85,9 +85,9 @@ export function coastalBerth(pkg,site,vehicle,blocks=[]){
   if(!watercraft(kind)||!Number.isFinite(x+z+turn))return null
   for(const [index,p] of (pkg.street?.patches||[]).entries()){
     if(p.surface!=='water')continue
-    const {wet,dry}=shoreTest(site,p.ring,blocks)
+    const {wet,dry}=shoreTest(site,p.ring,blocks,p.holes)
     if(!launchable(kind,x,z,turn*PI/180,wet))continue
-    const landing=alongside(p.ring,x,z,dry)
+    const landing=alongside(p.holes?.[0]||p.ring,x,z,dry)
     if(landing)return {...landing,index}
   }
   return null
@@ -112,8 +112,8 @@ export function automaticBerth(pkg,site,rows=[],blocks=[],arrival=site.spawn,eli
   let probes=0
   for(const [index,p] of patches.entries()){
     if(p.surface!=='water')continue
-    const {wet,dry}=shoreTest(site,p.ring,obstacles),kind='jetski'
-    for(const q of moorings(kind,p.ring,wet,dry)){
+    const {wet,dry}=shoreTest(site,p.ring,obstacles,p.holes),kind='jetski'
+    for(const q of moorings(kind,p.holes?.[0]||p.ring,wet,dry)){
       const access={...q.landing,index}
       if(!eligible(access))continue
       // An island or enclosed basin may have a perfectly dry but unreachable

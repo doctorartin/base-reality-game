@@ -125,7 +125,7 @@ export async function api(request,env,{owner,areas,stock,cover,atlas}){
      const pkg=id===post?await readReach(bytes):await readDistrict(spec,bytes)
      if(!pkg.art)throw Error('Missing art')
    }catch{return bad('Package validation failed. Export with the latest kit.')}
-   const guard=await legacyGuard(q,rows,areas,id,atlas?.examples)
+   let guard=await legacyGuard(q,rows,areas,id,atlas?.examples,atlas,now)
    if(guard.conflict)return bad('This area overlaps a shared place.',409)
    const file='projects/'+crypto.randomUUID()+'.zip'
    await env.BUCKET.put(file,bytes)
@@ -133,12 +133,31 @@ export async function api(request,env,{owner,areas,stock,cover,atlas}){
    // Repeat the quota check inside the claim. Several requests may have
    // passed the cheaper preflight while validating and writing their ZIPs.
    try{
-     result=await q("INSERT INTO places SELECT ?,?,?,?,?,'unverified',? WHERE (SELECT count(*) FROM creator_versions)=? AND (?=1 OR (SELECT COUNT(*) FROM places WHERE uid=? AND created>?)<5) ON CONFLICT(id) DO UPDATE SET label=excluded.label,uid=excluded.uid,file=excluded.file,size=excluded.size,created=excluded.created,status='unverified' WHERE places.status='removed'",id,spec?.label||'Neptunigatan',uid,file,bytes.length,now,guard.count,Number(admin),uid,now-86400000).run()
+     // A different legacy upload can advance the shared map revision,
+     // even though its immutable historic slot is independent. Recheck
+     // the current reservations and published map against the SAME bytes.
+     // A competing winner at this slot or a full quota is definitive.
+     for(let attempt=0;attempt<6;attempt++){
+       result=await q("INSERT INTO places SELECT ?,?,?,?,?,'unverified',? WHERE (SELECT COALESCE(MAX(seq),0) FROM map_revision)=? AND (?=1 OR (SELECT COUNT(*) FROM places WHERE uid=? AND created>?)<5) ON CONFLICT(id) DO UPDATE SET label=excluded.label,uid=excluded.uid,file=excluded.file,size=excluded.size,created=excluded.created,status='unverified' WHERE places.status='removed'",id,spec?.label||'Neptunigatan',uid,file,bytes.length,now,guard.seq,Number(admin),uid,now-86400000).run()
+       if(result.meta.changes)break
+       if(await q("SELECT id FROM places WHERE id=? AND status!='removed'",id).first()){
+         await env.BUCKET.delete(file)
+         return bad('Another player just built this area.',409)
+       }
+       if((await q('SELECT COALESCE(MAX(seq),0) seq FROM map_revision').first()).seq===guard.seq)break
+       if(attempt===5){
+         await env.BUCKET.delete(file)
+         return bad('The map changed. Check this location and try again.',409)
+       }
+       guard=await legacyGuard(q,rows,areas,id,atlas?.examples,atlas,now)
+       if(guard.conflict){
+         await env.BUCKET.delete(file)
+         return bad('This area overlaps a shared place.',409)
+       }
+     }
    }catch(e){await env.BUCKET.delete(file);throw e}
    if(!result.meta.changes){
      await env.BUCKET.delete(file)
-     if((await q('SELECT count(*) n FROM creator_versions').first()).n!==guard.count)return bad('The map changed. Check this location and try again.',409)
-     if(await q("SELECT id FROM places WHERE id=? AND status!='removed'",id).first())return bad('Another player just built this area.',409)
      return bad('Daily submission limit reached.',429)
    }
    await env.DB.batch([reward('build:'+id,100),event('submitted',id)])

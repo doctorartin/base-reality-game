@@ -218,6 +218,19 @@ export function continuation(j){
   const x=j.x-8*j.dx/j.dz
   return [x,-8]
 }
+// An entirely wet geographic unit has no bank for the mandatory dry
+// arrival. Keep the existing water, berth and dry-walk proofs. The one
+// permitted inset is a small, explicitly approximate floating landing.
+// It cannot change the site outline or give control over a neighbour.
+export function openWaterPatch(site){
+  if(!['water','river'].includes(site.units?.terrain)||site.units.version!=='ug1'||!site.outline)return
+  const [x,z]=site.spawn
+  const d=edgeDistance(site.outline,x,z)
+  const [a,b]=[[7.2,4.8],[5.3,3.8],[3.25,3]].find(([u,v])=>d>Math.hypot(u,v)+.6)||[]
+  if(!a)return
+  const landing=[[x-a,z-b],[x-a,z+b],[x+a,z+b],[x+a,z-b]]
+  return {surface:'water',ring:site.outline,holes:[landing]}
+}
 export function waterBox(p,index){
   return {...houseBox(p,index),id:'water '+(index+1),h:.02}
 }
@@ -351,7 +364,13 @@ export function paintFootprint(map,w,h,l,t,step,a,e,inset=false){
 function walk(site,blockers,active,scan,trial,inspectEdge){
   let [l,t,r,b]=site.bounds
   const step=r-l<10?.17:.32
-  if(site.outline&&r-l>120){
+  const landing=site.units&&blockers.find(a=>a.id?.startsWith('water ')&&a.holes)?.holes[0]
+  if(landing){
+    // Only the interior landing is dry. Keep the normal sample spacing,
+    // start, collision radius, flood, connected contacts and area ratio.
+    const {x,z,w,d}=houseBox({ring:landing},0)
+    l=x-w/2-2;t=z-d/2-2;r=x+w/2+2;b=z+d/2+2
+  }else if(site.outline&&r-l>120){
     // Crop the work buffer only. The sample grid stays anchored to the
     // original frame and has a full blocked border on each cropped side.
     const {x,z,w,d}=houseBox({ring:site.outline},0)
@@ -370,7 +389,7 @@ function walk(site,blockers,active,scan,trial,inspectEdge){
   const key=trial&&JSON.stringify([l,t,r,b,step,x,z,scan,blockers.map(q=>[q.x,q.z,q.w,q.d,q.ring,q.holes])])
   const {map,count}=trial&&trial.key===key?trial:flood()
   function flood(){
-    const map=site.outline?outlineMask(site,w,h,l,t,step).slice():new Uint8Array(w*h),queue=new Int32Array(w*h)
+    const map=site.outline?outlineMask(landing?{outline:landing}:site,w,h,l,t,step).slice():new Uint8Array(w*h),queue=new Int32Array(w*h)
     const paint=(x,z,u,v)=>{
       const end=Math.min(w,Math.floor((u-l)/step)+1),start=Math.max(0,Math.ceil((x-l)/step))
       for(let j=Math.max(0,Math.ceil((z-t)/step));j<=Math.min(h-1,Math.floor((v-t)/step));j++)
@@ -418,7 +437,7 @@ function walk(site,blockers,active,scan,trial,inspectEdge){
   }
   for(const j of site.joins)check(near(j.x+j.dx*.82/Math.abs(j.dz),-.82,.4),'No path to '+j.id+' at the city edge. Open the full approach.')
   if(site.entry)for(const [x,z] of [[0,2.22],[-1.33,-.1],[1.33,-.47]])check(near(x,z,.4),'Leave a clear route to the door, stairs and lift.')
-  check(count*step*step>(site.outline?areaOf(site.outline):(r-l)*(b-t))*.18,'Too little connected walking space. Open the main route.')
+  check(count*step*step>(landing?areaOf(landing):site.outline?areaOf(site.outline):(r-l)*(b-t))*.18,'Too little connected walking space. Open the main route.')
   // A city transition must be in the actual connected walking component.
   // Expose only this short-lived point query, never the mask itself.
   if(inspectEdge)inspectEdge(([x,z])=>near(x,z,1.05)&&!blockers.some(a=>on(a,x,z,.71)))
@@ -1153,12 +1172,23 @@ function checkStreet(def,site,box,modern,entries,v3){
     check(Array.isArray(def.patches)&&def.patches.length<=24,'Use at most 24 ground patches.')
     for(const [index,patch] of def.patches.entries()){
       const n='street.patches['+index+']'
-      spec(patch,['ring','surface'],[],n)
+      const inset=!!(site.units&&v3&&own(patch,'holes'))
+      spec(patch,['ring','surface'],inset?['holes']:[],n)
       const {ring,surface}=patch
       check(surfaces.includes(surface)||surface==='water',n+' needs an installed ground surface or water.')
-      check(Array.isArray(ring)&&num(ring.length,3,24)&&ring.every(p=>point(p,0)&&(!extension||p[1]<=-8.45)),n+' needs 3–24 points clear of any seam.')
-      check(fits(site,ring,0),n+' crosses the selected block.')
-      dimensions(ring,n,true)
+      if(inset){
+        // No arbitrary holes or user-selected bypass of the ordinary patch
+        // validator. This ring must equal the entire canonical geographic
+        // outline, already validated on import and recomputed at publish.
+        const required=openWaterPatch(site)
+        check(required&&surface==='water'&&!def.lanes.length&&!def.houses.length&&def.patches.length===1&&
+          JSON.stringify(required.ring)===JSON.stringify(ring)&&JSON.stringify(required.holes)===JSON.stringify(patch.holes),
+          'Restore the original open-water outline and dry landing from the kit. Do not pave a route through water.')
+      }else{
+        check(Array.isArray(ring)&&num(ring.length,3,24)&&ring.every(p=>point(p,0)&&(!extension||p[1]<=-8.45)),n+' needs 3–24 points clear of any seam.')
+        check(fits(site,ring,0),n+' crosses the selected block.')
+        dimensions(ring,n,true)
+      }
       const a=waterBox(patch,index)
       check(!box.some(other=>conflict(a,other,0)),n+' covers water.')
       if(surface==='water'){
@@ -1166,7 +1196,7 @@ function checkStreet(def,site,box,modern,entries,v3){
           !def.lanes.some(q=>conflict(a,laneBox(q),.25)),n+' water covers the arrival, a reserve or a lane.')
         box.push(a)
       }
-      parts++;triangles+=ring.length-2
+      parts++;triangles+=ring.length-2+(inset?8:0)
     }
   }
   const names=new Set(),projected=[]

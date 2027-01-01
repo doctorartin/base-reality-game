@@ -13,6 +13,7 @@ docs/creator-occupancy.md
 docs/interiors.md
 docs/push8b-mobility.md
 docs/push8b.md
+docs/universal-selection.md
 drizzle/0000_junction.sql
 drizzle/0001_share_loop.sql
 drizzle/0002_creator.sql
@@ -24,6 +25,7 @@ drizzle/0008_replays.sql
 drizzle/0009_replay_guard.sql
 drizzle/0010_builder_evidence.sql
 drizzle/0012_guest_areas.sql
+drizzle/0013_geographic.sql
 drizzle/meta/_journal.json
 package-lock.json
 package.json
@@ -78,6 +80,7 @@ src/control.js
 src/controls.js
 src/creator/area-controls.js
 src/creator/area-owner.js
+src/creator/area-return.js
 src/creator/assistants.json
 src/creator/block-geometry.js
 src/creator/blocks.js
@@ -113,6 +116,17 @@ src/creator/examples.js
 src/creator/extract.js
 src/creator/frontage.js
 src/creator/furniture.js
+src/creator/geo-context.js
+src/creator/geo-cut.js
+src/creator/geo-data.js
+src/creator/geo-labels.js
+src/creator/geo-patch.js
+src/creator/geo-plan.js
+src/creator/geo-ring.js
+src/creator/geo-terrain.js
+src/creator/geo-travel.js
+src/creator/geographic-features.gz
+src/creator/geographic-guides.gz
 src/creator/helsinki.js
 src/creator/horizon.js
 src/creator/house.js
@@ -619,6 +633,14 @@ tools/creator/env.mjs
 tools/creator/evidence-report.mjs
 tools/creator/fixtures.mjs
 tools/creator/form-test.mjs
+tools/creator/geographic-browser.py
+tools/creator/geographic-cases.json
+tools/creator/geographic-coverage.mjs
+tools/creator/geographic-coverage.py
+tools/creator/geographic-drive.js
+tools/creator/geographic-features.mjs
+tools/creator/geographic-guides.py
+tools/creator/geographic-upgrade.py
 tools/creator/helsinki.py
 tools/creator/inspect-draft.py
 tools/creator/interim-browser.py
@@ -632,6 +654,7 @@ tools/creator/portable.mjs
 tools/creator/publication-test.mjs
 tools/creator/region-browser.py
 tools/creator/region-selection-test.mjs
+tools/creator/regional-probe.js
 tools/creator/saves-test.py
 tools/creator/street-perf.py
 tools/creator/street-quality-test.mjs
@@ -641,6 +664,9 @@ tools/creator/test-blocks.mjs
 tools/creator/test-checks.mjs
 tools/creator/test-cities.mjs
 tools/creator/test-evidence.mjs
+tools/creator/test-geographic-surveys.mjs
+tools/creator/test-geographic-terrain.mjs
+tools/creator/test-geographic.mjs
 tools/creator/test-kit.mjs
 tools/creator/test-map.mjs
 tools/creator/test-preview.mjs
@@ -797,7 +823,9 @@ worker/build-checks.js
 worker/cities.js
 worker/covers.js
 worker/creator.js
+worker/geography.js
 worker/guest-areas.js
+worker/guides.js
 worker/index.js
 worker/insights.js
 worker/play.js
@@ -807,3 +835,4 @@ worker/replays.js
 worker/scene.js
 worker/share-report.js
 worker/studio.js
+worker/survey.js

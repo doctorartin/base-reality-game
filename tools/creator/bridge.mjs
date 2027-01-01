@@ -5,6 +5,9 @@ import {setup} from './env.mjs'
 import {api} from '../../worker/api.js'
 import worker from '../../dist/server/index.js'
 console.info=console.log=console.error
+// Hosted map sources are independent fixtures. Never make external
+// requests from the compiled Worker while running browser regressions.
+globalThis.fetch=async()=>{throw Error('No external network during isolated tests')}
 const {env,state,req:fixtureRequest}=setup()
 for await(const line of createInterface({input:process.stdin})){
   try{

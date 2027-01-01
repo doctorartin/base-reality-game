@@ -6,6 +6,7 @@ import {edgeDistance} from '../stockholm/streets.js'
 import {advance} from '../motion.js'
 import {boxContact,contact} from '../impact.js'
 import {afloat,automaticBerth,berthHint,coastalBerth,moorings,shoreTest,watercraft} from './coast.js'
+import {waterNetwork,sameWater} from '../creator/geo-travel.js'
 import {boardingSteps} from './garage.js'
 
 const {cos,sin,abs,min,max,PI,hypot,atan2}=Math
@@ -125,12 +126,12 @@ export function marina(outside,p,notify){
   const fixedSteps=new Map()
   function clear(m,x,z,a){
     if(!afloat(m.kind,x,z,a,m.basin.wet))return false
-    return !boats.some(b=>b!==m&&b.basin===m.basin&&dist(b,{x,z})<6&&boxContact(m,x,z,a,b.wall))
+    return !boats.some(b=>b!==m&&sameWater(b.basin,m.basin)&&dist(b,{x,z})<6&&boxContact(m,x,z,a,b.wall))
   }
   // Only for a rejected high-speed step. Probe the failed hull disc to
   // estimate the bank normal. A play limit never counts as a solid bank.
   function strike(m,x,z,a){
-    for(const b of boats)if(b!==m&&b.basin===m.basin&&hypot(b.x-x,b.z-z)<6){
+    for(const b of boats)if(b!==m&&sameWater(b.basin,m.basin)&&hypot(b.x-x,b.z-z)<6){
       const q=boxContact(m,x,z,a,b.wall)
       if(q)return {q,other:b}
     }
@@ -219,6 +220,7 @@ export function marina(outside,p,notify){
     }
   }
 
+  const addWater=waterNetwork()
   function creator(asset,install,rows){
     const {pkg,site,world,here,blocks}=asset
     const patches=pkg.street?.patches||[]
@@ -248,7 +250,7 @@ export function marina(outside,p,notify){
       if(!d)continue
       const {index}=d
       if(!waters.has(index)){
-        const {wet,dry}=shoreTest(site,patches[index].ring,blocks)
+        const {wet,dry}=shoreTest(site,patches[index].ring,blocks,patches[index].holes)
         waters.set(index,{y:asset.street?.depth?-asset.street.depth:(site.kind==='area'?-.012:.0025)+index*.00005,place:asset,
           wet:(x,z,r)=>wet(...here(x,z),r),dry:(x,z,r)=>dry(...here(x,z),r)})
       }
@@ -259,20 +261,27 @@ export function marina(outside,p,notify){
       if(install(q.kind,{id:q.id,x,z,angle:asset.angle+q.turn*PI/180,basin:waters.get(index),landing,place:asset}))count++
     }
     asset.berthHint=count?null:berthHint
+    const patch=patches[0]
+    if(!site.units||!patch?.holes)return
+    if(!waters.has(0)){
+      const {wet,dry}=shoreTest(site,patch.ring,blocks,patch.holes)
+      waters.set(0,{y:-asset.street.depth,place:asset,wet:(x,z,r)=>wet(...here(x,z),r),dry:(x,z,r)=>dry(...here(x,z),r)})
+    }
+    return addWater(asset,waters.get(0),patch)
   }
 
   function wetPath(b,x,z,u,v,ignore=null){
     const n=Math.ceil(hypot(x-u,z-v)/.24)
     for(let i=1;i<=n;i++){
       const X=interpolate(x,u,i/n),Z=interpolate(z,v,i/n)
-      if(!b.wet(X,Z,.16)||boats.some(o=>o.basin===b&&o!==ignore&&hiddenByHull(o,X,Z,.16)))return false
+      if(!b.wet(X,Z,.16)||boats.some(o=>sameWater(o.basin,b)&&o!==ignore&&hiddenByHull(o,X,Z,.16)))return false
     }
     return true
   }
   function nearest(q,limit=Infinity,basin=q.basin){
     let best
     for(const d of docks){
-      if(basin&&basin!==d.basin)continue
+      if(basin&&!sameWater(basin,d.basin))continue
       const r=hypot(q.x-d.edgeX,q.z-d.edgeZ)
       if(r>=limit)continue
       if(!basin&&dist(q,d)>1.49)continue
@@ -293,17 +302,17 @@ export function marina(outside,p,notify){
   }
   function canBoard(m){
     if(m.wrecked||p.dive||p.climb)return false
-    if(p.swimming)return p.basin===m.basin&&hiddenByHull(m,p.x,p.z,1.51)&&
+    if(p.swimming)return sameWater(p.basin,m.basin)&&hiddenByHull(m,p.x,p.z,1.51)&&
       wetPath(m.basin,p.x,p.z,m.x,m.z,m)
     const d=atDock()
-    return !!d&&d.basin===m.basin&&docking(m,d)
+    return !!d&&sameWater(d.basin,m.basin)&&docking(m,d)
   }
   function docking(m,d){
     return hypot(m.x-d.edgeX,m.z-d.edgeZ)<3.15&&valid(d)&&
       wetPath(m.basin,m.x,m.z,d.edgeX-.42*d.nx,d.edgeZ-.42*d.nz,m)
   }
   function swimFree(b,x,z){
-    return b.wet(x,z,.37)&&!boats.some(o=>o.basin===b&&hiddenByHull(o,x,z,.27))
+    return b.wet(x,z,.37)&&!boats.some(o=>sameWater(o.basin,b)&&hiddenByHull(o,x,z,.27))
   }
   function egress(m){
     const d=nearest(m,3.15)

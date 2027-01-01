@@ -1816,3 +1816,14 @@ body:has(#touchGuides .stick.shown) #speed:not([hidden])~#actions{bottom:calc(va
 #buildBody label.publication-rights{display:flex;align-items:center;gap:12px;padding:8px 0;min-height:44px;font-weight:650;cursor:pointer}
 #buildBody .publication-rights input{width:22px;height:22px;flex:none;margin:0;padding:0;accent-color:#005448}
 #buildCommands a.text-link{display:block;text-align:center;padding:11px 6px}
+
+/* Geographic area · the existing horizontal Kit → AI → Preview sheet. */
+#mapSheet .geographic-info{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 12px;font-size:13px;font-weight:590;line-height:1.32;margin:2px 0 7px;color:#4b6a61}
+#mapSheet .geographic-join{font-weight:710;color:#005947}
+#mapSheet .geographic-limit{font-size:12px}
+#mapSheet .area-heading:has(#changeStreet) h2{overflow-wrap:anywhere;line-height:1.12}
+#mapSheet:has(.geographic-info) .kit-options summary{font-variant-numeric:tabular-nums}
+@media (max-height:680px){
+ #mapSheet .geographic-info{font-size:12px;gap:2px 9px;margin:0 0 4px}
+ #mapSheet .geographic-limit{font-size:11.5px}
+}

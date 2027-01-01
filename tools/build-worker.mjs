@@ -90,6 +90,7 @@ const atlas=Object.fromEntries(['registry','context'].map(k=>[k,file('src/creato
 atlas.cityIndex=file('src/creator/cities.gz').toString('base64')
 // Reference-only, loaded on Build here. Use the same bytes in source.zip.
 atlas.streetOffers=file('src/malmo/street-offers.gz').toString('base64')
+atlas.geography=file('src/creator/geographic-guides.gz').toString('base64')
 if(preview){
   const {previewPlaces,streetStudy}=await import('./creator/fixtures.mjs')
   atlas.examples=previewPlaces()
@@ -253,7 +254,7 @@ if(preview&&process.env.BR_KEEP_TRIALS==='1'||driveLab){
   const path='dist/drizzle/meta/_journal.json'
   const journal=JSON.parse(file(path))
   journal.entries.splice(4,0,{idx:4,version:'6',when:1798333200001,tag:'0004_drive_trials',breakpoints:true})
-  if(pilot){
+  if(pilot||process.env.BR_KEEP_PILOT_MIGRATION==='1'){
     journal.entries.splice(11,0,{idx:11,version:'6',when:1798711200000,tag:'0011_pilot_frames',breakpoints:true})
     cpSync('tools/drive-lab/0011_pilot_frames.sql','dist/drizzle/0011_pilot_frames.sql')
   }

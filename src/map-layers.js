@@ -276,7 +276,7 @@ export function renderAtlas(c, v, { regions, places, samples, scene, footprint, 
   c.restore()
 }
 
-export function regionalLayer(c,v,scene,fallback=false){
+export function regionalLayer(c,v,scene,fallback=false,underlay){
   const {w,h,metres:m}=v,span=v.scale*w
   const local = (p) => v.scene(p)
   const coverage = extent(malmoExtent).map(local)
@@ -287,6 +287,7 @@ export function regionalLayer(c,v,scene,fallback=false){
     c.fillRect(0, 0, w, h)
     for (const p of scene.land) path(c, p.map(local), fallback?'#f0ede7':'#e2ebdd')
     for (const p of scene.canals) path(c, p.map(local), sea, 27 / m)
+    underlay?.(c,v)
     let labels
     if (m < 24 || fallback) {
       const [x, z] = toScene(v.center)

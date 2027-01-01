@@ -37,7 +37,7 @@ export function regionAt(ll,source=scene){
   return x>=l&&x<=r&&z>=t&&z<=b?source:null
 }
 export const roundMetric=n=>Math.round(n*1000)/1000
-export function clipped(a,b,[l,t,r,v]){
+export function clipped(a,b,[l,t,r,v],precise=false){
   let lo=0,hi=1
   const dx=b[0]-a[0],dz=b[1]-a[1]
   for(const [p,q] of [[-dx,a[0]-l],[dx,r-a[0]],[-dz,a[1]-t],[dz,v-a[1]]]){
@@ -46,7 +46,10 @@ export function clipped(a,b,[l,t,r,v]){
     else lo=Math.max(lo,q/p)
     if(hi<=lo)return null
   }
-  return [lo,hi].map(s=>[a[0]+dx*s,a[1]+dz*s].map(roundMetric))
+  return [lo,hi].map(s=>{
+    const point=[a[0]+dx*s,a[1]+dz*s]
+    return precise?point:point.map(roundMetric)
+  })
 }
 // The order of an OSM layer, file or tile is unrelated to the pin. An
 // earlier 1,200-row slice could discard the street being built. Keep
@@ -81,7 +84,7 @@ export function focusSurvey(site,vectors,limit=1500){
   return {vectors:keep.map(q=>q.row),scope:{before:vectors.length,retained:keep.length,
     outsideOmitted:omitted,method:'Keep the full selection first. Only distant context is thinned by distance, extent, water and height hints.'}}
 }
-export function regionalReference(site,source=scene,radius=site.selection.size/2+68){
+export function regionalReference(site,source=scene,radius=site.selection.size/2+68,terrain){
   if(site.kind!=='area'||!regionAt(site.mark,source))return null
   const [x,z]=localPoint(site.mark)
   const list=source.nearby(x,z,radius*1.46+10),vectors=[],bounds=[-radius,-radius,radius,radius]
@@ -93,9 +96,10 @@ export function regionalReference(site,source=scene,radius=site.selection.size/2
     // Keep both ends of long through segments even when all original nodes
     // lie outside the site. Never snap the pin or replace it with a centroid.
     vectors.push({geometry:road?'street centreline':'building outline',
-      ...(road?{way:o[0],width:o[2],name:o[1]}:{}),
+      ...(road?{way:o[0],width:o[2],name:o[1],...(terrain?.allowed?{atGrade:terrain.allowed.has(o)}:{})}:{}),
       lonLat:lonLat.map(p=>p.map(n=>+n.toFixed(8))),points})
   }
+  if(terrain?.vectors.length)vectors.push(...terrain.vectors)
   const shore=[]
   if(radius>=400&&source.land?.length){
     const clip=rectLoop(bounds),convert=p=>local(site.geo,geographic(p)).map(roundMetric)
@@ -112,8 +116,8 @@ export function regionalReference(site,source=scene,radius=site.selection.size/2
   }
   // Order independent of bucket traversal in the local and exported indexes.
   vectors.sort((a,b)=>(b.width||0)-(a.width||0)||a.way-b.way||a.points[0][1]-b.points[0][1]||a.points[0][0]-b.points[0][0])
-  if(!vectors.length)return null
-  return {lookup:'regional',...(radius>=400&&source.land?.length?{shore}:{}),frame:'lonLat = WGS84 longitude, latitude. points = same geometry in site metres [east, south]. Widths are class estimates. Context beyond site.bounds is reference only.',
+  if(!vectors.length&&!(terrain&&source.land?.length))return null
+  return {lookup:'regional',...(terrain?.vectors.length?{surveyTiles:terrain.tiles,terrainCredit:'OpenFreeMap · © OpenMapTiles (CC BY 4.0) · © OpenStreetMap contributors (ODbL 1.0)'}:{}),...(radius>=400&&source.land?.length?{shore}:{}),frame:'lonLat = WGS84 longitude, latitude. points = same geometry in site metres [east, south]. Widths are class estimates. Context beyond site.bounds is reference only.',
     source:'Malmö regional snapshot · © OpenStreetMap contributors (ODbL 1.0). Roads 2026-10-20. Simplified building outlines, survey dates unknown.',
     sources:['https://github.com/Mulmen65/vagvis/blob/2ddd4fbf1f0c57f374a4fac67f96b7330e9ec825/kallkod/underlag/osm/vagnat_1280_malmo.json',
       'https://github.com/FredAspBA/uteservering-sol/blob/89d81021a8c788f1d7a8b4406f2c1de9f4d67875/data/buildings.geojson'],
@@ -138,7 +142,7 @@ export function regionalMatches(term){
 }
 export function exactCoordinates(term){
   const q=term.trim().match(/^(-?\d{1,2}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)$/)
-  if(q&&Math.abs(+q[1])<=85.05&&Math.abs(+q[2])<=180)return [+q[2],+q[1]]
+  if(q&&Math.abs(+q[1])<=90&&Math.abs(+q[2])<=180)return [+q[2],+q[1]]
 }
 
 

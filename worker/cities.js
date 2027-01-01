@@ -1,3 +1,5 @@
+import {activeAreas,sequence,centreMask} from './geography.js'
+import {intersectsPlace} from '../src/creator/site.js'
 import {regionalFootprint} from '../src/malmo/coverage.js'
 import {publicationError} from './guest-areas.js'
 import {cityIndex} from '../src/creator/city-index.js'
@@ -116,10 +118,14 @@ async function claim(ctx,action,index){
   // An ordinary reserve is never a renewal. One conditional write covers both
   // a brand new city and taking over an expired claim.
   const expires=now+term
+  const seq=await sequence(q)
+  const contour=centreMask(index.get(city))
+  if((await activeAreas(ctx)).some(h=>h.city!==city&&intersectsPlace(h,contour)))
+    return bad('An area here is reserved. Choose another spot.',409)
   const r=await q(`INSERT INTO city_reservations(city,uid,expires)
-    SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM city_builds WHERE city=? AND scale='centre')
+    SELECT ?,?,? WHERE (SELECT COALESCE(MAX(seq),0) FROM map_revision)=? AND NOT EXISTS(SELECT 1 FROM city_builds WHERE city=? AND scale='centre')
     ON CONFLICT(city) DO UPDATE SET uid=excluded.uid,expires=excluded.expires,plan='',progress='[]'
-      WHERE city_reservations.expires<=?`,city,uid,expires,city,now).run()
+      WHERE city_reservations.expires<=?`,city,uid,expires,seq,city,now).run()
   return r.meta.changes?json({city,expires}):bad('Someone has already built or reserved this centre. You can still build a district or block.',409)
 }
 async function renew({q,uid,digest},checked){
@@ -161,7 +167,10 @@ async function publish(ctx,checked){
   }
   const {seq}=await q('SELECT COALESCE(MAX(seq),0) seq FROM map_revision').first()
   const current=await snapshots()
+  const holds=(await activeAreas(ctx)).filter(h=>!(h.centre&&h.city===city&&h.own&&scale==='centre'))
   for(const {site} of chunks){
+    if(site.units)return bad('Use one geographic package for this selection.')
+    if(holds.some(h=>intersectsPlace(h,site)))return bad('This area is reserved. Your draft is safe.',409)
     const conflict=occupied(site,current)
     if(conflict)return bad('Already built · '+conflict.name+'. Rebase the plan to preserve this place.',409)
   }

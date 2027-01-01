@@ -37,6 +37,7 @@ export function setup({asyncRun=false}={}){
   }}
   const owner=createHash('sha256').update('curator@fixture.invalid').digest('hex')
   const assets=Object.fromEntries(['registry','context'].map(key=>[key,file('src/creator/'+key+'.gz').toString('base64')]))
+  assets.geography=file('src/creator/geographic-guides.gz').toString('base64')
   const atlas=JSON.parse(gunzipSync(Buffer.from(assets.registry,'base64')))
   const state={atlas:assets,owner,areas:{}}
   const origin='https://playtest.invalid'

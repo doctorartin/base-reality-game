@@ -1,15 +1,15 @@
-# Base Reality V64
+# Base Reality V66
 
 [Play Base Reality](https://playbasereality.com/) · [Production source ZIP](https://playbasereality.com/source.zip) · [Release record](PUBLIC-RELEASE.json) · [Contribute](CONTRIBUTING.md)
 
-Released 31 December 2026. This is the reviewed source snapshot of the public game. The V64 release number comes from the hosting service. The package version in `package.json` has a different purpose.
+Released 1 January 2027. This is the reviewed source snapshot of the public game. The V66 release number comes from the hosting service. The package version in `package.json` has a different purpose.
 
 | Record | Value |
 | --- | --- |
-| Deployed source commit | `c8447130e050c43c95afb2398b659b02491428eb` |
-| V64 source ZIP SHA-256 | `58070cfbc3804503a13700541e1fc23e2836dbf48943c8cefe27b4196cc94cc3` |
-| Unpacked source | 809 files under `malmo-junction/` |
-| Production game.js SHA-256 | `9f8544f3adfbdfaefa1513b9188d1caa8e2e517d7d8cbbea059bbb4dbc6edf84` |
+| Deployed source commit | `685fdcb6cc9d562023833457bc5c4e41f2e92ad6` |
+| V66 source ZIP SHA-256 | `77418e0970f61151cd4c8a81ae257b13db8d72ffcaa2a5418038a82d3a7355ae` |
+| Unpacked source | 838 files under `malmo-junction/` |
+| Production game.js SHA-256 | `c77382d39c80f0b8d2b6913a4ae5934d499fe7607978ebf4233502b6cede5696` |
 
 ## Changes since the V42 snapshot
 
@@ -32,10 +32,11 @@ Released 31 December 2026. This is the reviewed source snapshot of the public ga
 - **V61** separates Play and Build, saves kits and draft revisions in this browser, checks the package location before preview and keeps a connected area playable from one private map. Builder checks distinguish a cancelled upload, a rejected file and a playable preview. Consented owner rehearsals stay separate from campaign metrics.
 - **V62** connects Malmö streets to Emporia and Övägen. Unbuilt areas have simpler scenery and a contextual **Build here** action. New regional kits include a map and neighbouring road connections. Drafts group revisions by area and let builders return to the exact selection. Shared building checks and preview streaming also apply to contributed areas. Coverage and tested routes are local to Malmö.
 - **V64** streams eligible local previews and new published areas on the same Malmö streets. A live distance and direction on the minimap lead to the closest built boundary. The full map shows the place and the player. Publication supports a browser-owned anonymous contribution or a credited account. A compact street can qualify with one complete neighbouring building. Embedded browsers can hand the same selection to another browser for a download. The AI step, small screen controls and nearby landing choices are easier to use.
+- **V66** starts every new selection from the geographic unit under the chosen point. The same boundaries serve city labels, map taps, Build here and yellow edge markers. Neighbours expand and shrink in whole steps up to a planning estimate of about ten hours. Published edges and active reservations take precedence. Existing kits and private drafts remain supported. See [Geographic selection](docs/universal-selection.md) for map sources and limits.
 
 ## What matches the release
 
-The game, assets, build inputs, server code, package contracts, migrations and tests match the V64 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
+The game, assets, build inputs, server code, package contracts, migrations and tests match the V66 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
 
 For a clean comparison, open the repository at the desired commit, run the [local checks](CONTRIBUTING.md#local-checks) and compare the compiled client with the hash above. The worker can differ because it embeds the source download and local builds have no production account bindings or hosted assets. GitHub changes do not deploy the game.
 

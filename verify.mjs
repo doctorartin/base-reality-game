@@ -54,8 +54,15 @@ const signals=js.match(/([\w$]+)=([\w$]+)=>\(\{build:\2\?\.build,attempt:\2\?\.a
 assert(signals&&checkWrites.every(m=>m[3]===signals[1]))
 const readBack=js.match(/function ([\w$]+)\(([\w$]+)=([\w$]+)\)\{try\{let ([\w$]+)=JSON\.parse\((sessionStorage\.getItem\(\2\))\);if\((sessionStorage\.removeItem\(\2\)),\4\?\.id===[\w$]+&&Date\.now\(\)-\4\.clock<6e5&&[\w$]+\.linked\?\.\(\)\)/)
 assert(readBack&&readBack[3]===previewKey&&js.includes(readBack[1]+'('+signinKey+')'))
+// Only the explicitly requested reservation sign-in roundtrip may store
+// one validated geographic block and its ten-minute expiry. Reject an
+// additional field, site, label, arbitrary JSON, extra writer or longer TTL.
+const handoffWrite=js.match(/sessionStorage\.setItem\("br-reserve-return",JSON\.stringify\(\[[\w$]+\.block,Date\.now\(\)\+6e5\]\)\)/)?.[0]
+const handoffTake='sessionStorage.getItem("br-reserve-return")'
+const handoffClear='sessionStorage.removeItem("br-reserve-return")'
+assert(handoffWrite)
 let rest=js
-for(const expected of [...checkWrites.map(m=>m[1]),readBack[5],readBack[6],readCue,writeCue,writeSave,'sessionStorage.getItem('+saveKey+')','sessionStorage.removeItem('+saveKey+')',
+for(const expected of [handoffWrite,handoffTake,handoffClear,handoffClear,...checkWrites.map(m=>m[1]),readBack[5],readBack[6],readCue,writeCue,writeSave,'sessionStorage.getItem('+saveKey+')','sessionStorage.removeItem('+saveKey+')',
     writeTab,writeStep,'sessionStorage.getItem('+replayTab+')','sessionStorage.removeItem('+replayTab+')',
     'sessionStorage.getItem('+replayStep+')','sessionStorage.removeItem('+replayStep+')',
     readChoice,readChoice,writeChoice,'sessionStorage.removeItem('+choiceKey+')']){

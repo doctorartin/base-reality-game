@@ -127,8 +127,31 @@ export function streetBadge(roofs,v,area,x,y,half,here,top,player){
   }
   return best
 }
+// Place plus/minus around the selection. Account for the full pin head,
+// the player's arrow, the zoom cluster, provider credit and small phones.
+function geographicBadge(v,area,here,player,box,output){
+  const [l,t,r,b]=box,[px,py]=v.project(here)
+  const half=Math.max(84,(output.offsetWidth+88)/2)
+  const left=area.left+half+8,right=area.left+area.w-half-8
+  const centre=area.left+area.w/2
+  const top=30,bottom=Math.max(top,area.h-53)
+  const control=area.short?[area.left+area.w-127,0,area.left+area.w,49]:
+    [area.left+area.w-62,area.h-225,area.left+area.w,area.h]
+  let best=Infinity,at
+  for(const y of [top,bottom,clamp((t+b)/2,top,bottom),clamp(t-30,top,bottom),clamp(b+30,top,bottom)]){
+    for(const x of [centre,left,right,clamp(l-half-10,left,right),clamp(r+half+10,left,right)]){
+      const overlap=([a,z,u,q])=>Math.max(0,Math.min(u,x+half)-Math.max(a,x-half))*Math.max(0,Math.min(q,y+24)-Math.max(z,y-24))
+      const score=overlap(control)*1e6+overlap([px-18,py-40,px+18,py+5])*1e3+
+        (player?overlap([player[0]-22,player[1]-22,player[0]+22,player[1]+22])*1e3:0)+
+        overlap([l-6,t-5,r+6,b+4])+Math.abs(x-centre)*.2+(y-top)
+      if(score<best){best=score;at=[x,y]}
+    }
+  }
+  return at
+}
 export function cityHandle(area,v,model,marks,buttons,drawn,pick,player){
-  const street=model.areaPlan?.mode==='street'?model.areaPlan:null
+  const geo=model.areaPlan?.mode==='geographic'
+  const street=geo||model.areaPlan?.mode==='street'?model.areaPlan:null
   const p=street?{sites:[model.site],stats:{area:model.chosen.area}}:model.proposal
   const [min,max]=street?[0,street.choices.length-1]:model.cityRange
   if(!street&&min===max||area.h<102)return
@@ -147,22 +170,23 @@ export function cityHandle(area,v,model,marks,buttons,drawn,pick,player){
     marks.append(group);buttons.set(id,group)
   }
   const [less,output,more]=group.children
-  const label=(p.estimated?'≈':'')+cityArea(p.stats.area)
+  const label=geo?Math.round(p.stats.area).toLocaleString('en-US')+' m²':(p.estimated?'≈':'')+cityArea(p.stats.area)
   if(output.textContent!==label)output.textContent=label
   const cx=clamp((l+r)/2,area.left+90,area.left+area.w-90)
   const top=document.getElementById('atlasFallback').hidden?26:64
   const cy=clamp((t+b)/2,Math.min(top,area.h/2),area.h-56)
-  const [x,y]=streetBadge(street&&model.chosen.footprints,v,area,cx,cy,90,street?.here,top,player)
+  const [x,y]=geo?geographicBadge(v,area,street.here,player,[l,t,r,b],output):streetBadge(street&&model.chosen.footprints,v,area,cx,cy,90,street?.here,top,player)
   group.style.left=x+'px'
   group.style.top=y+'px'
   for(const [button,delta] of [[less,-1],[more,1]]){
     const remove=delta<0
-    const name=street?'street area':p.plan.scale==='centre'?'city centre':'district'
+    const name=geo?'area':street?'street area':p.plan.scale==='centre'?'city centre':'district'
     button.type='button'
     button.textContent=remove?'−':'+'
     button.disabled=model.adjusting||!!street&&!model.survey||(street?street.index:model.cityOptions.adjust)===(remove?min:max)
-    button.title=(remove?'Shrink ':'Expand ')+name
-    button.setAttribute('aria-label',button.title)
+    const description=(remove?'Shrink ':'Expand ')+name
+    button.title=geo&&button.disabled?(remove?'Minimum · one whole unit':model.chosen.stop||description):description
+    button.setAttribute('aria-label',description)
     button.onclick=e=>{
       e.preventDefault();e.stopPropagation()
       if(button.disabled)return

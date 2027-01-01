@@ -13,6 +13,7 @@ import {cityNames,mDist,project,siteFor,local} from './site.js'
 import {library,clips} from './library.js'
 import {helsinkiReference} from './city-plan.js'
 import {regionalReference,extractReference,focusSurvey,roundMetric} from './reference.js'
+import {terrainContext} from './geo-context.js'
 import {vectorExtract} from './extract.js'
 import {reviewViews} from './survey.js'
 import {evidence,evidenceCounts} from './evidence.js'
@@ -101,7 +102,7 @@ export async function collectMap(site,atlas,context,places,settlements,extracts=
       outline:atlas.cities[site.city].outline,solids,roads,streets,joins:site.source,protected:site.reserve,
       strips:site.joins.map(strip),source:'Installed city geometry and protected routes',lookup:'installed',sparse:site.kind==='extension'}
   }
-  const regional=regionalReference(site,undefined,515)
+  const regional=regionalReference(site,undefined,Math.max(515,site.units?site.selection.size/2+68:0),await terrainContext(site))
   if(regional)return {...data,...regional}
   const hel=helsinkiReference(site)
   if(hel)return {...data,...hel}
@@ -242,7 +243,7 @@ export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,orig
     ...(!map.room?{map:'https://www.openstreetmap.org/#map=19/'+lat+'/'+lon,
       imagery:'https://commons.wikimedia.org/wiki/Special:MediaSearch?type=image&search='+encodeURIComponent(name+' '+(cityNames[site.city]||''))}:{}),
     source:'https://www.openstreetmap.org/copyright',license:'https://opendatacommons.org/licenses/odbl/1-0/',
-    data:map.source,referenceOnly:'Optional leads only. Verify access, license and location for each view. No images included.'}
+    data:map.source,...(map.terrainCredit?{terrainCredit:map.terrainCredit,terrainSources:map.surveyTiles}:{}),referenceOnly:'Optional leads only. Verify access, license and location for each view. No images included.'}
   if(map.guide){
     references.area=map.guide
     references.summary='Estimated build area. Check real streets, shorelines, building footprints and heights before modeling.'
@@ -278,9 +279,10 @@ export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,orig
     references.plan=workPlan(site,audit,scope)
     references.streets=[...new Set(audit.sections.filter(s=>s.from&&s.name!=='Unnamed path').map(s=>s.name)
       .concat((map.vectors||[]).filter(o=>o.geometry==='street centreline'||o.geometry==='street label').map(o=>o.name||o.tags?.name).filter(Boolean)))].slice(0,14)
-    references.starter=work.street?(work.street.houses.length?'Mapped outlines with approximate finishes':'Street lines only. No buildings prefilled. Verify missing frontage independently.'):original?'Previous revision':'Generic scale example only. It does not describe the selected place. Replace the scene using independent evidence.'
+    if(site.units&&coverage.terrain)references.terrain=coverage.terrain
+    references.starter=site.units&&!original?(coverage.terrain?.arrival||'Geographic starter. Match the terrain, approaches and any complete structures to the available evidence. No building or street is required.'):work.street?(work.street.houses.length?'Mapped outlines with approximate finishes':'Street lines only. No buildings prefilled. Verify missing frontage independently.'):original?'Previous revision':'Generic scale example only. It does not describe the selected place. Replace the scene using independent evidence.'
   }
-  if(!original&&map.lookup==='openfreemap')work.credit='OpenFreeMap · © OpenMapTiles (CC BY 4.0) · © OpenStreetMap contributors (ODbL 1.0)'
+  if(!original&&(map.lookup==='openfreemap'||map.terrainCredit))work.credit='OpenFreeMap · © OpenMapTiles (CC BY 4.0) · © OpenStreetMap contributors (ODbL 1.0)'
   const checked=checkPackage(work,site,false)
   if(!map.room)references.review=reviewViews(site,map,work,coverage)
   if(checked.arrival)references.approach=checked.arrival
@@ -336,7 +338,7 @@ export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,orig
   put('contract.mjs',core.source)
   put('finish.mjs',offline)
   put('LICENSE.txt',core.license+'\nMap database © OpenStreetMap contributors under ODbL 1.0. Keep database and credits with redistributions. Natural Earth is public domain.'+
-    (map.lookup==='openfreemap'?'\nVector references from OpenFreeMap https://openfreemap.org/ · filtered and reprojected to WGS84.\n© OpenMapTiles https://openmaptiles.org/schema/ (CC BY 4.0 https://creativecommons.org/licenses/by/4.0/).\n© OpenStreetMap contributors https://www.openstreetmap.org/copyright':''))
+    (map.lookup==='openfreemap'||map.terrainCredit?'\nVector references from OpenFreeMap https://openfreemap.org/ · filtered and reprojected to WGS84.\n© OpenMapTiles https://openmaptiles.org/schema/ (CC BY 4.0 https://creativecommons.org/licenses/by/4.0/).\n© OpenStreetMap contributors https://www.openstreetmap.org/copyright':''))
   for(const [key,alias] of Object.entries({pildammsvagen:'street','turning-torso':'interior','garden-radio':'interactive',husavik:'animation'})){
     const demo=siteFor(atlas,sampleSelections[key])
     const recipe=nativePlan(demo,{},examples[key])

@@ -1,6 +1,7 @@
 // Each chunk keeps its own scene, doors, colliders and local metre frame.
 // Only already-loaded chunks share travel bounds. Retain courtyards and
 // subtract the small tolerance used to weld independently rounded outlines.
+import {travelClearance} from './geo-travel.js'
 import {regionalFootprint} from '../malmo/coverage.js'
 import {frameFor} from '../malmo/world-grid.js'
 import {project,local,wrap,selectionKey} from './site.js'
@@ -110,17 +111,18 @@ export function nextPart(area,installed,active,arrival,occupied,x,z,failed,reach
 }
 
 const weld=rings=>rings.length===1?rings:joinedWalls(rings.map(r=>buffer([r],.16)))
-export function cityBounds(assets){
-  const rings=assets.map(m=>m.site.outline.map(p=>project(m.site.game,p)))
+export function cityBounds(assets,exact=false){
+  const rings=exact?[]:assets.map(m=>m.site.outline.map(p=>project(m.site.game,p)))
   // A distant respawn chunk can be disconnected from the current ones.
+  const boundary=exact?travelClearance(assets):null
   const groups=[]
   const seen=new Set()
-  for(const first of assets){
+  if(!exact)for(const first of assets){
     if(seen.has(first))continue
     const part=new Set([first])
     for(const a of part){
       seen.add(a)
-      for(const b of assets)if(a.place.links.some(l=>l.id===b.place.id))part.add(b)
+      for(const b of assets)if(a.place.links?.some(l=>l.id===b.place.id))part.add(b)
     }
     const chunks=[...part].map(m=>rings[assets.indexOf(m)])
     const merged=chunks.length>1&&weld(chunks)
@@ -128,6 +130,7 @@ export function cityBounds(assets){
     else for(const ring of chunks)groups.push({rings:[ring],pad:0})
   }
   function clearance(x,z){
+    if(boundary)return boundary(x,z)
     let best=-Infinity
     for(const {rings,pad} of groups){
       let d=edgeDistance(rings[0],x,z)
