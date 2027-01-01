@@ -16,12 +16,15 @@ import {journeyLog} from '../../src/journey.js'
 // Only an explicitly requested private performance archive may have the
 // extra migration, test UI and write route. All three must agree.
 const phoneTest=process.env.BR_PILOT_FRAMES==='1'
+// An upgraded owner site keeps the old table even with every pilot
+// route switched off. Verify retained schema and runtime independently.
+const pilotSchema=phoneTest||process.env.BR_KEEP_PILOT_MIGRATION==='1'
 const journal='drizzle/meta/_journal.json'
 const actual=JSON.parse(file('dist/'+journal))
 const marker=phoneTest?' data-pilot':''
 const pilotTag='0011_pilot_frames'
-assert.equal(actual.entries.some(e=>e.tag===pilotTag),phoneTest)
-if(phoneTest){
+assert.equal(actual.entries.some(e=>e.tag===pilotTag),pilotSchema)
+if(pilotSchema){
   assert.equal(actual.entries[4]?.tag,'0004_drive_trials')
   assert.equal(actual.entries[11]?.tag,pilotTag)
   assert.equal(actual.entries[12]?.tag,'0012_guest_areas')
@@ -42,7 +45,7 @@ if(process.argv[2]){
     expected.entries.splice(4,0,{idx:4,version:'6',when:1798333200001,tag:'0004_drive_trials',breakpoints:true})
     expected.entries.forEach((e,i)=>e.idx=i)
   }
-  if(phoneTest){
+  if(pilotSchema){
     expected.entries.splice(11,0,{idx:11,version:'6',when:1798711200000,tag:pilotTag,breakpoints:true})
     expected.entries.forEach((e,i)=>e.idx=i)
   }
@@ -73,7 +76,7 @@ assert.equal(schema.prepare('SELECT count(*) n FROM creator_current').get().n,1)
 assert.equal(schema.prepare('SELECT body FROM playable_versions WHERE uid=?').get('signed-test').body,'{"existing":true}')
 assert.equal(schema.prepare('SELECT seq FROM map_revision').get().seq,1)
 console.log('PASS guest migration preserves existing signed edition and does not advance its revision')
-assert.equal(!!schema.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='pilot_frames'").get(),phoneTest)
+assert.equal(!!schema.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='pilot_frames'").get(),pilotSchema)
 schema.close()
 const {db,env,atlas,req}=setup({asyncRun:true})
 if(phoneTest)db.exec(file('dist/drizzle/'+pilotTag+'.sql','utf8'))

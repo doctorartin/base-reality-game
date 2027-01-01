@@ -206,10 +206,53 @@ SOFTWARE.
     <button type="button" id="knockoutFeature" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#featureIcon"/></svg>Request a feature</button>
   </div>
 </dialog>
+<dialog id="builderInfo" aria-labelledby="builderInfoTitle">
+  <div class="builder-info-top">
+    <button id="infoBack" type="button" aria-label="Back to build"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></svg></button>
+    <h2 id="builderInfoTitle">How building works</h2>
+    <button id="infoClose" type="button" aria-label="Close information"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
+  </div>
+  <div id="infoBody" tabindex="0">
+    <p class="builder-slogan">Your city, built with AI.</p>
+    <section class="builder-guide"><span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg></span>
+      <div><h3>1. Download your kit</h3><p>Choose an available place and adjust its size. Your ZIP includes the selected geography, assets, references and instructions. Downloading doesn’t reserve land.</p></div>
+    </section>
+    <section class="builder-guide"><span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 7c.8 4.2 2.8 6.2 7 7-4.2.8-6.2 2.8-7 7-.8-4.2-2.8-6.2-7-7 4.2-.8 6.2-2.8 7-7Zm8-5c.5 2.5 1.5 3.5 4 4-2.5.5-3.5 1.5-4 4-.5-2.5-1.5-3.5-4-4 2.5-.5 3.5-1.5 4-4Z"/></svg></span>
+      <div><h3>2. Let AI build it</h3><p>Copy the start prompt in step 2. In Codex or Claude, attach your ZIP and send the prompt with it. Your AI handles modelling, geometry, integration and checks. No coding or Blender required. Local tips are welcome.</p></div>
+    </section>
+    <section class="builder-guide"><span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z"/></svg></span>
+      <div><h3>3. Preview &amp; publish</h3><p>Open the AI’s link in the browser that issued your kit, or upload its file. Explore your private preview. Only publish if you’re happy and have the rights. Existing public builds are protected.</p></div>
+    </section>
+    <section class="builder-requirements">
+      <h3>What you need</h3>
+      <p>Use your own plan with GPT-6.3 Astra in <a id="infoCodex" target="_blank" rel="noopener noreferrer">Codex</a> or Opus 5.6 in <a id="infoClaude" target="_blank" rel="noopener noreferrer">Claude</a>, file and code tools, and enough usage. Check model availability in your account. Base Reality doesn’t provide or charge for AI access.</p>
+    </section>
+    <h3>How long?</h3>
+    <p>Smaller areas usually finish sooner. Geography, detail, AI tools and usage affect the estimate. We show actual AI reports when available. They may change or stop. No finish time is guaranteed.</p>
+    <h3>What if the file doesn’t return?</h3>
+    <p>Your AI workspace needs permission to send updates and files to this site. If it can’t, download the finished .br.json and upload it in Build. Ask for the checked file if missing. A different browser can’t retrieve a private return.</p>
+    <div id="infoOptions"></div>
+    <h3 id="infoDownload">Download not working?</h3>
+    <p>Check Downloads. If an in-app browser blocks the ZIP, use its menu to open the page in your browser. Where supported, copy the build link and open it there to prepare the same area again. Private drafts stay in the original browser.</p>
+    <div id="infoTransfer"></div>
+    <h3>Keep the ZIP private</h3>
+    <p>A new geographic area can include as many units as the map allows. When available, one private pass covers the entire selection. It lets your AI report progress and return one matching file up to 256 KiB. Larger files use manual upload. The server checks and encrypts the return for this browser, then clears its copy after collection.</p>
+    <p>Passes last two hours, or the estimated work plus an hour for builds over two hours. Progress never extends the deadline. Turn off automatic return or progress here before downloading. Your choice applies to new kits in this browser. For an issued kit, stop reports or revoke the pass here. Revocation deletes uncollected data. After expiry you can upload the finished file or use Get new pass and replace the indicated file in the same project. Keep replacement files private too.</p>
+    <p>Find your original ZIP in Build → Your drafts. Select the kit, then use Download again or ⓘ. A new pass doesn’t change your original ZIP. You decide when to publish. Guest publishing has no public credit. Sign in for credit.</p>
+    <h3>Which tools work?</h3>
+    <p>Opening an AI link never sends the file. In Codex, paste the copied prompt. Codex Cloud needs a configured environment. The Claude link can prefill the prompt in Claude Code if you have access. Paste it if missing. Ordinary Claude chat may reject ZIPs. On a computer, extract the ZIP, open the folder in Claude Code or Codex and have it follow START.md. Checks need Node and Python. Visual tests also need Playwright, Chromium and WebGL 2.</p>
+    <p class="info-sources"><a href="https://help.openai.com/en/articles/20001545-using-codex-cloud" target="_blank" rel="noopener noreferrer">Codex Cloud</a> · <a href="https://help.openai.com/en/articles/20001354-choosing-a-model-in-chatgpt" target="_blank" rel="noopener noreferrer">Model access</a> · <a href="https://support.claude.com/en/articles/8241126-upload-files-to-claude" target="_blank" rel="noopener noreferrer">Claude files</a> · <a href="https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-max-or-ultra-plan" target="_blank" rel="noopener noreferrer">Claude Code plans</a> · <a href="https://support.claude.com/en/articles/14898120-open-the-claude-mobile-app-with-a-link" target="_blank" rel="noopener noreferrer">Claude mobile links</a></p>
+    <p class="info-sources">Map data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> and <a href="https://www.geonames.org/" target="_blank" rel="noopener noreferrer">GeoNames</a>. See your kit for sources, licences and coverage limits.</p>
+  </div>
+  <div class="builder-info-bottom"><button id="builderFeedback" type="button" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#feedbackIcon"/></svg>Give feedback</button></div>
+</dialog>
 <dialog id="feedbackDialog" aria-labelledby="feedbackTitle">
   <form id="feedbackForm" method="dialog" autocomplete="off">
     <div class="feedbackHead"><h2 id="feedbackTitle"></h2><button type="button" id="feedbackClose" aria-label="Close">×</button></div>
     <div id="feedbackFields">
+      <label id="builderFeedbackKind" hidden>Type
+        <select id="feedbackKind"><option value="feedback">General feedback</option><option value="bug">Report a bug</option><option value="feature">Request a feature</option></select>
+      </label>
       <label id="feedbackQuestion" for="feedbackText"></label>
       <textarea id="feedbackText" maxlength="1200" aria-describedby="feedbackNote feedbackCount" autocomplete="off" spellcheck="false" required autofocus></textarea>
       <div class="feedbackMeta"><span id="feedbackNote">Leave out personal details.</span><span id="feedbackCount"></span></div>
@@ -540,6 +583,7 @@ SOFTWARE.
     <div id="uploadDock" hidden>
       <button id="uploadBuild" type="button" class="text-link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></svg><span>Already have a package? Upload</span></button>
     </div>
+    <p id="kitPrivacy" hidden></p>
     <details id="buildPrivacy" hidden><summary>Optional build checks</summary><div id="sheetCheckPreference"></div></details>
     <div id="siteNote" role="status" hidden></div>
   </section>

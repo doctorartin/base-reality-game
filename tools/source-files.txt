@@ -29,6 +29,7 @@ drizzle/0012_guest_areas.sql
 drizzle/0013_geographic.sql
 drizzle/0014_builder_files.sql
 drizzle/0015_creator_delivery.sql
+drizzle/0016_creator_reports.sql
 drizzle/meta/_journal.json
 package-lock.json
 package.json
@@ -92,6 +93,7 @@ src/creator/brief.js
 src/creator/build-path.js
 src/creator/build-saves.js
 src/creator/builder-evidence.js
+src/creator/builder-info.js
 src/creator/buildings.js
 src/creator/centre-outline.js
 src/creator/chart.js
@@ -124,6 +126,7 @@ src/creator/directions.js
 src/creator/evidence.js
 src/creator/examples.js
 src/creator/extract.js
+src/creator/feedback-privacy.js
 src/creator/frontage.js
 src/creator/furniture.js
 src/creator/geo-context.js
@@ -140,6 +143,7 @@ src/creator/geographic-guides.gz
 src/creator/helsinki.js
 src/creator/horizon.js
 src/creator/house.js
+src/creator/inbox-watch.js
 src/creator/kit-link.js
 src/creator/kit.js
 src/creator/legacy-kit.js
@@ -150,6 +154,7 @@ src/creator/occupancy.js
 src/creator/picker.js
 src/creator/player-marker.js
 src/creator/preview-map.js
+src/creator/project-pages.js
 src/creator/quality.js
 src/creator/quay.js
 src/creator/reference.js
@@ -628,6 +633,7 @@ tools/creator/area-stream-test.mjs
 tools/creator/atlas.py
 tools/creator/bridge.mjs
 tools/creator/browser.py
+tools/creator/builder-browser.py
 tools/creator/centre-test.mjs
 tools/creator/centres.py
 tools/creator/checks-browser.py

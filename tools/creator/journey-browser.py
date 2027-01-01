@@ -24,7 +24,8 @@ def values(s):
    q.onsuccess=()=>{db.result.close();resolve(q.result.filter(r=>!r.shared||r.summary?.id===r.id).map(r=>{
     const d=r.summary||r
     return {id:d.id,build:d.build,scope:d.scope,kit:d.kit,pin:d.pin,ring:d.ring,version:d.version,
-      ready:!!d.playable,area:d.area,selection:d.selection,shared:d.shared,raw:!!d.raw}
+      ready:!!d.playable,area:d.area,selection:d.selection,shared:d.shared,raw:!!d.raw,status:d.status,
+      returnStage:d.returnStage,zipConfirmed:!!d.zipConfirmed,report:d.report,aiOpen:d.aiOpen}
    }))}
    q.onerror=()=>reject(q.error)
   }
@@ -114,8 +115,8 @@ def standalone(s):
  s.file('#uploadBuild',raw,'private-original.br.json')
  s.at('#confirmPreview').wait_for(timeout=24000)
  h.settled(s)
- assert s.at('#siteName').inner_text().endswith('?')
- assert 'No matching kit on this device' in s.at('#mapSheet').inner_text()
+ assert s.at('#siteName').inner_text().strip() and 'Preview ready' in s.at('#mapSheet').inner_text()
+ assert 'Check the area on the map' in s.at('#mapSheet').inner_text() and values(s)[0]['status']=='standalone'
  rows=values(s)
  assert len(rows)==1 and rows[0]['selection']==json.loads(raw)['selection']
  assert not rows[0]['ready'] and rows[0]['area']>0
@@ -146,6 +147,7 @@ def finish(data):
 
 def settings(s):
  s.click('#help')
+ assert s.e('document.body.dataset.creatorPreview!==undefined'),'Run the opt-in check against the isolated BR_CREATOR_PREVIEW=1 build'
  control=s.at('#buildCheckPreference .linkChoice input')
  assert s.at('#buildCheckPreference button').get_attribute('aria-pressed')=='false'
  assert s.at('#traceToggle').get_attribute('aria-pressed')=='false'
@@ -164,7 +166,10 @@ def guided(s):
  s.shot('intro',False)
  h.choose(s,'55.5686226, 12.9904427')
  h.current(s,'build')
- assert 'GPT-6.3 Astra' in s.at('#mapSheet').inner_text() and 'Claude Opus 5.6' in s.at('#mapSheet').inner_text()
+ assert 'GPT-' not in s.at('#mapSheet').inner_text() and 'Claude' not in s.at('#mapSheet').inner_text()
+ s.click('#howToBuild')
+ assert 'GPT-6.3 Astra' in s.at('#infoBody').inner_text() and 'Opus 5.6' in s.at('#infoBody').inner_text()
+ s.click('#infoBack')
  dimensions(s,'#kitButton')
  s.shot('kit-selection',False)
  grow=s.at('.city-size button:last-child:enabled').first
@@ -177,10 +182,12 @@ def guided(s):
  raw,site=finish(data)
  old=values(s)
  assert len(old)==1 and old[0]['kit'] and old[0]['selection']==site['selection'] and old[0]['ring']==site['ring'] and old[0]['pin']==site['mark']
- assert 'Saved here' in s.at('#mapSheet').inner_text()
+ assert not old[0]['zipConfirmed'] and not s.at('.ai-tiles').count()
  seen(s,'build.open','area.selected','kit.requested','kit.prepared','kit.saved','kit.triggered')
- assert 'Download not confirmed' in s.at('#mapSheet').inner_text()
+ assert 'Did you get the ZIP?' in s.at('#mapSheet').inner_text()
  assert not any(c['step'] in ('kit.instructions','kit.confirmed') for c in s.links)
+ s.click('#needHelp')
+ seen(s,'kit.help')
  if s.mobile:
   s.at('#copyBuildLink:enabled').wait_for()
   s.e("""()=>document.querySelector('#externalKit').addEventListener('click',e=>e.preventDefault())""")
@@ -188,29 +195,30 @@ def guided(s):
   s.click('#copyBuildLink')
   seen(s,'kit.handoff','kit.copied')
   assert not any(c['step']=='kit.confirmed' for c in s.steps)
- s.click('#stepAI')
- assert s.at('.ai-tiles a').count()==2
- assert 'Download not confirmed' in s.at('#mapSheet').inner_text()
- seen(s,'kit.instructions')
+ s.click('#infoClose')
  s.click('#confirmZIP')
- seen(s,'kit.confirmed')
- assert 'You confirmed' in s.at('#mapSheet').inner_text()
+ seen(s,'kit.instructions','kit.confirmed')
+ assert s.at('.ai-tiles a').count()==2
+ assert values(s)[0]['zipConfirmed']
+ old=values(s)
  assert len(set(r['build'] for r in s.links if r['step'].startswith('kit.')))==1
  alias=next(c['build'] for c in s.links if c['step']=='kit.triggered')
  assert alias!=old[0]['build']
  s.shot('kit-saved',False)
- s.click('#needHelp')
- assert s.at('.help-reasons button').count()==5
- s.click(s.at('.help-reasons button').first)
- seen(s,'kit.help','help.no_file')
+ s.click('#howToBuild')
+ assert s.at('#builderFeedback').is_visible() and not s.at('.help-reasons').count()
+ s.click('#infoBack')
+ seen(s,'kit.info')
  assert not any(r['step'].startswith('upload.') or 'failed' in r['step'] for r in s.steps)
  s.new_tab()
  s.main('/')
  resume(s,'downloaded')
- assert 'You confirmed' in s.at('#mapSheet').inner_text() and s.at('.ai-tiles a').count()==2
+ assert s.at('.ai-tiles a').count()==2 and s.at('.build-steps li.complete').count()==1
  assert values(s)==old
- assert s.at('#allDrafts').is_visible() and s.at('#allDrafts').count()==1
- assert download(s,'#downloadAgain')==data
+ assert not s.at('#allDrafts').count()
+ s.click('#howToBuild')
+ assert download(s,'#infoRedownload')==data
+ s.click('#infoBack')
  seen(s,'kit.resumed','kit.again')
  s.click('#closeSheet')
  with s.p.expect_file_chooser() as picker:s.click('#uploadBuild')
@@ -218,7 +226,7 @@ def guided(s):
  seen(s,'chooser.cancel')
  s.file('#uploadBuild',raw,'private-original.br.json')
  s.at('#confirmPreview').wait_for()
- assert 'Package matched' in s.at('#mapSheet').inner_text()
+ assert values(s)[0]['status']=='matched' or values(s)[1]['status']=='matched'
  assert 'preview.requested' not in [r['step'] for r in s.steps]
  assert all(not r['ready'] for r in values(s))
  s.shot('confirm',False)
@@ -243,7 +251,9 @@ def guided(s):
  s.click('#closeSheet')
  s.click('.map-label[data-status=Private]')
  assert 'Continue preview' in s.at('#confirmPreview').inner_text()
- assert download(s,'#downloadSaved')==data
+ s.click('#howToBuild')
+ assert download(s,'#infoRedownload')==data
+ s.click('#infoBack')
  s.click('#confirmPreview')
  play(s)
  seen(s,'draft.recovered','json.invalid')
@@ -312,8 +322,9 @@ def layouts(s):
    s.p.keyboard.press('Enter')
   # The same UGS minimum under the actual tapped city marker since V66.
   s.at('#kitButton:enabled').wait_for(timeout=65000)
-  assert s.at('.geographic-info').is_visible() and s.at('.city-size').count()
   h.settled(s)
+  s.at('#howToBuild').wait_for(timeout=9000)
+  s.at('.city-size').wait_for(timeout=9000)
   assert '1 Kit' in s.at('#mapSheet').inner_text() and '3 Preview' in s.at('#mapSheet').inner_text()
   assert s.e("document.querySelector('#mapSheet').scrollWidth<=document.querySelector('#mapSheet').clientWidth+1")
   if not s.mobile:assert 'Helsinki' in s.at('#siteName').inner_text()
@@ -425,7 +436,7 @@ def interrupts(s):
  s.at('#uploadFinished').wait_for(timeout=120000)
  seen(s,'kit.storage_failed')
  assert 'The ZIP is available in this tab until you leave this selection' in s.at('#mapSheet').inner_text()
- assert 'Saved here' not in s.at('#mapSheet').inner_text() and 'Download not confirmed' in s.at('#mapSheet').inner_text()
+ assert 'Saved here' not in s.at('#mapSheet').inner_text() and 'Did you get the ZIP?' in s.at('#mapSheet').inner_text()
  assert len([r for r in values(s) if r.get('kit')])==1
  assert finish(download(s,'#downloadAgain'))
  assert not any(c['step'].startswith('preview.') for c in s.links)

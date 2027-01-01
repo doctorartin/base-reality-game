@@ -62,7 +62,24 @@ const messages=(await owner('feedback')).messages
 assert.equal(messages.length,1)
 assert.equal(messages[0].body,msg.text.trim())
 assert.deepEqual(Object.keys(messages[0]).sort(),['body','category','created','cursor','source'])
-for(let i=1;i<=20;i++)await request('feedback',{id:newToken(),source:'knockout',category:'feedback',text:'message '+i},i===20?429:200)
+// The builder opens the same signed-out inbox. Existing server quota,
+// idempotency, privacy boundary and owner-only view cover all three types.
+for(const category of ['bug','feature','feedback']){
+  const item={id:newToken(),category,source:'builder-help',text:'A builder test '+category}
+  await request('feedback',item)
+  await request('feedback',item)
+  await request('feedback',{...item,text:'changed'},409)
+  const stored=(await owner('feedback')).messages.filter(q=>q.body===item.text)
+  assert.equal(stored.length,1)
+  assert.equal(stored[0].source,'builder-help')
+  assert.equal(stored[0].category,category)
+}
+for(const text of ['brr_'+'a'.repeat(32),'brw_'+'x'.repeat(130),'https://example.invalid/#br-preview-r','{"token":"x"}',
+                   '{"format":"base-reality.build/1"}','?draft='+'2'.repeat(32),'x'.repeat(173),'%23br-import-fragment'])
+  await request('feedback',{id:newToken(),source:'builder-help',category:'bug',text},400)
+for(let i=4;i<=20;i++)await request('feedback',{id:newToken(),source:'knockout',category:'feedback',text:'message '+i},i===20?429:200)
+await request('feedback',{id:newToken(),source:'builder-help',category:'feedback',text:'same quota'},429)
+console.log('PASS guest builder feedback, bug and feature reports in same admin view, secret rejection, replay-safe retry and shared quota')
 await request('feedback',msg)
 for(const route of ['feedback','insights','replay?id='+id]){
   for(const user of [null,'normal'])await request(route,null,403,{user})

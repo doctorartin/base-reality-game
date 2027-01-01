@@ -23,7 +23,11 @@ def ready(s):
     s.p.wait_for_timeout(650)
     mobile.wait_map(s)
     label = s.at('#siteName').inner_text()
-    info = s.at('.geographic-info').inner_text()
+    assert s.at('#howToBuild').is_visible() and not s.at('.geographic-info,#allowReturn').count()
+    s.click('#howToBuild')
+    info = s.at('#infoOptions').inner_text()
+    s.click('#infoBack')
+    assert s.at('#siteName').inner_text()==label
     size = s.at('.city-size output').inner_text()
     h.log('unit',label,info,size)
     assert 'both sides' not in info and size and 'Kit' in s.at('#sheetContent').inner_text()
@@ -62,27 +66,9 @@ def check_picker(s):
     second = ready(s)
     assert second[1] != first[1] and s.at('.city-size button:first-child').is_enabled()
     s.shot('expanded',False)
-    # Intercept the outgoing login before navigation. The local browser
-    # stores only this expanded canonical boundary and a ten-minute expiry.
-    # No OAuth service, return payload, remote hold or identity is needed.
-    anchor=s.at('.kit-options a[href*="reserve"]')
-    if anchor.count():
-        s.click('#areaEffort')
-        s.at('#kitLocation').fill('Never copy this local name')
-        anchor.evaluate("a=>a.addEventListener('click',e=>e.preventDefault(),{once:true})")
-        href=anchor.get_attribute('href')
-        assert href=='/signin-with-chatgpt?return_to=%2F%3Fcreate%3Darea%26reserve%3Dreturn'
-        s.click(anchor)
-        assert s.e('''()=>{
-          const key='br-reserve-return',raw=sessionStorage.getItem(key)
-          sessionStorage.removeItem(key)
-          const [block,expiry]=JSON.parse(raw)
-          return !raw.includes("Never copy") && JSON.parse(block.slice(4))[0].length===2 &&
-            expiry>Date.now() && expiry<=Date.now()+600000
-        }''')
-        s.at('#kitLocation').fill(first[0])
-        s.click('#areaEffort')
-        h.log('PASS reservation login link carries no geometry, account or local label')
+    assert not s.at('.kit-options,#kitLocation,#reserveArea,#reserveCity,a[href*="reserve"]').count()
+    assert not any('/reserve' in url for url in s.writes)
+    h.log('PASS expanding an area creates no claim and displays no reservation options')
     s.click('.city-size button:first-child')
     assert ready(s) == first
     return first
@@ -316,10 +302,21 @@ def visit(s,site,raw,reload):
     assert info['visible'] and info['authored'] and not info['preview'],info
     check_mounted(s,raw,info)
     h.log('PASS',round(distance,1),'m approach and three crossings, reload',reload,info['topology'])
+    objects=json.loads(raw)['objects']
+    # The V67 AI fixture places a lime tree on the older test route and
+    # parks the shared car further south. Walk the pavement around them.
+    court=any(o.get('mesh')=='br/tree@2' and abs(o['x']-4.7151)<.01 and abs(o['z']-18.6597)<.01 for o in objects)
     if not reload:
         route(s,[31,20])
         s.e('G.lookAt([10,-8])')
         s.shot('public-facade')
+        if court:
+            for point in [[22,29],[-19.78,65.65],[-23.58,68.89]]:
+                route(s,point)
+            driver(s)
+            drive(s,1,True)
+            drive(s,-1)
+            h.log('PASS second guest entered the submitted car and drove out and back')
         return
     # Cross by the zebra, keeping clear of the submitted lamp post and trees.
     route(s,[31,20])
@@ -330,7 +327,8 @@ def visit(s,site,raw,reload):
     if house['entry'][0]!=2:
         house=houses[1]
         assert house['entry'][0]==2
-        for waypoint in [[7,19],[-13,19],[-21,12.4]]:
+        approach=[[11,21.5],[-13,21.5]] if court else [[7,19],[-13,19]]
+        for waypoint in [*approach,[-21,12.4]]:
             route(s,waypoint)
     j,t=house['entry']
     a,b=house['ring'][j],house['ring'][(j+1)%len(house['ring'])]
@@ -386,6 +384,9 @@ def pair(raw,site):
         publish(s)
         drive(s,-1)
         drive(s,1)
+        # Publication and both live owner crossings are complete. Keep the
+        # independent guest running while the publisher leaves the game.
+        s.p.close()
         for reload in [False,True]:
             visit(second,site,raw,reload)
         mobile.excluded(second)

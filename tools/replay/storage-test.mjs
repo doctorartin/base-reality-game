@@ -132,13 +132,17 @@ async function migration(){
   journal.slice(0,index).forEach(migrate)
   db.prepare("INSERT INTO profiles VALUES('fixture','old_profile','mint',?)").run(now)
   db.prepare("INSERT INTO builder_checks VALUES('2026-12-30',?,'mobile','optin','import','unknown','file.zip','zip','to1m','unknown',3)").run(release)
-  db.prepare("INSERT INTO feedback_inbox VALUES('prev',?,'quota','feedback','help',?)").run(now,privacyCanary)
+  db.prepare("INSERT INTO feedback_inbox(id,created,quota,category,source,body) VALUES('prev',?,'quota','feedback','help',?)").run(now,privacyCanary)
   await historical(db,{...entry(),detail:true,events:[[1,0,'opt_in']]},visitor)
   const snapshot=()=>['journey_runs','journey_packets','profiles','builder_cards','builder_checks','feedback_inbox']
     .map(table=>db.prepare('SELECT * FROM '+table).all())
   const before=snapshot()
   assert.equal(journal[index+1].tag,'0009_replay_guard')
   journal.slice(index).forEach(migrate)
+  // V68 adds a nullable category to feedback. Compare every preexisting
+  // field as before and independently verify the old row wasn't relabelled.
+  assert.equal(db.prepare("SELECT builder_kind FROM feedback_inbox WHERE id='prev'").get().builder_kind,null)
+  before.at(-1)[0].builder_kind=null
   assert.equal(count(db,'replay_guard'),0)
   assert.deepEqual(snapshot(),before)
   assert.equal(count(db,'replay_sessions'),0)

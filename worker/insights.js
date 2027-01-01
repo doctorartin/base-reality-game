@@ -1,3 +1,4 @@
+import {privateBuildText} from '../src/creator/feedback-privacy.js'
 import {bounded} from './scene.js'
 import {excluded} from '../src/moment-catalog.js'
 import {places} from '../src/play-places.js'
@@ -51,7 +52,8 @@ export async function insightsApi(request,{admin,visitor,device,now,url,path,wri
     if(!Number.isSafeInteger(before)||before<1)return bad('Invalid page')
     if(!arg('before'))await batch(prune())
     if(path==='feedback'){
-      const messages=await rows('SELECT rowid AS cursor,created,source,category,body FROM feedback_inbox WHERE created>=? AND rowid<? ORDER BY rowid DESC LIMIT 50',inbox,before)
+      const messages=await rows(`SELECT rowid AS cursor,created,CASE WHEN builder_kind IS NULL THEN source ELSE 'builder-help' END source,
+        COALESCE(builder_kind,category) category,body FROM feedback_inbox WHERE created>=? AND rowid<? ORDER BY rowid DESC LIMIT 50`,inbox,before)
       return json({messages,before:messages.length===50?messages.at(-1).cursor:null})
     }
     const from=arg('from')?Math.max(start,utc(arg('from'))):start,to=arg('to')?utc(arg('to'))+day:now+1
@@ -77,17 +79,22 @@ export async function insightsApi(request,{admin,visitor,device,now,url,path,wri
     payload=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
   }catch{return bad('Invalid submission')}
   if(path==='feedback'){
-    if(!fields(payload,['id','category','source','text'])||!categories(payload.category)||!entries(payload.source)||
+    const builder=payload?.source==='builder-help'
+    if(!fields(payload,['id','category','source','text'])||!(categories(payload.category)||builder&&payload.category==='bug')||
+       !(builder||entries(payload.source))||
        !token(payload.id)||typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>1200||payload.text.includes('\0'))return bad('Enter up to 1,200 characters.')
-    const {category,source,text}=payload,body=text.trim()
+    const kind=builder?payload.category:null,source=builder?'help':payload.source
+    const category=kind==='bug'?'feedback':payload.category,body=payload.text.trim()
+    if(builder&&privateBuildText(body))
+      return bad('Remove private links or credentials before sending.')
     const message=await digest('message:'+visitor+':'+payload.id)
     const quota=await digest('feedback:'+Math.floor(now/day)+':'+visitor)
-    await batch([q(`INSERT OR IGNORE INTO feedback_inbox(id,created,quota,category,source,body)
-      SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM feedback_inbox WHERE quota=?)<20`,message,now,quota,category,source,body,quota),...prune()])
+    await batch([q(`INSERT OR IGNORE INTO feedback_inbox(id,created,quota,category,source,body,builder_kind)
+      SELECT ?,?,?,?,?,?,? WHERE (SELECT count(*) FROM feedback_inbox WHERE quota=?)<20`,message,now,quota,category,source,body,kind,quota),...prune()])
     // Duplicate POSTs are harmless even after the last daily slot.
-    const saved=await q('SELECT source,category,body FROM feedback_inbox WHERE id=?',message).first()
+    const saved=await q('SELECT source,category,body,builder_kind FROM feedback_inbox WHERE id=?',message).first()
     if(!saved)return bad('Message limit reached. Try tomorrow.',429)
-    if(saved.source!==source||saved.category!==category||saved.body!==body)return bad('Submission already used.',409)
+    if(saved.builder_kind!==kind||saved.source!==source||saved.category!==category||saved.body!==body)return bad('Submission already used.',409)
     return json({ok:true})
   }
   if(!validPacket(payload))return bad('Invalid packet')

@@ -45,6 +45,7 @@ export async function readBuild(id,draft=false,approaching=false){
     draft?drafts('get',id).catch(e=>{throw failure(e,'preview.storage')}):call('play',null,id)
   ])
   if(!res?.package)throw failure(Error('This draft is on the device where you uploaded it.'),'preview.missing')
+  if(draft&&(res.conflict||res.error||res.pending))throw failure(Error('Open this file in Your drafts to check its status.'),'preview.invalid')
   let site,checked
   try{
     site=siteFor(atlas,res.package.selection)

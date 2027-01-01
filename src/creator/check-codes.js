@@ -128,7 +128,8 @@ export const linkedSteps={
   // Append only. Existing replay packets encode positions in this list.
   'kit.confirmed':'Builder reports having the ZIP',
   'kit.handoff':'External browser requested',
-  'kit.copied':'Build link copied'
+  'kit.copied':'Build link copied',
+  'kit.info':'Opened the building guide'
 }
 export const browserClasses=['chromium','firefox','safari','other','unknown']
 export const returnTimes=['2to5m','5to15m','15to30m','30to60m','60to120m','over2h']
@@ -165,7 +166,9 @@ export const inputSteps={
   'input.playable':'Original upload reached a playable frame after return',
   'assistant.codex':'Codex link tapped',
   'assistant.claude':'Claude link tapped',
-  'delivery.opted':'Private delivery enabled',
+  'delivery.opted':'Enabled private delivery manually',
+  'delivery.enabled':'Kit has private delivery',
+  'delivery.report':'First AI estimate received',
   'delivery.started':'Assistant reported starting',
   'delivery.checking':'Assistant reported validation',
   'delivery.available':'Validated delivery available',

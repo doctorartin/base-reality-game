@@ -1,24 +1,23 @@
 // Capability material is added at export time only. The offline viewer,
 // START, manifest, public source and cross-browser link contain no secret.
+import {decode} from './delivery-protocol.js'
+
 export function addSender(files,pass){
   if(!pass)return files
-  files['delivery.json']=JSON.stringify(pass)
+  if(!pass.navigation||pass.version!==2)throw Error('Missing private route.')
+  // Keep the initial private key out of every text document. The optional
+  // replacement file for an expired pass can be used without repacking.
+  const {token,...meta}=pass
+  files['delivery.json']=JSON.stringify(meta)
+  files['return.key']=decode(token.slice(4))
   files['deliver.py']=sender
-  const welcome='## Optional private return · approved by the builder\n'+
-    'This kit includes a short-lived write-only pass. Keep the ZIP private. Never display delivery.json, forward the pass, send it to other hosts, paste it into chat or put it in a URL. Never request account credentials or elevated network permissions. '+
-    'Say “I can also try sending the checked file to your private preview.” This is optional. Still give one downloadable file even if sending works.\n\n'+
-    'After the welcome, when you actually begin, run \x60python3 deliver.py started\x60 once. Before verifying, run \x60python3 deliver.py checking\x60 once. '+
-    'After \x60node start.mjs finish\x60 succeeds, run \x60python3 deliver.py deliver\x60. A receipt means the server accepted the file, not that anyone opened or published it. Ask the builder to return to the original browser and review it. '+
-    'If any return command fails, continue with the downloadable file and manual upload. Do not retry a denied request. No progress can be sent if this environment lacks network access. '+
-    'If the builder provides a replacement delivery.json, replace just that file and resend the same checked output. No remodeling is needed.'
-  files['START.md']=files['START.md'].replace('## Build and return',welcome+'\n\n## Build and return')
   return files
 }
 
 // Only the final checked file is eligible. Control redirects and use bounded
 // HTTPS. No capability in argv, stdout, tracebacks, redirects or telemetry.
 const sender=String.raw`"""Base Reality · optional, private, expiring delivery. Python 3 and the kit’s Node runtime."""
-import hashlib, json, os, re, sys, subprocess, urllib.request, urllib.error
+import base64, hashlib, json, os, re, sys, time, subprocess, urllib.request, urllib.error
 from pathlib import Path
 
 class StopRedirect(urllib.request.HTTPRedirectHandler):
@@ -52,47 +51,149 @@ def sign(d,stage,scope,data):
                           input=json.dumps([d['token'][4:],statement]).encode(),capture_output=True,timeout=12,check=True)
     return json.loads(result.stdout)
 
-def send():
-    require(len(sys.argv)==2)
+def digest(value):
+    return hashlib.sha256(value).hexdigest()
+
+def compact(items):
+    return json.dumps(items,ensure_ascii=False,separators=(',',':')).encode()
+
+def clock():
+    return int(time.time()*1000)
+
+def send(recovery):
+    require(len(sys.argv)>=2)
     stage=sys.argv[1]
-    require(stage in ('started','checking','deliver'))
+    require(stage in ('status','started','checking','progress','deliver'))
     m=json.loads(read_file('manifest.json',200000))
     require(m['format']=='base-reality.build/1' and m['mode']=='single' and len(m['parts'])==1)
     part=m['parts'][0]
     b=part['basis']
-    scope=hashlib.sha256(json.dumps(['return-1',part['pin'],part['selection']['block'],0,
-        b['source'],b['renderer'],b['schema']],ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
-    d=json.loads(read_file('delivery.json',1200))
-    require(d['origin'] in ('https://playbasereality.com','https://base-reality-hud.claynoodle64.chatgpt.site'))
-    require(d['scope']==scope and re.fullmatch('brw_[a-zA-Z0-9+/]{120,260}={0,2}',d['token']))
+    policy=m['delivery']
+    home=policy['origin']
+    require(home in ('https://playbasereality.com','https://base-reality-hud.claynoodle64.chatgpt.site'))
+    require(policy['enabled'] is True and policy['publication'] is False and policy['version']==2)
+    nav=policy['navigation']
+    require(re.fullmatch('[a-f0-9]{32}[.][a-f0-9]{64}',nav))
+    require(policy['importUrl']==home+'/?create=area#br-import-'+nav and policy['homeUrl']==home+'/')
+    base=digest(compact(['return-1',part['pin'],part['selection']['block'],0,
+        b['source'],b['renderer'],b['schema']]))
+    scope=digest(compact(['return-2',base,nav,policy['progress'],home]))
+    require(policy['scope']==scope)
+    d=json.loads(read_file('delivery.json',1800))
+    require(d['origin']==home and d['version']==2 and d['navigation']==nav and 'token' not in d)
+    require(d['scope']==scope and d['reporting'] is policy['progress'] and d['expires']==policy['expires'])
+    key=read_file('return.key',320)
+    if key.startswith(b'BRR2'):
+        import struct
+        require(len(key)>45 and key[12] in (0,1))
+        d.update(expires=int(struct.unpack('>d',key[4:12])[0]),reporting=bool(key[12]),scope=key[13:45].hex())
+        key=key[45:]
+    require(d['reporting'] is False or (policy['progress'] is True and d['reporting'] is True))
+    scope=digest(compact(['return-2',base,nav,d['reporting'],home]))
+    require(d['scope']==scope)
+    if stage=='status':
+        print('Private delivery enabled for this checked kit. Destination '+home+'. Publication permission: none.')
+        print('Reports and private return require HTTPS POST to this destination. If blocked, continue locally and provide the file and import link.')
+        print('Progress preference: '+('enabled' if d['reporting'] else 'disabled')+'.')
+        left=(int(d['expires'])-clock())//60000
+        print(('Local pass expired.' if left<0 else 'Local window: about '+str(left)+' min remaining.')+
+              ' Offline status only. Revocation and server availability are not verified.')
+        return
     if stage=='deliver':
-        data=read_file(m['output'],262144)
-        require(data==read_file('place.br.json',262144))
+        require(len(sys.argv)==2)
+        # Local validation follows the package contract (1 MiB). Only a
+        # checked file within the smaller private limit may leave this ZIP.
+        data=read_file(m['output'],1048576)
+        require(data==read_file('place.br.json',1048576) and digest(data)==read_file('checked.sha256',64).decode())
         result=json.loads(data)
-        for key in ('basis','selection','pin','format'):
-            require(result[key]==part[key])
+        for field in ('basis','selection','pin','format'):
+            require(result[field]==part[field])
         require('update' not in result and result['play']['autoActivities'] is False)
-        # Deliver the verifier's exact output, never another JSON file.
         require(m['output'].endswith('.br.json'))
-    else:
-        data=json.dumps(dict(stage=stage)).encode()
+        # A failed request should still leave the AI with usable, checked
+        # handoff links. Never take the destination from an error response.
+        recovery.extend([policy['importUrl'],policy['homeUrl']])
+        if len(data)>262144:
+            print('Checked file exceeds the 256 KiB private return limit. No file was sent. Keep the complete area.')
+            fallback(recovery)
+            sys.exit(1)
+    if d['expires']<=clock():
+        print('Pass expired. Use manual upload or a replacement for this kit.')
+        if recovery:
+            fallback(recovery)
+        sys.exit(1)
+    if stage!='deliver':
+        if not d['reporting']:
+            print('Progress disabled. Continue locally.')
+            return
+        if stage=='progress':
+            require(len(sys.argv)==7)
+            phase,pct,elapsed,left,confidence=sys.argv[2:]
+            require(phase in ('started','researching','planning','modelling','detailing','interactions',
+                              'rendering','testing','refining','validating','delivering'))
+            require(confidence in ('low','medium','high'))
+            remaining=None if left=='unknown' else int(left)
+            require(remaining is None or 0<=remaining<=1440)
+            require(0<=int(pct)<=100 and 0<=int(elapsed)<=86400)
+            data=compact(dict(stage=stage,phase=phase,percent=int(pct),elapsedSeconds=int(elapsed),
+                              minutes=remaining,confidence=confidence,at=clock()))
+        else:
+            require(len(sys.argv)==2)
+            data=compact(dict(stage=stage))
+    d['token']='brw_'+base64.b64encode(key).decode()
+    require(re.fullmatch('brw_[a-zA-Z0-9+/]{120,260}={0,2}',d['token']))
     sender,proof=sign(d,stage,scope,data)
-    r=urllib.request.Request(d['origin']+'/api/creator/receive',data=data,method='POST')
+    r=urllib.request.Request(home+'/api/creator/receive',data=data,method='POST')
     for k,v in [('Content-Type','application/json'),('X-BR-Sender',sender),('X-BR-Signature',proof),
                 ('X-BR-Stage',stage),('X-BR-Scope',scope)]:
         r.add_unredirected_header(k,v)
     with urllib.request.build_opener(StopRedirect).open(r,timeout=16) as response:
-        require(response.status==200 and json.loads(response.read(96))==dict(ok=True))
-    print('Private file accepted. Return to this kit in the originating browser to review. Still attach the file.' if stage=='deliver'
-          else 'Real milestone acknowledged. Continue working and attach the final file.')
+        raw=response.read(1537)
+        require(response.status==200 and len(raw)<=1536)
+        answer=json.loads(raw)
+    if stage!='deliver':
+        require(answer==dict(ok=True))
+        print('Report acknowledged. Continue working.')
+        return
+    checksum=digest(data)
+    stamp=digest(('receipt-2|'+nav+'|'+checksum).encode())
+    preview=home+'/?create=area#br-preview-'+nav+'/'+stamp
+    require(answer==dict(ok=True,version=2,status='accepted',checksum=checksum,previewUrl=preview,
+                         homeUrl=home+'/',requiresOriginalBrowser=True,published=False))
+    require(answer['ok'] is True and answer['published'] is False and answer['requiresOriginalBrowser'] is True)
+    print('File accepted privately. Collection in the original browser is still required. Nothing published.')
+    print('[Open your Base Reality preview]('+preview+')')
+    print('[Base Reality]('+home+'/)')
+    print('Include both links and the exact checked .br.json backup in your response.')
+
+def fallback(links):
+    if links:
+        print('Attach the checked .br.json backup. Ask the builder to open this link and upload that file.')
+        print('[Import your checked file]('+links[0]+')')
+        print('[Base Reality]('+links[1]+')')
+    else:
+        print('Continue locally. Keep the verified .br.json and use the import link from node start.mjs finish if needed.')
 
 if __name__=='__main__':
     os.chdir(Path(__file__).resolve().parent)
+    recovery=[]
     try:
-        send()
+        send(recovery)
     except Exception as e:
-        if isinstance(e,urllib.error.HTTPError) and 400<=e.code<600:
-            print('Return declined (HTTP '+str(e.code)+'). Do not retry denied access.')
-        print('No confirmed receipt. Continue offline and attach the verified .br.json for manual upload.')
+        if isinstance(e,urllib.error.HTTPError):
+            reason={
+                401:'This destination requires private access. Use manual upload.',
+                403:'Access was denied or the pass ended. Respect any opt-out.',
+                409:'Build, place or report changed. Check the latest state in the original browser.',
+                413:'File too large for this pass. Use manual upload.',
+                422:'Check the package or report in the original project.',
+                429:'Request limit reached. Continue locally.'
+            }.get(e.code,'The game did not confirm this request.')
+            print('HTTP '+str(e.code)+'. '+reason+' Do not retry denied access.')
+        elif isinstance(e,(urllib.error.URLError,TimeoutError,ConnectionError)):
+            print('Connection unavailable or interrupted. Private receipt unconfirmed.')
+        else:
+            print('Could not verify the pass, checked file or receipt. Do not retry invalid data.')
+        fallback(recovery)
         sys.exit(1)
 `

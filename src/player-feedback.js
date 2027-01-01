@@ -1,3 +1,4 @@
+import {privateBuildText} from './creator/feedback-privacy.js'
 import {newToken} from './first-play.js'
 
 // Keep drafts in this page only. A guest can close the editor, keep playing
@@ -6,24 +7,28 @@ export function playerFeedback({send,share,respawn,chooseCity,track}){
   const el=id=>document.getElementById(id)
   const menu=el('knockout'),dialog=el('feedbackDialog'),input=el('feedbackText')
   const submit=el('feedbackSend'),status=el('feedbackStatus'),shared=el('knockoutStatus')
-  const drafts={feedback:{text:''},feature:{text:''}}
+  const drafts={feedback:{text:''},feature:{text:''},builder:{text:'',category:'feedback'}}
   let active,sharing
 
   function signal(kind,{category,source}){
     // An unavailable metrics service must never affect message delivery.
+    if(source==='builder-help')return
     try{track?.(kind,{category,source})?.catch?.(()=>{})}catch{}
   }
   function render(){
     const {category,draft}=active
     const feature=category==='feature',sent=draft.sent,pending=draft.pending
+    const sensitive=active.slot==='builder'&&privateBuildText(draft.text)
     const failed=draft.failed&&draft.request.text===draft.text.trim()
     el('feedbackFields').hidden=!!sent
     el('feedbackCount').textContent=draft.text.length+' / 1200'
     input.readOnly=!!(pending||sent)
-    submit.disabled=!!pending||(!sent&&(!draft.text.trim()||draft.text.length>1200))
+    el('feedbackKind').disabled=input.readOnly
+    submit.disabled=!!pending||sensitive||(!sent&&(!draft.text.trim()||draft.text.length>1200))
     submit.textContent=sent?'Done':pending?'Sending…':failed?'Try again':feature?'Send request':'Send feedback'
-    status.dataset.state=sent?'sent':failed?'error':''
+    status.dataset.state=sent?'sent':sensitive||failed?'error':''
     status.textContent=sent?(feature?'Thanks! Your request was sent.':'Thanks! Your feedback was sent.'):
+      sensitive?'Remove private links, keys or package data before sending.':
       failed?'Couldn’t send. Your draft is still here.':''
   }
 
@@ -37,10 +42,15 @@ export function playerFeedback({send,share,respawn,chooseCity,track}){
   }
   function write(trigger,category,source){
     if(dialog.open)return
-    const draft=drafts[category]
-    active={trigger,category,source,draft}
-    el('feedbackTitle').textContent=category==='feature'?'Request a feature':'Give feedback'
-    el('feedbackQuestion').textContent=category==='feature'?'What would you like to do in the game?':'What worked well or got in your way?'
+    const builder=source==='builder-help',slot=builder?'builder':category
+    const draft=drafts[slot]
+    if(builder)category=draft.category
+    active={trigger,category,source,draft,slot}
+    el('builderFeedbackKind').hidden=!builder
+    el('feedbackKind').value=category
+    el('feedbackNote').textContent=builder?'Leave out names, files and private links.':'Leave out personal details.'
+    el('feedbackTitle').textContent=builder?'Builder feedback':category==='feature'?'Request a feature':'Give feedback'
+    el('feedbackQuestion').textContent=builder?'What would you like to tell us?':category==='feature'?'What would you like to do in the game?':'What worked well or got in your way?'
     input.value=draft.text
     render()
     fit()
@@ -60,6 +70,14 @@ export function playerFeedback({send,share,respawn,chooseCity,track}){
     input.value=''
     trigger.focus?.({preventScroll:true})
   }
+  const builderButton=el('builderFeedback')
+  builderButton.onclick=()=>write(builderButton,'feedback','builder-help')
+  el('feedbackKind').onchange=e=>{
+    if(active?.slot!=='builder'||active.draft.pending||active.draft.sent)return
+    active.category=active.draft.category=e.target.value
+    active.draft.failed=false
+    render()
+  }
   el('feedbackClose').onclick=close
   dialog.oncancel=e=>{e.preventDefault();close()}
   dialog.onclose=()=>{if(!dialog.open)close()}
@@ -71,11 +89,11 @@ export function playerFeedback({send,share,respawn,chooseCity,track}){
   el('feedbackForm').onsubmit=async e=>{
     e.preventDefault()
     if(!active)return
-    const {category,source,draft}=active
+    const {category,source,draft,slot}=active
     if(draft.sent)return close()
     const text=draft.text.trim()
-    if(draft.pending||!text||draft.text.length>1200)return
-    if(draft.request?.text!==text||draft.request.source!==source)
+    if(draft.pending||!text||draft.text.length>1200||slot==='builder'&&privateBuildText(text))return
+    if(draft.request?.text!==text||draft.request.source!==source||draft.request.category!==category)
       draft.request={id:newToken(),category,text,source}
     draft.pending=true
     draft.failed=false
@@ -88,7 +106,7 @@ export function playerFeedback({send,share,respawn,chooseCity,track}){
     if(draft.sent){
       draft.text=''
       draft.request=null
-      drafts[category]={text:''}
+      drafts[slot]=slot==='builder'?{text:'',category:'feedback'}:{text:''}
     }
     signal(draft.sent?'feedback_sent':'feedback_error',{category,source})
     // A slow response must not overwrite another open editor or steal focus.

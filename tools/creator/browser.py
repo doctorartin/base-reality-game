@@ -266,38 +266,21 @@ def choose(s,value):
 def kit(s,check='',save_to=None):
  s.at('#kitButton:enabled').wait_for()
  assert not s.at('#buildPanel').is_visible()
- assert not s.at('#kitEngine').is_visible()
- s.click('.kit-options > summary')
- s.at('#kitEvidence .br-reference-title').wait_for()
- assert 'Street-level photos · none verified' in s.at('#kitEvidence').inner_text()
- assert 'Inferred ·' in s.at('#kitEvidence').inner_text()
- assert s.at('#kitEngine').input_value()=='GPT-6.3 Astra (Persistent)'
- assert 'Claude Opus 5.6' in s.at('#kitEngine').text_content()
- if check:s.at('#kitLocation').fill(check)
- if check=='Bunkeflo Kastanjeallén':
-  assert 'road / path line' in s.at('#kitEvidence').inner_text()
-  s.click('#kitEvidence summary')
-  assert s.at('#kitEvidence .br-subsection').count()>=1
-  s.shot('regional-evidence',False)
-  s.click('#kitEvidence summary')
+ assert not s.at('#kitEngine,#kitLocation,#kitEvidence,.kit-options,#allowReturn').count()
+ assert s.at('#siteName').inner_text().strip()
+ assert s.at('#kitButton').inner_text().strip()=='Download builder kit (.zip)'
+ assert s.at('#mapSheet .build-steps li').count()==3
  s.shot('assistant',False)
- s.click('.kit-options > summary')
- if 'Another builder' in s.at('#mapSheet').inner_text():
-  assert 'You can both build' in s.at('#mapSheet').inner_text()
-  log('PASS parallel-builder warning is advisory')
  with s.p.expect_download(timeout=155000) as f:
   s.click('#kitButton')
  s.at('#uploadFinished').wait_for()
- s.click('.notice-info summary')
- text=s.at('#mapSheet').inner_text()
- assert 'kit does not reserve' in text and '24-hour notice' not in text,text
- assert s.at('#mapSheet .build-steps li').count()==3
+ assert s.at('#confirmZIP').is_visible() and s.at('#needHelp').is_visible()
+ assert 'Did you get the ZIP?' in s.at('#mapSheet').inner_text()
+ assert not s.at('.ai-tiles,.build-steps li.complete').count()
  assert f.value.suggested_filename==s.at('#downloadAgain').get_attribute('title')
- if check:assert f.value.suggested_filename==check+' Builder Kit.zip'
- assert s.at('#uploadFinished').is_visible() and s.at('#needHelp').is_visible()
- s.click('.notice-info summary')
+ assert f.value.suggested_filename.endswith(' Builder Kit.zip')
  settled(s)
- s.shot('deadline',False)
+ s.shot('download-requested',False)
  with zipfile.ZipFile(f.value.path()) as z:
   if save_to:
    release=json.loads(z.read('release.json'))
@@ -309,7 +292,12 @@ def kit(s,check='',save_to=None):
   audit=json.loads(z.read('coverage.json'))
   assert audit['ground']['verified']==0 and audit['aerial']['verified']==0
   assert all(k['ground']=='unverified' for k in audit['sections'])
-  assert 'GPT-6.3 Astra' in note
+  manifest=json.loads(z.read('manifest.json'))
+  assert manifest['format']=='base-reality.build/1' and manifest['delivery']['publication'] is False
+  assert manifest['output']==f.value.suggested_filename.removesuffix(' Builder Kit.zip')+' 3D package.br.json'
+  assert manifest['output'] in note and manifest['delivery']['importUrl'].split('#')[1].startswith('br-import-')
+  assert manifest['delivery']['enabled']==('return.key' in z.namelist())
+  assert all(page in z.namelist() for page in ['COMMUNICATION.md','SECURITY.md','PROGRESS.md'])
   original=json.loads(z.read('work.json'))
   street=original.get('street',{})
   if street.get('version')==3:
@@ -320,13 +308,13 @@ def kit(s,check='',save_to=None):
   info=json.loads(z.read('site.json'))
   s.exported=info
   assert original['selection']==info['selection']
-  if check:assert check+' 3D package.br.json' in note
+  assert manifest['parts'][0]['selection']==info['selection'] and manifest['parts'][0]['pin']==info['pin']
   if 'roomTask' in info:
    assert 'Build true interior for the selected door only' in note
    assert audit['status']=='doorway'
   elif 'outline' in info:
    assert 'site.outline' in note and info['selection']['block']
-   assert info['plan']['targetMinutes']>=45 and str(info['plan']['targetMinutes'])+' minutes' in note
+   assert 0<info['plan']['targetMinutes']==manifest['targetMinutes']<=600
   log('guest kit',info['selection'],info.get('mark'),len(note))
   with tempfile.TemporaryDirectory() as d:
    for file in ('site.json','work.json','contract.mjs','finish.mjs'):
@@ -343,7 +331,10 @@ def confirm(s):
  s.at('#confirmPreview').wait_for()
  assert s.at('#creatorMap').get_attribute('data-stage')=='confirm'
  assert s.at('#chooseAnother').is_visible()
- assert 'Preview ' in s.at('#siteName').inner_text()
+ assert s.at('#siteName').inner_text().strip() and 'Preview ready' in s.at('#sheetContent').inner_text()
+ assert s.at('.build-steps li.complete').count()==2
+ assert s.at('.build-steps [aria-current=step]').inner_text().strip()=='3 Preview'
+ assert not s.at('#kitButton').is_visible() and s.at('#howToBuild').is_visible()
  s.click('#confirmPreview')
 def attempt(s,pkg,frompanel=True,other=None,valid=True):
  choose=other or ('#uploadFinished' if frompanel else '#uploadBuild')
@@ -433,11 +424,14 @@ def block(s):
  attempt(s,item,False,valid=False)
  panel(s,'This spot is built')
  assert 'garden radio' in s.at('#buildPanel').inner_text()
+ assert not s.at('#buildPanel textarea').count()
+ assert s.at('#buildCommands .br-primary').inner_text()=='Pick another place'
  s.shot('overlap',False)
  s.button('Pick another place')
+ s.at('#creatorMap[data-mode=build] #uploadBuild').wait_for()
  s.click('#findAddress');s.click('#buildList')
  s.at('#sheetContent .br-item').first.wait_for()
- assert 'Needs repair' in s.at('#sheetContent .br-item').first.inner_text()
+ assert 'Already built' in s.at('#sheetContent .br-item').first.inner_text()
  s.click(s.at('#sheetContent .br-item').first)
  panel(s,'This spot is built')
  with s.p.expect_download() as downloaded:s.button('Download original file')
@@ -1704,12 +1698,21 @@ def handoff(s):
  point=os.environ['PIN']
  enterMap(s)
  s.at('#serviceState').wait_for(state='hidden')
+ s.click('#modeBuild')
  choose(s,point)
- pick_mode(s,'area')
- assert [float(x) for x in coord(s).split(',')]==[float(x) for x in point.split(',')]
+ current(s,'build')
  result=kit(s,save_to=os.environ['KIT_OUT'])
- assert result['selection']['block'] and s.exported['plan']['targetMinutes']>=45
+ assert result['selection']['block'] and 0<s.exported['plan']['targetMinutes']<=600
  assert result['format']=='base-reality.place/3' and result['street']['version']==3
+ # Test the selected geography directly. Units may use a different centre.
+ lat,lng=map(float,point.split(','))
+ ring=[((x-lng+180)%360-180,y-lat) for x,y in s.exported['ring']]
+ inside=False
+ for (x,y),(xx,yy) in zip(ring,ring[1:]+ring[:1]):
+  dot=x*xx+y*yy
+  if abs(x*yy-y*xx)<1e-14 and dot<=0:inside=True;break
+  if (y>0)!=(yy>0) and (x-y*(xx-x)/(yy-y))>0:inside=not inside
+ assert inside,'The requested point was not in the supplied selection'
  log('PASS real signed-out Map export',result['name'])
 def returned(s):
  import hashlib

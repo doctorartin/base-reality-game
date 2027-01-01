@@ -16,6 +16,7 @@ import {checkPackage} from '../../src/creator/contract.js'
 import {sampleSelections,template} from '../../src/creator/examples.js'
 import {nativePlan} from '../../src/creator/native-plan.js'
 import {creatorBuildings} from '../../src/creator/occupancy.js'
+import {makeNavigation,acceptsBuild,readBuildUrl} from '../../src/creator/delivery-protocol.js'
 import {engines,makeKit,viewerSnapshot,interiorMap} from '../../src/creator/kit.js'
 import {canBuildInterior,streetInterior,interiorEdit} from '../../src/creator/buildings.js'
 import {kitNames} from '../../src/creator/brief.js'
@@ -176,10 +177,11 @@ assert.equal(JSON.stringify((await send('creator/play?id='+saved.id,null))[1].pa
 console.log('PASS isolated profile gate, local and server validation, unchanged readback, ownership and rollback')
 
 // Use the ZIP's own checker on an opted-in copy, without a second viewer.
-function roomKit(site,room,edit=null){
+async function roomKit(site,room,edit=null){
   const {pkg:original}=room,prior=JSON.stringify(original),map=interiorMap(site,room)
   const dir=mkdtempSync(join(cwd,'room-'))
-  const zip=makeKit({site,atlas,core:{source,license:core.license},map,engine:engines[0],
+  const navigation=await makeNavigation([site],original.basis,edit||original.update,room)
+  const zip=makeKit({site,atlas,core:{source,license:core.license},map,engine:engines[0],navigation,
     name:original.name,deadline:'practice',original,edit})
   assert.equal(JSON.stringify(original),prior)
   save(join(dir,'room.zip'),zip)
@@ -201,6 +203,12 @@ function roomKit(site,room,edit=null){
   assert(execFileSync(process.execPath,['start.mjs','finish'],{cwd:dir,encoding:'utf8'}).includes('Checked attachment'))
   assert(file(join(dir,'place.br.json')).equals(file(join(dir,manifest.output))))
   const output=get('place.br.json')
+  assert.equal(manifest.delivery.enabled,false)
+  const route=readBuildUrl(new URL(manifest.delivery.importUrl).hash)
+  assert.equal(route.navigation,navigation)
+  assert(await acceptsBuild(route,output))
+  assert(!await acceptsBuild(route,original),'missing new entrance')
+  if(edit)assert(!await acceptsBuild(route,{...output,update:{id:edit.id,revision:edit.rev+1}}),'wrong public version')
   assert.deepEqual(output,get('work.json'))
   assert.deepEqual(output,checkPackage(output,site,false).package)
   assert.deepEqual(output.selection,original.selection)
@@ -342,7 +350,7 @@ assert.equal((await send('creator/notice','other',notice))[0],409)
 assert.equal((await send('creator/notice',owner,notice))[0],200)
 assert.throws(()=>interiorEdit(target,[{...own.place,rev:4}]),/changed/)
 assert.throws(()=>interiorEdit({...target,full:true},[own.place]),/already has 4/)
-const returned=roomKit(site,target,edit)
+const returned=await roomKit(site,target,edit)
 assert.deepEqual(returned.update,{id:saved.id,revision:3})
 assert.deepEqual(returned.street.houses[0].occupancy.rooms.map(q=>q.entrance),[2,1])
 assert.deepEqual(returned.street.houses[0].occupancy.rooms[0],pkg.street.houses[0].occupancy.rooms[0])
@@ -379,7 +387,7 @@ assert(!legacy.street.doors.some(canBuildInterior)) // Read-only study.
 const copy=play.load({site:oldSite,pkg:sample.package,place:{id:'practice-draft',draft:true}})
 const last=streetInterior(copy.street.doors.at(-1))
 assert.equal(interiorEdit(last,[]),null)
-const newer=roomKit(oldSite,last)
+const newer=await roomKit(oldSite,last)
 assert.equal(newer.street.version,3)
 assert.equal(newer.update,undefined)
 assert.deepEqual(newer.street.houses.map(h=>h.doors),sample.package.street.houses.map(h=>h.doors))

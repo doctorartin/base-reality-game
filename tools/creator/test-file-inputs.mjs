@@ -91,7 +91,7 @@ checks.record('chooser.cancel',startAttempt())
 // A validated private receipt has no filename, picker event or manual
 // conversion. Stage bins measure the stamps, not when the app reopened.
 const pilot={...startAttempt({scope:'block'}),clock:Date.now()+1}
-for(const step of ['kit.requested','kit.prepared','transfer.x','kit.triggered','kit.confirmed','assistant.codex','delivery.opted','delivery.started','delivery.checking'])
+for(const step of ['kit.requested','kit.prepared','transfer.x','kit.triggered','kit.confirmed','assistant.codex','delivery.enabled','delivery.started','delivery.report','delivery.checking'])
   checks.record(step,pilot)
 checks.record('delivery.available',{...pilot,latency:16*60000})
 checks.record('delivery.received',{...pilot,latency:305000})
@@ -117,7 +117,7 @@ assert(!data.partial)
 const {files}=data
 const paths=data.returns
 assert.equal(paths.length,1)
-assert.ok(paths[0].confirmed&&paths[0].assistant&&paths[0].opted&&paths[0].started&&paths[0].checking&&
+assert.ok(paths[0].confirmed&&paths[0].assistant&&paths[0].opted&&paths[0].started&&paths[0].reported&&paths[0].checking&&
   paths[0].available&&paths[0].retrieved&&paths[0].privateFrame&&paths[0].playable&&paths[0].fromLink)
 assert.equal(paths[0].channel,'x')
 assert.equal(paths[0].manual,false)

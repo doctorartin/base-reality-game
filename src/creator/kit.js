@@ -234,7 +234,7 @@ export function makeKit(options){
 }
 // City workspaces share a single copy of the exact offline engine, assets,
 // checker and examples. Geometry, surveys and build records stay per site.
-export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,original,edit,scope,onFormat,world},chunkOnly=false){
+export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,original,edit,scope,onFormat,world,navigation,pass,origin},chunkOnly=false){
   if(original&&edit)site={...site,update:{id:edit.id,revision:edit.rev}}
   const point=map.room?.mark||site.mark,[lon,lat]=point,output={},audit=evidence(site,map)
   const references={coordinates:pp(point),...(map.streetArea?{streetArea:true}:{}),
@@ -375,6 +375,6 @@ export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,orig
   put('examples/wing.site.json',hall)
   put('examples/wing.json',test,true)
   put('examples/wing.steps.json',wingTrace())
-  conciergeKit(output,{name,editing:!!original})
+  conciergeKit(output,{name,editing:!!original,navigation,pass,origin})
   return output
 }

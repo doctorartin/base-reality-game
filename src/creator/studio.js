@@ -1,4 +1,7 @@
-import {offerReturn,makePass,renew,waiting,endReturn,checkReturn,storeReturn,destroy} from './delivery.js'
+import {watchReturns} from './inbox-watch.js'
+import {preferences,onPreferenceChange,explain,starter,assistantURL} from './builder-info.js'
+import {makeNavigation,fileStamp,fingerprint,buildUrl,readBuildUrl,acceptsBuild} from './delivery-protocol.js'
+import {offerReturn,makePass,waiting,endReturn,storeReturn,destroy} from './delivery.js'
 import {removeVersion,saveKit,kitBytes,recentBuilds,matchKit,markBuild,rememberDraft,newBuildId} from './build-saves.js'
 import {areaVersions,startAttempt,locationFor,localLocation,groupDrafts,previewName,revisionTarget} from './build-path.js'
 import providers from './assistants.json' with {type:'json'}
@@ -14,7 +17,7 @@ import {outcomes,referralChannels} from './check-codes.js'
 import {campaign} from '../play-events.js'
 import {checkContext,inspectFile,stepOf,samePlan,storageStep,publicationStep,versionBucket} from './check-file.js'
 import {checkCityPackage,cityFormat} from './city-contract.js'
-import {api,event,track,builderChecks,excludedBrowser} from '../community.js'
+import {api,event,track,builderChecks,excludedBrowser,ownerPreview} from '../community.js'
 import {world} from '../shared.js'
 import {availableMarks} from './picker.js'
 import {mapShortcut} from '../input-context.js'
@@ -33,7 +36,7 @@ import {geographicPlan} from './geo-plan.js'
 import {planWithSurveys} from './geo-patch.js'
 import {loadGuides,unloadGuides} from './geo-data.js'
 import {geographic} from './geo-ring.js'
-import {rememberBoundary,takeBoundary} from './area-return.js'
+import {takeBoundary} from './area-return.js'
 import {edgePin} from './site.js'
 import {exactCoordinates} from './reference.js'
 import {loadStreets,unloadStreets,compactLevels} from './compact-street.js'
@@ -48,7 +51,7 @@ const guestPreview=()=>document.body.hasAttribute?.('data-creator-preview')
 import {call,listPlaces,pack,route,drafts,conflictOf,draftId,sharePlace,readBuild,publishedRoute} from './store.js'
 import {retainRight} from './area-owner.js'
 import {cityNames,modes,selectionKey,siteFor,surveyFrame,mDist,precision,intersectsPlace,project,local,delta,wrap,contains,atCity} from './site.js'
-import {checkPackage} from './contract.js'
+import {areaOf,checkPackage} from './contract.js'
 // The route, not the current street, determines the mode. It remains a
 // private preview through indoor transitions, streaming, reset and sign-in.
 export const canBuildInterior=door=>!draftId&&roomEligible(door)
@@ -193,7 +196,6 @@ function repairText(d){
       'Run node city.mjs finish. Return only the combined .br.json named in the kit, never the temporary place.br.json or a progress file.')
   return 'Repair my Base Reality package at '+(d.selection?selectionKey(d.selection):'the site in the original kit')+'. '+
     problem+(d.edit&&d.conflict?'I am supplying the latest update kit for this same place. Apply only my intended changes to its current work.json. Preserve the new update.id and update.revision, footprint and connections. ':
-      d.conflict?'I am supplying a fresh kit for a different location. Rebase only the proposed addition onto its exact boundary and fixed connections. ':
       'Use the original kit and uploaded file. Fix the cited fault only. ')+
     'Preserve protected buildings, streets, entrances, existing gameplay and unaffected targets. Run node finish.mjs work.json and return one checked .br.json file using the regional filename in START.md.'
 }
@@ -274,14 +276,36 @@ function unreadable(file,known,ctx,step='file.read'){
   checkNote(step,ctx)
 }
 function savedRepair(d,ctx,storage){
+  // A different contribution won the location. A new kit is for a
+  // different geography, so copying a technical repair prompt cannot help.
+  if(d.conflict&&!d.edit){
+    let location
+    try{location=localLocation(d,model.atlas)}catch{}
+    const onMap=el('creatorMap').open&&model.building
+    if(onMap&&['restoring','downloaded','import','confirm'].includes(model.stage))dismiss(false)
+    panel(storage?'Keep your original file':'File saved in this browser',
+      d.step==='site.stale'?'This area changed':'This spot is built')
+    paragraph(d.error,'br-box br-warn')
+    if(storage)paragraph(outcomes[storage][1])
+    if(draftId)command('Back to preview',closePanel,true)
+    else command('Pick another place',()=>{
+      closePanel()
+      dismissReceipt()
+      openStudio({mode:'area',ll:location?.pin,scale:1.55})
+    },true)
+    original(d)
+    if(d.step)checkNote(d.step,ctx)
+    if(onMap&&location?.pin&&location.ring?.length)
+      model.controller.frameSite(location.ring,location.pin,80,false)
+    return
+  }
   const stale=d.edit&&d.conflict
   const mismatch=d.revisionOf&&d.step==='package.selection'
   panel(storage?'Keep the original on your device':'Draft saved on this device',
     mismatch?'Different area':stale?'Start from the latest version':d.conflict?'This spot is built':'One repair needed')
   paragraph(mismatch?'Choose the finished .br.json for this exact area. Your previous preview is safe.':d.error,'br-box br-warn')
   if(storage)paragraph(outcomes[storage][1])
-  if(d.conflict)paragraph(stale?'Get an update kit from your shared place. Send it with this repair request. The original link stays the same.':
-    'The accepted build keeps this location. You can recover your file and choose another site.')
+  if(stale)paragraph('Get an update kit from your shared place. Send it with this repair request. The original link stays the same.')
   if(mismatch)command('Choose the matching file',()=>fileChooser(revisionTarget(d)),true).id='chooseRevision'
   const details=mismatch?node(body(),'details','','area-details'):body()
   if(mismatch)node(details,'summary','Repair instructions')
@@ -296,20 +320,37 @@ function savedRepair(d,ctx,storage){
     command(draftId?'Keep playing':'Back to area',closePanel)
   }
   else if(stale)command('Open current version',()=>jump(d.edit))
-  else if(d.conflict)command('Pick another place',()=>{closePanel();openStudio()})
   else command(d.renewCity?'Upload progress to renew':'Upload repaired package',()=>fileChooser(d))
   original(d)
   if(d.step)checkNote(d.step,ctx)
 }
-function saveCandidate(d){
+function saveCandidate(d,manualKit){
   const {pendingId,...row}=d
-  return pendingId?drafts('batch',[row],pendingId):drafts('put',row)
+  return pendingId||manualKit?drafts('batch',[row],pendingId,manualKit):drafts('put',row)
 }
 // Reopening a saved error only renders it. It never counts a new failure.
 async function correction(d,step,ctx,detail='',conflict=false){
   if(ctx.interrupted)return
   recordCheck(step,ctx)
   d.step=step;d.error=[detail,outcomes[step][1]].filter(Boolean).join(' ');d.conflict=conflict
+  if(blockedReturn(d)){
+    d.status='blocked'
+    d.playable=false
+    // A competing publication can win while rights confirmation is open.
+    // Keep an already running preview, but don't offer a second publication.
+    if(step==='publish.conflict'){
+      d.error='A public build now covers this spot. Your file is still private. Download it to keep a copy.'
+      if(d.id===draftId&&active?.draft)identify(active,d)
+    }
+    // A manual file opened via the import link was checked against that
+    // navigation reference before the live coverage check. Preserve it for
+    // recovery even though the draft will never be offered as a preview.
+    if(d.route?.navigation&&d.package&&!d.navigation){
+      d.navigation=d.route.navigation
+      d.fileStamp=await fileStamp(d.navigation,await fingerprint(d.raw))
+      delete d.route
+    }
+  }
   let storage
   try{await saveCandidate(d);refreshLocal()}catch(e){storage=storageStep(e);recordCheck(storage,ctx)}
   if(ctx.interrupted)return
@@ -375,7 +416,14 @@ async function upload(file,known,retry=false,ctx=uploadContext(known,retry)){
   finally{if(currentUpload===ctx)currentUpload=null}
 }
 async function associate(d,ctx,pkg,sites){
-  const kit=await matchKit(pkg,ctx.build)
+  const matching=await matchKit(pkg,ctx.build,d.route?.navigation,true)
+  const kit=d.route&&matching?.navigation!==d.route.navigation?null:matching
+  const navigation=d.route?.navigation||kit?.navigation
+  if(navigation){
+    d.navigation=navigation
+    d.fileStamp=await fileStamp(navigation,await fingerprint(d.raw))
+  }
+  delete d.route
   if(ctx.interrupted)return
   if(kit?.build){
     const explicit=ctx.resumed&&ctx.build===kit.build
@@ -407,7 +455,7 @@ async function offerPreview(d,ctx){
     // A replacement file can be checked in play. It must not open the
     // building map, and cancelling leaves the current playable copy alone.
     panel('Private preview','Preview '+previewName(d)+'?','confirm')
-    paragraph(cityArea(d.area)+' · Area verified')
+    paragraph(cityArea(d.area,d.selection)+' · Area verified')
     command('Preview world',()=>previewJump(d.ids?.[0]||d.id,ctx),true).id='confirmPreview'
     command('Choose another file',()=>fileChooser(d.revisionOf?revisionTarget(d):undefined)).id='chooseAnother'
     command('Cancel',closePanel)
@@ -419,6 +467,7 @@ async function offerPreview(d,ctx){
   enterBuilder()
   model.work=ctx
   locate(d,'confirm')
+  displayReceipt(d)
   refreshLocal()
 }
 async function checkUpload(file,known,retry,ctx){
@@ -432,11 +481,24 @@ async function checkUpload(file,known,retry,ctx){
   const {step,raw,pkg}=result
   if(raw==null)return unreadable(file,known,ctx,step)
   const d={id:crypto.randomUUID(),date:Date.now(),name:'Build file',raw,...signals(ctx),scope:ctx.scope,trial:ctx.trial,
-    inputFlow:ctx.probe?ctx.flow:retry?known?.inputFlow:undefined,
+    route:known?.route,inputFlow:ctx.probe?ctx.flow:retry?known?.inputFlow:undefined,
     inputAttempt:ctx.probe?ctx.attempt:retry?known?.inputAttempt:undefined,revisionOf:known?.revisionOf,preferredOnly:!!known?.preferredOnly,selection:known?.preferredOnly?undefined:known?.selection,
     renewCity:known?.renewCity,expectedPlan:known?.preferredOnly?undefined:known?.expectedPlan,combined:ctx.version==='city1',
     pendingId:retry?(known?.pending?known.id:known?.pendingId):undefined}
   if(step)return correction(d,step,ctx,result.detail)
+  if(d.route&&!await acceptsBuild(d.route,pkg,raw).catch(()=>false)){
+    if(ctx.interrupted)return
+    // This could be a valid file from another return. Do not save an
+    // unrelated artifact under this link or ask the AI to change it.
+    recordCheck('package.selection',ctx)
+    ctx.finished=true
+    panel('File check','Choose the matching file')
+    paragraph('This file doesn’t match the linked build and revision. Choose the original .br.json from that AI response.','br-box br-warn')
+    command('Choose the matching .br.json',()=>fileChooser(known),true).id='chooseMatching'
+    if(known?.preferredOnly)command('Upload a different area',()=>fileChooser()).id='uploadOther'
+    command('Back',closePanel)
+    return
+  }
   if(d.revisionOf&&!d.selection&&!d.expectedPlan)
     return correction(d,'package.selection',ctx,'Reopen your original build to check this revision.')
   let directory,atlas
@@ -473,16 +535,15 @@ async function checkUpload(file,known,retry,ctx){
     await associate(d,ctx,d.package,[site])
     if(ctx.interrupted)return
     d.canAddRoom=streetRooms(d.package,{draft:true}).some(r=>!r.full)
-    await saveCandidate(d)
+    const kit=ctx.issuedKit
+    const savedManually=await saveCandidate(d,kit)
+    if(savedManually&&kit){
+      endReturn(kit).then(()=>reportPass(kit,'delivery.revoked'),()=>reportPass(kit,'delivery.failed'))
+      scheduleReturns(12000)
+    }
   }catch(e){return retryable(d,storageStep(e),ctx)}
   changes?.postMessage('refresh')
   recordCheck('storage.saved',ctx)
-  // Manual receipt wins only after validation and durable local storage.
-  // Stop the same kit's pending lease before starting a publication.
-  if(ctx.issuedKit)try{
-    await endReturn(ctx.issuedKit)
-    reportPass(ctx.issuedKit,'delivery.revoked')
-  }catch{reportPass(ctx.issuedKit,'delivery.failed')}
   return offerPreview(d,ctx)
 }
 function busy(label){
@@ -698,7 +759,7 @@ function setupHandle(d){
 }
 const publishLabel='Publish displayed area'
 function publicationNote(d){
-  if(d.area)paragraph(cityArea(d.area)+' · Private until published','review-area')
+  if(d.area)paragraph(cityArea(d.area,d.selection)+' · Private until published','review-area')
   paragraph('Check the whole area before sharing it. Only publish work you have the rights to share.')
   if(guestPreview())paragraph('This test map is separate from the live game.','br-box')
 }
@@ -706,6 +767,7 @@ function returnToPlay(){
   command(el('creatorMap').open?'Back to area':'Keep playing',closePanel)
 }
 function review(d){
+  if(blockedReturn(d))return savedRepair(d,draftContext(d))
   if(d.cityRoot||d.cityPlan)return cityReview(d).catch(e=>issue(e.message))
   panel('Private preview',previewName(d),'review')
   if(d.saveWarning)paragraph('The preview opened, but its progress could not be saved. Keep the original .br.json before leaving.','br-box br-warn')
@@ -945,11 +1007,11 @@ function reset(stage,point=null){
   selectionId++
   model.buildArea=model.resumeRow=model.temporaryZip=model.list=model.kitStage=null
   model.pickingBlock=''
-  model.aiGuide=false
   model.linkedKit=false
-  model.passSection=null
+  model.returnRoute=null
   model.direct=false
   content().inert=false;el('uploadBuild').disabled=false
+  if(stage!=='restoring'&&stage!=='downloaded'&&stage!=='import'&&stage!=='confirm'&&stage!=='return')dismissReceipt()
   if(el('atlasTip').lastChild)el('atlasTip').lastChild.textContent='Tap anywhere to play or build'
   Object.assign(model,{stage,point,vicinity:null,streetBlocked:false,landing:null,visiting:false,selectionCounted:false,proposal:null,chosenCity:null,cityStep:'',cityOptions:null,cityRange:null,citySizes:null,lockedCity:null,growthFrom:null,centre:null,adjusting:false,opportunity:null,house:null,doors:[],door:null,room:null,stop:null,city:null,site:null,name:'',edit:null,
     published:null,survey:null,areaPlan:null,choices:[],chosen:null,success:null,reason:'',
@@ -967,6 +1029,8 @@ function back(){
   if(!el('findPanel').hidden)return hideFind()
   if(model.direct||['browse','restoring'].includes(model.stage))return el('creatorMap').close()
   if(model.stage==='downloaded'&&model.kitStage){
+    dismissReceipt()
+    model.returnRoute=null
     model.stage=model.kitStage
     model.kitStage=model.buildArea=model.resumeRow=model.temporaryZip=null
     render()
@@ -1052,6 +1116,7 @@ async function checkedSummaries(options){
   if(!rows.length)return rows
   const atlas=await pack('registry').catch(()=>null)
   for(const row of rows){
+    if(row.kit&&row.returnBlocked){row.stale=true;continue}
     if(row.error||row.pending||row.progress||row.trial||row.renewCity||row.missingPart)continue
     // The game already reads the registry. Compare the inexpensive pin on
     // the HUD too, without opening large legacy packages before the map.
@@ -1076,7 +1141,7 @@ async function checkedSummaries(options){
   }
   return rows
 }
-let localRead=0,changes,navContext
+let localRead=0,localTask,changes,navContext
 const seenNav=new Set()
 export function navigationCheck(step){
   if(seenNav.has(step)||seenNav.size>=24)return
@@ -1105,11 +1170,16 @@ export function regionalBuild(active){
   if(active)navigationCheck('street.shown')
   updateBuildButton()
 }
-async function refreshLocal(redraw=false){
-  const n=++localRead
+function refreshLocal(redraw=false){
+  // A read started by a focus event or a collection can supersede map
+  // startup. Navigation must wait for that newer result too. Otherwise
+  // an issuing browser can briefly look like a different, empty one.
+  return localTask=readLocal(++localRead,redraw)
+}
+async function readLocal(n,redraw){
   try{
     const rows=await checkedSummaries()
-    if(n!==localRead)return
+    if(n!==localRead)return localTask
     const {choices,markers,started}=groupDrafts(rows)
     const newest=groupDrafts(rows.filter(d=>!d.error&&!d.stale&&!d.missingPart&&!d.pending)).newest
     // A restored receipt must never obscure a working preview on the same spot.
@@ -1122,7 +1192,8 @@ async function refreshLocal(redraw=false){
       if(redraw&&model.stage==='browse'&&model.building&&!el('buildPanel').open)render()
     }
   }catch{
-    if(n===localRead){model.noStorage=true;model.local=null;updateBuildButton()}
+    if(n!==localRead)return localTask
+    model.noStorage=true;model.local=null;updateBuildButton()
   }
 }
 function trail(current=1){
@@ -1135,31 +1206,45 @@ function trail(current=1){
   ]
   steps.forEach(([label,path],i)=>{
     const receipt=model.stage==='downloaded'
-    const complete=i+1<current&&(i!==0||current===3||model.resumeRow?.zipConfirmed||inProgress(model.resumeRow))
+    const complete=i+1<current
     const step=node(list,'li','',i+1>current?'later':complete?'complete':i+1===current?'current':'')
     if(i+1===current)step.setAttribute('aria-current','step')
     let cell=step
-    if(current!==3&&(i===1||i===0&&(receipt||model.aiGuide))){
-      cell=btn(step,'',()=>{
-        if(receipt)return kitStep(model.resumeRow,i===1)
-        model.aiGuide=i===1&&!model.aiGuide
-        render()
-        el('stepAI')?.focus({preventScroll:true})
-      },'step-link')
+    if(receipt&&current!==3&&!workingOn(model.resumeRow)&&model.resumeRow?.zipConfirmed&&i<2){
+      cell=btn(step,'',()=>kitStep(model.resumeRow,i===1),'step-link')
       cell.id=i?'stepAI':'stepKit'
-      if(i)cell.setAttribute('aria-expanded',String(current===2))
     }
-    icon(node(cell,'span'),i===0&&complete?'M5 12l5 5L20 6':path)
+    icon(node(cell,'span'),complete?'M5 12l5 5L20 6':path)
     node(cell,'b',(i+1)+' '+label)
   })
 }
-const assistants='GPT-6.3 Astra or Claude Opus 5.6'
-function assistantTiles(ready){
-  node(content(),'p',ready?'Open your AI and attach the downloaded ZIP.':'Download the ZIP first. Open your AI and attach the ZIP yourself.','journey-copy')
+function assistantTiles(){
+  const start=node(content(),'div','','ai-start')
+  const copy=link(start,'Copy start prompt',async button=>{
+    try{
+      await navigator.clipboard.writeText(starter)
+      if(!button.isConnected)return
+      button.textContent='Prompt copied'
+      start.querySelector('textarea')?.remove()
+    }catch{
+      if(!button.isConnected)return
+      const text=start.querySelector('textarea')||node(start,'textarea',starter)
+      text.setAttribute('aria-label','Start prompt to copy')
+      text.readOnly=true
+      text.rows=3
+      button.textContent='Select prompt to copy'
+      text.focus()
+      text.select()
+      text.setSelectionRange(0,starter.length)
+    }
+  },'copyStart')
+  copy.setAttribute('aria-live','polite')
+  copy.title=starter
+  node(start,'p','Send with your ZIP in one message.','journey-copy')
   const tiles=node(content(),'div','','ai-tiles')
   for(const [name,data] of Object.entries(providers)){
     const tile=node(tiles,'a',name==='codex'?'Codex':'Claude')
-    tile.href=data.href
+    tile.href=assistantURL(name)
     tile.addEventListener('click',()=>recordCheck('assistant.'+name,model.work))
     tile.target='_blank'
     tile.rel='noopener noreferrer'
@@ -1172,13 +1257,64 @@ function assistantTiles(ready){
     mark.style.stroke='none'
     icon(tile,'M6 18 18 6M7 6h11v11','outside-arrow')
   }
-  node(content(),'p','Return here with one finished .br.json file.','journey-copy')
+}
+function infoButton(title){
+  const button=btn(title.parentNode,'',()=>information(),'how-builder')
+  title.after(button)
+  button.id='howToBuild'
+  button.setAttribute('aria-label','How building works')
+  button.setAttribute('aria-haspopup','dialog')
+  icon(button,'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5m0-9v.3')
+}
+function builderHeading(name,change=false){
+  const title=heading(name)
+  const header=node(content(),'div','','area-heading build-heading')
+  header.append(title)
+  infoButton(title)
+  if(change)link(node(header,'div','','city-links'),'Change area',changeStreet,'changeStreet')
+  return title
+}
+function information(target){
+  const active=model.resumeRow
+  const row=active?.kit?active:model.local?.rows.find(r=>r.kit&&r.build===active?.build)
+  const eligible=!active&&offerReturn(model,model.site)
+  const site=model.site,chosen=model.chosen
+  const context=!active&&site?.units?[geographicLabel(site),chosen?.connected?'Shares a playable boundary. Check terrain and crossings.':'Can be built independently.',
+    model.audit&&workPlan(site,model.audit).comparison,chosen?.stop].filter(Boolean).join(' · '):''
+  recordCheck(target?'kit.help':'kit.info',model.work)
+  const old=selectionId,oldStage=row?.returnStage,oldReports=row?.reporting
+  explain({row,eligible,target,context,again,zip:model.temporaryZip,
+    site:()=>siteFor(model.atlas,row.selection),report:step=>reportPass(row,step),save:download,
+    transfer:(r,host)=>openElsewhere(r,browserRoute(navigator.userAgent,document.referrer),host),
+    onReturn(){
+      if(selectionId!==old||!el('creatorMap').open)return
+      if(eligible)showPrivacy()
+      const change=row&&(oldStage!==row.returnStage||oldReports!==row.reporting)
+      if(change)changes?.postMessage('refresh')
+      if(active?.kit&&!active.volatile){
+        // While the guide had focus the watcher could update the local
+        // record, but must never take the player out of that page. Read it
+        // on close even if the latest server report hasn't changed again.
+        if(change)render()
+        refreshLocal().then(()=>{
+          if(here(old)&&focusedKit()===active.id)return showCollected(undefined,true)
+        }).catch(()=>{})
+        scheduleReturns(100)
+      }else if(change)refreshLocal()
+    }})
+}
+function showPrivacy(){
+  const privacy=el('kitPrivacy')
+  const available=offerReturn(model,model.site)&&preferences().automatic
+  privacy.textContent=!available?'Keep the ZIP private. Upload the finished file here.':
+    ownerPreview?'Keep the ZIP private. AI return requires test site access.':
+      'Keep the ZIP private. AI can return your file here.'
+  privacy.hidden=false
 }
 function introduction(){
-  if(model.linkedKit)note('Same selected area. Prepare a new ZIP here. Private return stays with the browser that issued it.')
-  trail(model.aiGuide?2:1)
-  if(model.aiGuide)assistantTiles(false)
-  else node(content(),'p','Download the ZIP, attach it to '+assistants+', then upload the finished .br.json.','journey-copy')
+  if(model.linkedKit)note('Same area · A new ZIP will be prepared in this browser.')
+  trail()
+  showPrivacy()
 }
 const cityPrompt='Choose a yellow city or tap any unbuilt spot.'
 function moreDrafts(){
@@ -1194,7 +1330,7 @@ function buildHome(){
     moreDrafts()
     heading('Choose an area')
     const ready=newest.playable||newest.verifiedLegacy
-    const state=newest.offline?'Reconnect to check':newest.stale?'Needs update':newest.returnStage?labelFor(newest):newest.kit?newest.legacy?'Saved area':newest.zipConfirmed?'ZIP confirmed':'ZIP prepared':ready?'Private preview':newest.error?'Needs repair':newest.pending?'Ready to retry':'Ready to preview'
+    const state=newest.offline?'Reconnect to check':newest.stale?'Needs update':newest.returnStage?labelFor(newest):newest.kit?newest.legacy?'Saved area':newest.zipConfirmed?'ZIP confirmed':'ZIP prepared':ready?'Private preview':newest.step==='site.overlap'?'Already built':newest.error?'Needs repair':newest.pending?'Ready to retry':'Ready to preview'
     node(content(),'p',previewName(newest)+' · '+state,'resume-name')
     const next=newest.offline?'Recover file':newest.stale?'Recover original':newest.kit?newest.legacy?'View saved area':'Resume build':newest.error?'Review repair':newest.pending?'Retry check':'Review package'
     const primary=action(ready?'Open saved area':next,()=>resumeBuild(newest),'continueBuild')
@@ -1203,18 +1339,17 @@ function buildHome(){
     if(newest.legacy&&newest.kit)note('This older kit saved its location only. Upload its finished file or reopen the area for a new ZIP.')
   }else{
     moreDrafts()
-    heading('Build your city')
+    builderHeading('Build your city')
     node(content(),'p',model.cityLabels?.length?cityPrompt:model.problem?'Upload a package or retry the map.':'Loading cities… You can already upload a package.','start-copy').id='cityPrompt'
-    trail(model.aiGuide?2:1)
-    if(model.aiGuide)assistantTiles(false)
+    trail()
     if(model.noStorage)note('Allow storage to save kits and previews here. Keep a copy of every file.')
   }
   const span=el('uploadBuild').querySelector('span')
   if(span)span.textContent=newest?'Upload a package':'Already have a package? Upload'
 }
 function draftStatus(d){
-  return d.shared?'Published · ZIP copy':d.offline?'Reconnect to check':d.stale?'Needs update':
-    d.returnStage?labelFor(d):d.kit?d.legacy?'Saved area':'Builder kit':d.error?'Needs repair':d.pending?'Retry check':
+  return d.shared?'Published · ZIP copy':d.returnBlocked?'Already built · ZIP copy':d.offline?'Reconnect to check':d.stale?'Needs update':
+    d.returnStage?labelFor(d):d.kit?d.legacy?'Saved area':'Builder kit':blockedReturn(d)?'Already built':d.error?'Needs repair':d.pending?'Retry check':
     d.progress?'Checkpoint':d.playable||d.verifiedLegacy?'Private preview':'Ready to preview'
 }
 const versionLabel=d=>draftStatus(d)+(d.date?' · '+when(d.date):'')
@@ -1262,13 +1397,13 @@ async function askDelete(d){
   const number=versions.findIndex(row=>row.id===d.id)+1
   panel('Saved in this browser',versions.length>1?'Delete this version?':'Delete this draft?')
   const ticket=panelId
-  paragraph(previewName(d)+(d.area?' · '+cityArea(d.area):'')+' · '+
+  paragraph(previewName(d)+(d.area?' · '+cityArea(d.area,d.selection):'')+' · '+
     (versions.length>1?number+' of '+versions.length+' · ':'')+versionLabel(d))
   if(d.returnMark&&waiting(d))paragraph('This also revokes the private return pass and deletes any uncollected file.')
   paragraph((d.kit&&!d.legacy?'This removes the kit and its saved ZIP.':d.kit?'This removes the saved area.':
     'This removes this version and its private preview data.')+' Other versions, downloaded files and published work stay unchanged.')
   if(hold?.ref)paragraph('Deleting this last local version also releases your reservation for the selected area.')
-  if(hold?.city)paragraph('This is your last saved centre here. Deleting it also releases your reservation, so another builder can reserve it.')
+  if(hold?.city)paragraph('This is your last saved centre here. Deleting it also releases your reservation.')
   if(hold?.guest)paragraph('You’re signed out. Deleting here won’t release an account reservation. Sign in first if you have one.')
   cancelDelete=()=>navigationCheck('draft.cancel')
   const cancel=command('Cancel',closePanel)
@@ -1347,8 +1482,8 @@ function draftList(){
     icon(remove,'M4 6h16M9 6V3h6v3M6 6l1 14h10l1-14M10 10v6m4-6v6')
     const choose=d=>{
       current=d
-      const title=d.error&&outcomes[d.step]?outcomes[d.step][0]:previewName(d)
-      name.textContent=title+(names.get(title)>1&&d.area?' · '+cityArea(d.area):'')
+      const title=d.error&&outcomes[d.step]&&!(d.conflict&&d.name)?outcomes[d.step][0]:previewName(d)
+      name.textContent=title+(names.get(title)>1&&d.area?' · '+cityArea(d.area,d.selection):'')
       sub.textContent=versions.length>1?'':draftStatus(d)+(d.date?' · '+draftDay.format(d.date):'')
       sub.hidden=versions.length>1
       remove.hidden=!!d.shared
@@ -1366,13 +1501,14 @@ function draftList(){
   const upload=action('Upload a package',()=>fileChooser(),'uploadExisting')
   icon(upload,'M12 15V3m-5 5 5-5 5 5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4')
 }
-function locate(row,stage){
+function locate(row,stage,route){
   const location=localLocation(row,model.atlas)
   const direct=model.stage==='restoring'
   reset(stage,location.pin)
   model.direct=direct
   model.buildArea=location
   model.resumeRow=location
+  if(route)model.returnRoute=route
   render()
   model.controller.frameSite(location.ring,location.pin,Math.min(50,Math.max(14,Math.sqrt(location.area))),!direct)
 }
@@ -1390,7 +1526,7 @@ function rememberChoice(row){
   const known=local?.choices.find(item=>item.id===row.id)
   if(known)local.newest=known
 }
-async function resumeBuild(row){
+async function resumeBuild(row,route){
   hideFind()
   enterBuilder()
   model.work=startAttempt({...row,resumed:true},row.kit?'import':'retry')
@@ -1403,13 +1539,14 @@ async function resumeBuild(row){
       return
     }
     recordCheck('kit.resumed',model.work)
-    model.passSection=null
     if(!row.volatile){
       rememberChoice(row)
       markBuild(row.id,{resumed:true}).catch(()=>{})
     }
-    locate(row,'downloaded')
-    if(row.aiOpen)recordCheck('kit.instructions',model.work)
+    locate(row,'downloaded',route)
+    if(!model.direct||!location.hash.startsWith('#br-'))displayReceipt(row)
+    if(waiting(row))scheduleReturns(100)
+    if(row.aiOpen&&route?.kind!=='import')recordCheck('kit.instructions',model.work)
     if(!row.volatile)kitBytes(row).then(zip=>{if(model.resumeRow===row)model.temporaryZip=zip}).catch(()=>{})
     return
   }
@@ -1431,24 +1568,42 @@ async function resumeBuild(row){
   rememberChoice(row)
   rememberDraft(row.id).catch(()=>{})
   locate(row,row.playable||row.verifiedLegacy?'return':'confirm')
+  displayReceipt(row)
 }
 function confirmation(row,playable){
   const label=previewName(row)
-  heading(playable?label:'Preview '+label+'?')
-  const matched=row.direct?'Preview ready':row.status==='matched'?'Package matched':'Area verified'
-  if(playable)icon(node(content(),'p','Private preview','area-meta kit-ready'),'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3')
-  else node(content(),'p',cityArea(row.area)+' · '+matched,'area-meta')
-  if(!playable)trail(3)
-  if(!playable&&row.status!=='matched')note('No matching kit on this device. Check the area from your file on the map before continuing.')
-  const main=action(playable?'Continue preview':'Preview world',()=>previewJump(row.ids?.[0]||row.id,model.work),'confirmPreview')
-  icon(main,'M6 4v16l13-8Z')
-  const options=node(content(),'div','','journey-links')
+  builderHeading(label)
   if(playable){
+    icon(node(content(),'p','Private preview','area-meta kit-ready'),'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3')
+    trail(3)
+  }
+  else{
+    icon(node(content(),'p','Build received · Preview ready','area-meta kit-ready'),'M4 12l5 5L20 6')
+    trail(3)
+    const copy=row.status==='matched'?'Only visible to you until published.':'Check the area on the map. This preview is private.'
+    icon(node(content(),'p',copy,'private-review'),'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3')
+  }
+  const explore=()=>previewJump(row.ids?.[0]||row.id,model.work)
+  if(playable){
+    action('Review & publish',()=>reviewSaved(row),'reviewSaved')
+    const options=node(content(),'div','','journey-links')
+    link(options,'Continue preview',explore,'confirmPreview')
     link(options,'Upload a revision',()=>fileChooser(revisionTarget(row)),'uploadRevision')
-    link(options,'Review & publish',()=>reviewSaved(row),'reviewSaved')
-  }else link(options,'Choose another file',()=>fileChooser(row.revisionOf?revisionTarget(row):undefined),'chooseAnother')
-  const kit=model.local?.rows.find(d=>d.kit&&d.build&&d.build===row.build)
-  if(kit&&playable)link(options,'Download ZIP again',()=>again(kit),'downloadSaved')
+  }else{
+    const main=action('Preview world',explore,'confirmPreview')
+    icon(main,'M6 4v16l13-8Z')
+    const options=node(content(),'div','','journey-links')
+    link(options,'Choose another file',()=>fileChooser(row.revisionOf?revisionTarget(row):undefined),'chooseAnother')
+    const sheet=content()
+    const info=document.createElement('div')
+    info.className='confirm-info'
+    for(const child of [...sheet.children])if(![main,options].includes(child))info.append(child)
+    const footer=node(sheet,'div','','confirm-actions')
+    footer.append(main,options)
+    sheet.prepend(info)
+    stopSheet=watchDetails(sheet,info)
+  }
+
   if(playable&&row.canAddRoom!==false&&!row.cityPlan&&!row.ids&&row.selection?.kind!=='interior'){
     const doors=node(content(),'details','','notice-info draft-rooms')
     node(doors,'summary','Build inside').id='savedInteriors'
@@ -1476,55 +1631,8 @@ function confirmation(row,playable){
       }catch{if(here(token))node(choices,'p','Reconnect and reopen the saved area to check its doors.')}
     }
   }
-  moreDrafts()
-  if(!playable){
-    const sheet=content()
-    const info=document.createElement('div')
-    info.className='confirm-info'
-    for(const child of [...sheet.children])if(![main,options,el('allDrafts')].includes(child))info.append(child)
-    icon(node(info,'p','Only visible to you until published.','private-note'),'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3')
-    const footer=node(sheet,'div','','confirm-actions')
-    footer.append(main,options)
-    options.append(el('allDrafts'))
-    sheet.prepend(info)
-    stopSheet=watchDetails(sheet,info)
-  }
-}
-function buildHelp(row){
-  const ctx=model.work
-  recordCheck('kit.help',ctx)
-  panel('Builder help','Get your .br.json')
-  paragraph('Attach the whole ZIP to '+assistants+' in a chat that can run code and return files. Opening a link doesn’t transfer anything.')
-  paragraph('Can’t attach a ZIP? Extract it on a computer. Open the folder in Codex or Claude Code and ask it to follow START.md. Some accounts need setup first.')
-  const prompt=node(body(),'textarea')
-  prompt.readOnly=true
-  prompt.setAttribute('aria-label','Message for your assistant')
-  prompt.value='Open the attached Base Reality Builder Kit. Follow START.md, save your progress, build and test the whole selection. Return one clickable download for the finished .br.json. Do not publish it.'
-  command('Copy message',async()=>{
-    try{await navigator.clipboard.writeText(prompt.value);feedback('Message copied.')}
-    catch{prompt.focus();prompt.select();feedback('Select Copy on your device.')}
-  })
-  paragraph('If the chat stops, reopen it and ask it to resume from its last checkpoint. If the file link expired, ask it to attach the checked file again. Save the file to your device and return to Build.')
-  if(builderChecks.allowed()){
-    const linked=builderChecks.linked()
-    const box=node(body(),'fieldset','','help-reasons')
-    node(box,'legend','Where did you get stuck?')
-    node(box,'p',linked?'Optional. Send one answer with your 7-day build checks.':'Optional. Send a 30-day count of this answer without a file or build ID.')
-    for(const [code,label] of [['no_file','AI didn’t produce a file'],['download','Couldn’t download AI output'],['instructions','Didn’t know how to use AI'],['time','Took too long'],['other','Other']]){
-      btn(box,label,async()=>{
-        box.disabled=true
-        const step='help.'+code
-        if(linked&&builderChecks.linked())recordCheck(step,ctx)
-        else if(!await builderChecks.reason(step,ctx)){
-          box.disabled=false
-          return feedback('Answer not sent. Check the connection or your sharing choice.')
-        }
-        box.replaceChildren()
-        node(box,'p','Thanks for telling us.').setAttribute('role','status')
-      },'br-item')
-    }
-  }
-  command('Back to kit',closePanel,true)
+  if(playable)moreDrafts()
+
 }
 function updateState(){
   el('buildList').hidden=!!model.spawn
@@ -1532,12 +1640,13 @@ function updateState(){
   el('modePlay').setAttribute('aria-pressed',String(!model.building))
   el('modeBuild').setAttribute('aria-pressed',String(!!model.building))
   el('closeSheet').hidden=['browse','restoring'].includes(model.stage)
-  const uploading=model.building&&!['restoring','downloaded','confirm','return','drafts'].includes(model.stage)
+  const uploading=model.building&&!['restoring','downloaded','confirm','return','drafts','import'].includes(model.stage)
   if(uploading&&model.stage!=='browse'){
     const text=el('uploadBuild').querySelector('span')
     if(text)text.textContent='Already have a package? Upload'
   }
   el('uploadDock').hidden=!uploading
+  el('kitPrivacy').hidden=!uploading||!(el('kitButton')||el('cityDownload'))
   el('buildPrivacy').hidden=!model.building||model.stage!=='browse'||!builderChecks.allowed()
   if(el('buildPrivacy').hidden)el('buildPrivacy').open=false
   el('creatorMap').dataset.stage=model.stage
@@ -1743,55 +1852,8 @@ function customDistrict(c){
 function cityAlternatives(c,host=content()){
   link(host,c.founder?'Build an area':'Change area',()=>chooseBlock(c),'changeArea')
 }
-function reservation(host,c){
-  const reserved=c.reservation
-  if(reserved&&!reserved.own)return
-  if(!model.directory.signed){
-    signIn(host,cityRoute(c.id),'Sign in to reserve 72 hours')
-    return
-  }
-  link(host,reserved?'Release reservation':'Reserve 72 hours',async()=>{
-    try{await call(reserved?'release':'reserve',{city:c.id})}catch(e){fault('claim',e);throw e}
-    track(reserved?'unreserve':'reserve')
-    await loadCities()
-    if(model.chosenCity!==c)return
-    const updated=model.cityLabels.find(v=>v.id===c.id)
-    if(updated.founder)return selectCity(updated)
-    model.chosenCity=updated
-    render()
-  },reserved?'releaseCity':'reserveCity')
-}
-const effortWarning='Building a full city centre can take 10+ hours of AI-agent work, depending on its size and complexity. For a faster contribution, start with a district or block.'
 function cityEstimate(host,p,c){
-  const {streets,buildings,hours}=p.stats
-  const centre=p.plan.scale==='centre'
-  const estimate=node(host,'div','','city-estimate')
-  node(estimate,'span',(p.estimated&&hours===10?'10+':'~'+hours)+' h with AI')
-  const info=node(estimate,'button','','city-info')
-  info.type='button';info.id='cityInfo';info.title='About this build'
-  info.setAttribute('aria-label',info.title)
-  info.setAttribute('aria-controls','cityDetails')
-  info.setAttribute('aria-expanded','false')
-  icon(info,'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5m0-9v.3')
-  const details=node(content(),'div','','city-details')
-  details.id='cityDetails';details.hidden=true
-  info.onclick=()=>{
-    details.hidden=!details.hidden
-    info.setAttribute('aria-expanded',String(!details.hidden))
-    if(!details.hidden)model.lockedCity=p
-  }
-  if(p.estimated)node(details,'p','This is an estimated area. Your AI will need to check local streets and buildings before building it.')
-  else if(p.plan.cityId==='658225'&&centre)node(details,'p','Helsinki Central Station to Esplanadi')
-  const facts=[cityArea(p.stats.area)]
-  if(streets)facts.push(streets+' named streets')
-  if(buildings)facts.push(buildings+' buildings')
-  node(details,'p',facts.join(' · '))
-  if(centre){
-    node(details,'p',c.name+', '+c.country+' · '+(c.status==='Partial'?'Partly playable':'Not playable yet')+'.')
-    node(details,'p',effortWarning).id='cityWarning'
-    node(details,'p','You get founder credit when you publish the first complete centre. You can reserve 72 hours to finish it. Downloading alone leaves it open to everyone.')
-    reservation(details,c)
-  }
+  node(host,'span',(p.estimated&&p.stats.hours===10?'~10':'~'+p.stats.hours)+' h','city-estimate')
 }
 const downloadPath='M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4'
 const uploadPath='M12 15V3m-5 5 5-5 5 5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4'
@@ -1838,14 +1900,14 @@ async function issueKit(ctx,core,zip,meta,present,delivery){
   // A second visit with the original copied link must find this browser's
   // prepared Blob too. Only reuse the lookup for that exact public kit.
   const ticket=matchesHandoff(model.linkedKit,{...meta,engineIndex:model.engine})?model.linkedKit.ticket:localTicket()
-  const receipt={...meta,...signals(ctx),engine:engines[model.engine],engineIndex:model.engine,ticket,release:core.basis?.source,basis:core.basis,
+  const receipt={...meta,...signals(ctx),engineIndex:model.engine,ticket,release:core.basis?.source,basis:core.basis,
     version,date:Date.now(),status:'ready',kit:true}
   let saved
   try{
     saved=await saveKit(receipt,zip,delivery?.secret)
     if(delivery?.secret){
       delivery.local=true
-      recordCheck('delivery.opted',ctx)
+      recordCheck('delivery.enabled',ctx)
     }
     changes?.postMessage('refresh')
     issuedHere.add(saved.build)
@@ -1859,6 +1921,7 @@ async function issueKit(ctx,core,zip,meta,present,delivery){
       recordCheck('delivery.failed',ctx)
     }
     receipt.volatile=true
+    if(delivery?.failed){receipt.manualOnly=true;receipt.returnFailed=true}
     receipt.storage=storageStep(e)
     recordCheck('kit.storage_failed',ctx)
   }
@@ -1874,7 +1937,9 @@ async function issueKit(ctx,core,zip,meta,present,delivery){
   // Blob until the selection changes. The durable copy stays in IndexedDB.
   model.temporaryZip=zip instanceof Blob?zip:new Blob([zip],{type:'application/zip'})
   ctx.finished=true
+  if(saved)displayReceipt(saved)
   triggerDownload(item,model.temporaryZip,ctx)
+  if(delivery?.secret&&saved)scheduleReturns(1200)
   if(delivery?.failed)issue('Private return unavailable. This ZIP works offline. Ask for the .br.json file and upload it here.')
 }
 async function again(row){
@@ -1892,6 +1957,8 @@ async function again(row){
   triggerDownload(row,zip,ctx,true)
 }
 function kitFailure(error){
+  if(error.name==='TimeoutError'||error.name==='AbortError'||error.message==='Failed to fetch')
+    return issue('No ZIP was saved. Your area is still selected. Check your connection and try again.')
   if(error.status===401||error.status===403)
     return issue('This site couldn’t verify access. Open it in another tab, sign in if prompted, then retry here. Your area is still selected.')
   issue((error.message||'Kit unavailable.')+' Your area is still selected. Retry the download.')
@@ -1900,7 +1967,7 @@ function offerCityKit(p){
   const blocked=p.sites.map(s=>conflictOf(s,model.live)).find(Boolean)
   if(blocked)return note('Part of this area is already playable at '+blocked.name+'. Try a smaller area.')
   introduction()
-  const submit=action('Download builder kit',async button=>{
+  const submit=action('Download builder kit (.zip)',async button=>{
     if(model.adjusting||model.proposal!==p||model.busy)return
     const current=++selectionId
     restricted(el('siteNote'))
@@ -1916,10 +1983,11 @@ function offerCityKit(p){
       const maps=p.maps.map((m,i)=>({...m,nearby:nearbyPlaces(p.sites[i],model.live)}))
       const world=await kitRegion(p.sites,model.live)
       if(!present())return
-      const zip=await makeCityKit({plan:p.plan,maps,atlas:model.atlas,core,world,progress})
+      const navigation=await makeNavigation(p.sites,core.basis)
+      const zip=await makeCityKit({plan:p.plan,maps,atlas:model.atlas,core,world,progress,navigation,origin:location.origin,targetMinutes:p.stats.hours*60})
       if(!present())return
       await issueKit(ctx,core,zip,{...locationFor(p.sites,p.plan.scale,p.plan.name),name:p.plan.name,
-        expectedPlan:p.plan,estimated:!!p.estimated,district:model.cityOptions?.district||null,mapPin:p.sites[0].pin,filename:kitNames(p.plan.name).kit},present)
+        navigation,targetMinutes:p.stats.hours*60,expectedPlan:p.plan,estimated:!!p.estimated,district:model.cityOptions?.district||null,mapPin:p.sites[0].pin,filename:kitNames(p.plan.name).kit},present)
     }catch(e){
       if(present()){
         recordCheck('kit.prepare_failed',ctx)
@@ -1934,7 +2002,6 @@ function offerCityKit(p){
       }
     }
   },'cityDownload',true)
-  if(p.plan.scale==='centre')submit.setAttribute('aria-describedby','cityWarning')
   icon(submit,downloadPath)
 }
 function citySheet(){
@@ -1954,7 +2021,8 @@ function citySheet(){
     return
   }
   if(model.cityOptions?.scale==='district'){
-    heading(p?previewName(p.plan):'Choose an area')
+    if(p)builderHeading(previewName(p.plan))
+    else heading('Choose an area')
     if(p){
       const row=line()
       if(!p.custom)chip(row,cityArea(p.stats.area),'gold')
@@ -1991,6 +2059,7 @@ function citySheet(){
   }
   const header=node(content(),'div','','area-heading')
   header.append(title)
+  if(p){header.classList.add('build-heading');infoButton(title)}
   cityAlternatives(c,header)
   const row=line()
   if(p){
@@ -2001,16 +2070,10 @@ function citySheet(){
   if(reserved&&!reserved.own)note('This area is reserved. You can still choose another area.')
   if(reserved){
     note((reserved.own?'Reserved for you until ':'Reserved until ')+when(reserved.expires))
-    if(reserved.own)link(content(),'Upload progress to renew',()=>fileChooser({renewCity:c.id}))
+    if(reserved.own)link(content(),'Release reservation',async()=>{await call('release',{city:c.id});await loadCities();dismiss(false)},'releaseCity')
   }
   cityAreas(c)
   if(p){
-    if(model.cityOptions.adjust>0||model.growthFrom!==null){
-      const extra=p.stats.hours-(model.growthFrom??model.citySizes.get(0).stats.hours)
-      const warning=node(content(),'p',extra>0?'Larger area · about '+extra+' extra '+(extra===1?'hour':'hours')+' of AI work':'Larger areas can take your AI longer.','city-warning')
-      warning.setAttribute('role','status')
-      icon(warning,'M12 3 2 21h20L12 3Zm0 6v5m0 3v.1')
-    }
     offerCityKit(p)
   }else if(step==='loading')note('Finding a starting area…')
   else action('Try again',()=>propose({scale:'centre'}))
@@ -2023,7 +2086,7 @@ async function profileCard(id,after){
   if(ticket!==panelId)return
   const own=!id||id===reg.me?.id
   if(!id&&!reg.signed){
-    paragraph('Sign in to choose your public name, credit your work or reserve a centre. Playing and Builder Kits are open to everyone.')
+    paragraph('Sign in to choose your public name and get credit for your work. Guests can play, build and publish anonymously.')
     signIn(body(),after?route(after.ids[0],true,'&publish=1'):'/?create=area&builder=me','Sign in with ChatGPT')
     return
   }
@@ -2248,99 +2311,39 @@ function render(){
     return
   }
   if(stage==='downloaded')return receipt()
+  if(stage==='import')return importSheet()
   const geo=model.areaPlan?.mode==='geographic'
   const street=geo||model.areaPlan?.mode==='street'
-  const h=heading(street?model.name.replace(/ · Malmö$/,''):model.name)
-  if(street)changeArea(h)
-  const row=line()
-  if(site.entry||model.room)chip(row,'Interior · '+model.doorLabel)
-  else if(site.units)node(row,'span',[model.areaPlan?.city!==model.name?model.areaPlan?.city:'',geographicLabel(site)].filter(Boolean).join(' · '),'area-meta')
-  else if(street)node(row,'span','Malmö · '+cityArea(model.chosen.area)+' · Street area','area-meta')
-  else chip(row,model.edit?'Update · v'+model.edit.rev:site.kind==='extension'?'Connected extension':site.kind==='infill'?'Open space':'New area','gold')
+  builderHeading(street?model.name.replace(/ · Malmö$/,''):model.name,street&&!model.edit&&!model.room)
   if(!model.survey||geo&&model.adjusting){
     const b=action('Checking map…',()=>{},'kitButton',true);b.disabled=true
     return
   }
-  const audit=model.audit
-  const smart=model.areaPlan?.directional
-  const estimate=!model.room&&(site.kind==='area'||site.outline)?workPlan(site,audit):null
-  const extra=node(row,'details','','kit-options')
-  const summary=node(extra,'summary',estimate?.label||'Kit details')
-  if(estimate){
-    summary.id='areaEffort';summary.dataset.minutes=estimate.targetMinutes
-    summary.setAttribute('aria-live','polite')
-    summary.title='Estimated AI work · '+footprint(site)
-  }
-  const label=node(extra,'label','Location name'),input=node(extra,'input')
-  input.maxLength=48;input.value=model.name;input.id='kitLocation';label.htmlFor=input.id
-  input.oninput=()=>{model.name=input.value;title('siteName',model.name||site.label)}
-  const other=node(extra,'label','Assistant'),engine=node(extra,'select')
-  other.htmlFor='kitEngine';engine.id=other.htmlFor
-  for(const name of engines)node(engine,'option',name)
-  engine.selectedIndex=model.engine
-  engine.onchange=()=>{model.engine=engine.selectedIndex}
-  node(extra,'p',model.room?coord(model.point)+' · 8 × 6 m room':coord(site.mark)+' · '+footprint(site),'compact')
-  if(site.units){
-    node(extra,'p',['Estimated work depends on terrain, size and map detail.',estimate?.comparison,
-      'Downloading doesn’t reserve a place.'].filter(Boolean).join(' '),'compact')
-    if(!model.edit&&!model.room)geographicReservation(extra,site)
-  }
-  if(smart)node(extra,'p','Planning estimate based on area, street length and building outlines. Aim for about an hour for a small block. Keep the whole selection even if it takes longer.','compact')
-  const report=node(extra,'div');report.id='kitEvidence'
-  extra.ontoggle=()=>{
-    if(!extra.open)return
-    if(!report.childNodes.length)showEvidence(report,audit)
-    if(el('mapSheet').clientHeight<el('mapSheet').scrollHeight)extra.scrollIntoView({block:'nearest'})
-  }
-  const mode=model.areaPlan?.mode
-  const unavailable=audit.status==='unavailable'
-  if(model.room)note((model.edit?'Update v'+model.edit.rev+' · ':'')+'The kit includes your whole street. Replace this entrance’s generic room and upload one street file. Other rooms stay in place.')
-  else if(site.kind==='extension')note('Connected to '+cityNames[site.city])
+  const estimate=workPlan(site,model.audit)
+  const region=siteRegion()
+  const row=line()
+  if(model.room||site.entry)node(row,'span','Interior · '+model.doorLabel,'area-meta')
+  else if(model.edit)node(row,'span','Update v'+model.edit.rev+' · '+footprint(site),'area-meta')
+  else node(row,'span',[region,site.outline?cityArea(Math.round(areaOf(site.outline)),site.selection):footprint(site)].filter(Boolean).join(' · '),'area-meta')
+  const time=node(row,'span',estimate.label,'area-meta')
+  time.id='areaEffort';time.dataset.minutes=estimate.targetMinutes
   if(geo){
-    geographicInfo(model.areaPlan,model.chosen,heldFor(site))
-    if(unavailable)link(extra,'Retry map details',retryReference,'retryStreet')
-  }else if(unavailable&&!site.units){
-    const n=node(content(),'div','Street details couldn’t load. The ZIP includes the outline and location.','notice')
-    link(n,'Retry',()=>retryReference(),'retryStreet')
-  }else if((site.kind==='area'||site.outline)&&!model.edit&&!model.room){
-    if(model.mappedPlan)link(content(),'Fit area to mapped street',()=>{
-      model.areaPlan=model.mappedPlan;model.mappedPlan=null;model.refit=false
-      model.chosen=model.areaPlan.initial
-      model.site=model.chosen.site
-      publishable(model.site,model.survey);focusSite()
-    })
-    else if(model.refit)note('New outlines cross this selection. Move the pin to fit a complete block.')
-    else if(mode==='estimate')note('Estimated area · Limited map detail here.')
-    else if(mode==='land')note('Mapped landscape · Estimated boundary')
-    else if(mode==='block'){
-      const expanded=model.chosen.levels.some(n=>n>0)
-      const title=expanded?'Block and adjoining sections':'Block and street frontage'
-      node(content(),'p',title+(audit.status==='limited'||model.areaPlan.partial?' · Limited map detail':''),'scope-label')
-    }
-    else if(mode==='street'){
-      if(model.areaPlan.alternate)note('Nearby open section · Your pin is outside the yellow area.')
-      if(!model.areaPlan.choices[1])note('No connected expansion here. You can change area.')
-    }
-    else if(mode==='frontage')note('Street and facing buildings · Estimated ends')
-    else if(audit.sparse)note('Limited map detail · Approximate layout')
+    time.dataset.units=site.units.ids.length
+    time.dataset.terrain=site.units.terrain
   }
-  if(smart&&model.choices.length&&!model.mappedPlan)blockLegend(content())
-  if(!site.units&&(audit.approachWarning||audit.densityWarning))note(audit.approachWarning||audit.densityWarning)
+  time.setAttribute('aria-label','Estimated AI work '+estimate.label)
+  if(model.refit&&model.mappedPlan)link(content(),'Fit area to mapped street',()=>{
+    model.areaPlan=model.mappedPlan;model.mappedPlan=null;model.refit=false
+    model.chosen=model.areaPlan.initial
+    model.site=model.chosen.site
+    publishable(model.site,model.survey);focusSite()
+  })
+  if(model.refit&&!model.mappedPlan)note('New outlines cross this selection. Move the pin to fit a complete block.')
+  if(geo&&model.chosen.stop)note(model.chosen.stop)
+  if(model.areaPlan?.directional&&model.choices.length&&!model.mappedPlan)blockLegend(content())
   introduction()
-  if(offerReturn(model,site)){
-    const opt=node(content(),'div','','pass-option')
-    const row=node(opt,'label','','private-opt')
-    const box=node(row,'input')
-    box.type='checkbox';box.id='allowReturn'
-    node(row,'span','Allow private AI return')
-    const details=node(opt,'details','','pass-terms')
-    const terms=node(details,'summary','2 h · 256 KiB')
-    terms.setAttribute('aria-label','What private AI return allows · two hours · up to 256 KiB')
-    box.setAttribute('aria-describedby','passDetails')
-    node(details,'p','Keep this ZIP private. Its holder can report progress and return one matching file here. Starting work can mark this area as Building for 10 minutes. A valid file is checked on the server and encrypted for this browser until collection or expiry. You can revoke the pass. Nothing is published automatically.').id='passDetails'
-  }
-  const submit=action('Download builder kit',downloadSelection,'kitButton',true)
-  icon(submit,'M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4')
+  const submit=action('Download builder kit (.zip)',downloadSelection,'kitButton',true)
+  icon(submit,downloadPath)
   if(model.refit){
     submit.disabled=true
     submit.textContent='Fit the area before download'
@@ -2349,10 +2352,19 @@ function render(){
     model.stage='entrances';render();focusSite()
   },'chooseEntrance')
 }
+function siteRegion(){
+  const site=model.site
+  const name=model.areaPlan?.city||cityNames[site?.city]||cityNames[site?.units?.ids?.[0]?.split('.')[0]]
+  return name&&name!==model.name?name:''
+}
 function kitStep(row,aiOpen,confirm=false){
   if(row!==model.resumeRow||model.stage!=='downloaded')return
+  if(aiOpen&&!row.zipConfirmed&&!confirm)return
+  if(model.returnRoute?.kind==='import'){
+    model.returnRoute=null
+    displayReceipt(row)
+  }
   const patch={aiOpen}
-  model.passSection=row.returnStage
   if(confirm&&!row.zipConfirmed){
     row.zipConfirmed=patch.zipConfirmed=true
     recordCheck('kit.confirmed',model.work)
@@ -2367,10 +2379,10 @@ function kitStep(row,aiOpen,confirm=false){
 }
 function openElsewhere(row,route,links){
   if(!portableKit(row)){
-    note('This kit is private to this browser. Download it here or return to its original tab.')
+    node(links,'p','This kit is private to this browser. Download it here or return to its original tab.')
     return
   }
-  const main=route.embedded?content():links
+  const main=links
   const a=node(main,'a','Open in browser to download',route.embedded?'action gold external-kit':'text-link')
   a.id='externalKit';a.rel='noopener noreferrer';a.referrerPolicy='no-referrer'
   if(route.embedded)icon(a,'M14 4h6v6m0-6-10 10M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5')
@@ -2378,7 +2390,7 @@ function openElsewhere(row,route,links){
   // On a normal desktop the link would only duplicate this very tab.
   if(!route.embedded&&!route.android&&!/iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))a.hidden=true
   a.setAttribute('aria-disabled','true')
-  const help=node(content(),'p','','handoff-feedback')
+  const help=node(links,'p','','handoff-feedback')
   help.hidden=true;help.setAttribute('role','status')
   const say=text=>{help.hidden=false;help.textContent=text}
   const manual='Still here? Copy the build link and paste it into Chrome or Safari. The same area opens there.'
@@ -2414,146 +2426,185 @@ function openElsewhere(row,route,links){
     say('The browser link is unavailable. Try downloading here or open this tab from your browser menu.')
   })
 }
-// Read only the active receipt. A late fetch may save the validated
-// private file, never navigate over a newer map selection or file picker.
-let passTimer,checkingPass,queuedPanel
-const inProgress=row=>!!row&&!row.shared&&['started','checking'].includes(row.returnStage)
-const stageName={started:'Build started',checking:'Validating',received:'File returned',saved:'Preview ready',
-  expired:'Pass expired',revoked:'Pass revoked',ready:'Private return on'}
+const inProgress=row=>!!row&&!row.shared&&row.reporting!==false&&['started','checking'].includes(row.returnStage)
+const workingOn=row=>inProgress(row)||row?.returnStage==='received'
+// A collected kit can outlive a deleted preview. Only a separate, valid
+// package row can invite the player to preview or publish.
+const stageName={started:'Waiting for file',checking:'Waiting for file',received:'Collecting file',saved:'Original ZIP',
+  expired:'Upload manually',revoked:'Upload manually',ready:'Kit prepared'}
 const passTime=t=>new Intl.DateTimeFormat(undefined,{timeStyle:'short'}).format(t)
 const labelFor=row=>inProgress(row)?
-  (Date.now()-row.returnTime>600000?'Last report · ':'')+stageName[row.returnStage]+' · '+passTime(row.returnTime):stageName[row.returnStage]
+  (serverTime()-row.returnTime>=600000?'Last report':'Building')+(row.report?' · '+row.report.percent+'%':'')+
+    ' · '+passTime(row.returnTime):row.returnStage==='ready'&&row.zipConfirmed?'Waiting for AI':stageName[row.returnStage]
 function reportPass(row,step,from,to){
   if(!builderChecks.recorded(row))return
   const ctx={...signals(row),scope:row.scope,flow:'import',version:versionBucket(row.version)}
   if(Number.isFinite(from)&&Number.isFinite(to)&&to>=from)Object.assign(ctx,{clock:from,latency:to-from})
   builderChecks.record(step,ctx)
 }
-function deliveryView(row){
-  clearTimeout(passTimer)
-  if(!row.returnStage||row.shared)return
-  const host=node(content(),'details','','pass-terms return-panel')
-  const title=node(host,'summary',labelFor(row))
-  title.setAttribute('aria-live','polite')
-  const currentReceipt=()=>model.stage==='downloaded'&&model.resumeRow===row&&el('creatorMap').open&&
-    !document.hidden&&!currentUpload&&!el('buildPanel').open
-  const active=()=>host.isConnected&&currentReceipt()
-  const copy=node(host,'p','')
-  const actions=node(host,'div','','journey-links')
-  const status=()=>{
-    title.textContent=labelFor(row)
-    if(waiting(row)){
-      copy.textContent='Last update '+passTime(row.returnTime)+'. Pass ends '+passTime(row.returnEnd)+'. Only this browser can collect the file. Keep the ZIP private. You can always upload manually.'
-    }else if(row.returnStage==='saved'){
-      copy.textContent='Open Your drafts to review the saved file.'
-    }else copy.textContent='The original ZIP still works for manual upload. For private return, attach the replacement delivery.json to the same conversation. You can resend an existing checked file.'
+// A receipt is a navigation hint. Only a local reader can pull private
+// bytes. Match both the issued kit and the signed receipt's exact file.
+const focusedKit=()=>model.stage==='downloaded'&&el('creatorMap').open&&!model.resumeRow?.volatile?model.resumeRow?.id:null
+const idleSheet=()=>!currentUpload&&!model.busy&&!el('buildPanel').open&&!el('builderInfo')?.open&&!el('feedbackDialog')?.open
+const validLocal=d=>!d.kit&&!d.shared&&!d.pending&&!d.error&&!d.stale&&!d.offline&&!d.trial&&!d.progress&&!d.missingPart
+const blockedReturn=d=>!d.shared&&!d.kit&&!d.edit&&d.conflict&&d.error&&
+  (d.step==='site.overlap'||d.step==='publish.conflict')
+const matchesRoute=(d,key)=>d.navigation===key.navigation&&(!key.stamp||d.fileStamp===key.stamp)
+function displayReceipt(row){
+  if(!row.navigation||draftId||location.hash&&!/^#(?:br-|at=)/.test(location.hash))return
+  try{
+    const url=new URL(location.href)
+    url.searchParams.set('create','area')
+    // A tab reload resumes the kit. The import link given to the AI
+    // opens the file picker step, even in the issuing browser.
+    url.hash=row.kit?'#br-kit-'+row.navigation:
+      new URL(buildUrl(location.origin,row.navigation,row.fileStamp)).hash
+    history.replaceState(history.state,'',url.href)
+  }catch{}
+}
+function dismissReceipt(){
+  if(!location.hash?.startsWith('#br-'))return
+  try{
+    const url=new URL(location.href)
+    url.hash=''
+    if(url.searchParams.get('create')==='area')url.searchParams.delete('create')
+    history.replaceState(history.state,'',url.href)
+  }catch{}
+}
+async function collectReturn(row,{raw,pkg,checked,updated,checksum}){
+  // The issuer's attestation is independent of gameplay, current map
+  // selection and URL. Validate the latest registry and ownership first.
+  const [atlas,live]=await Promise.all([pack('registry'),listPlaces()])
+  const site=siteFor(atlas,pkg.selection),result=checked(site)
+  const occupied=conflictOf(site,live.places)
+  if(!occupied&&live.reservations?.some(r=>!r.own&&intersectsPlace(site,r))){
+    throw Object.assign(Error('Area reserved'),{areaChanged:true})
   }
-  status()
-  const changed=()=>{
-    changes?.postMessage('refresh')
-    refreshLocal()
-    if(host.isConnected)render()
+  const ctx={...startAttempt(row),version:versionBucket(pkg.format)}
+  const d={id:crypto.randomUUID(),date:Date.now(),...locationFor([site],row.scope,row.region),...signals(ctx),
+    raw,package:result.package,stats:result.stats,repairs:result.repairs,direct:true,evidence:row.evidence,
+    name:pkg.name,version:pkg.format,release:row.release,mapPin:site.pin,status:'matched',
+    selection:site.selection,canAddRoom:streetRooms(result.package,{draft:true}).some(r=>!r.full)}
+  if(row.navigation){
+    d.navigation=row.navigation
+    d.fileStamp=await fileStamp(row.navigation,checksum)
+    if(!await acceptsBuild({navigation:row.navigation},pkg))throw Error('Different kit.')
   }
-  if(!waiting(row)){
-    if(['expired','revoked'].includes(row.returnStage))link(actions,'Get new pass',async()=>{
-      const next=await renew(row,siteFor(model.atlas,row.selection))
-      reportPass(row,'delivery.renewed')
-      changed()
-      download('delivery.json','application/json',JSON.stringify(next))
-      issue('Check Downloads for delivery.json. If missing, revoke and get a new pass, or upload the finished .br.json here.')
-    },'renewReturn')
+  // The world may have changed between the validated receipt and the
+  // builder reopening the browser. Preserve the exact bytes for recovery,
+  // clear the server copy and never make this file a playable overlay.
+  if(occupied){
+    d.status='blocked'
+    d.conflict=true
+    d.step='site.overlap'
+    d.error=(occupied.own?'You already have a place here.':'The map already contains '+occupied.name+'.')+' '+outcomes[d.step][1]
+  }
+  await storeReturn(row,d)
+  reportPass(row,'delivery.received',updated,live.now)
+  if(occupied)recordCheck(d.step,ctx)
+}
+async function showCollected(error,localOnly=false){
+  if(!focusedKit()||!idleSheet())return
+  const focused=model.resumeRow,key=model.returnRoute
+  const rows=model.local?.rows||[]
+  const saved=rows.find(d=>validLocal(d)&&d.build===focused.build&&(!key||matchesRoute(d,key)))
+  if(saved){
+    const ctx={...startAttempt(saved),version:versionBucket(saved.version)}
+    return offerPreview(saved,ctx)
+  }
+  const blocked=rows.find(d=>blockedReturn(d)&&d.build===focused.build&&(!key||matchesRoute(d,key)))
+  if(blocked)return resumeBuild(blocked)
+  const receipt=rows.find(r=>r.id===focused.id)
+  if(!receipt){
+    if(model.local)dismiss(false)
     return
   }
-  const check=async()=>{
-    if(!host.isConnected)return
-    clearTimeout(passTimer)
-    // The local draft can paint before the registry. loadStudio replaces
-    // this sheet on completion. Never try to match against the previous map.
-    if(!active()||!waiting(row)||model.pending)return
-    if(checkingPass){
-      // A newer sheet (also when switching Kit / AI) must not lose its
-      // initial check to a delayed response for a detached view.
-      if(checkingPass!==host)queuedPanel=host
+  if(key?.stamp&&receipt.returnStage==='saved'){
+    // A real delivery for this kit must never make a different file link
+    // look successful. Recover by asking for its exact backup.
+    reset('import')
+    model.direct=true
+    model.returnRoute=key
+    render()
+    return
+  }
+  const last=[focused.zipConfirmed,focused.aiOpen,focused.returnMark,focused.returnTime,focused.returnStage,
+    focused.reporting,focused.deliveryProblem,focused.report?.at].join('/')
+  Object.assign(focused,receipt)
+  if(!localOnly)focused.deliveryProblem=error?.areaChanged?'This area has an active reservation. Keep your file. Try again when it expires.':
+    error?'Return not confirmed. We’ll retry when connected, or you can upload the file.':
+    ''
+  if(last===[focused.zipConfirmed,focused.aiOpen,focused.returnMark,focused.returnTime,focused.returnStage,
+    focused.reporting,focused.deliveryProblem,focused.report?.at].join('/')){
+    const active=content().querySelector('.ai-progress')
+    if(active)updateTime(active,focused)
+    return
+  }
+  const top=el('mapSheet').scrollTop
+  render()
+  el('mapSheet').scrollTop=top
+}
+const scheduleReturns=watchReturns({focused:focusedKit,report:reportPass,collect:collectReturn,
+  async changed(row,error,tick){
+    if(tick){
+      if(focusedKit()===row.id&&idleSheet()&&inProgress(model.resumeRow)){
+        const active=content().querySelector('.ai-progress')
+        if(active)updateTime(active,model.resumeRow)
+      }
       return
     }
-    checkingPass=host
-    try{
-      const before=row.returnStage
-      const answer=await checkReturn(row,(step,from,to)=>reportPass(row,step,from,to))
-      status()
-      if(active()&&inProgress(row)&&before!==row.returnStage){
-        // A signed milestone is evidence that the kit is being used.
-        // Never turn it into user confirmation of a completed download.
-        const open=host.open
-        render()
-        const current=content().querySelector('.return-panel')
-        if(current)current.open=open
-        return
-      }
-      if(!waiting(row)){if(active())changed();return}
-      if(!answer||!active())return
-      // Match the exact kit, current registry, and public coverage before
-      // adding a draft. The local store also fences competing tabs.
-      const {raw,pkg,checked,updated}=answer
-      const site=siteFor(model.atlas,pkg.selection),result=checked(site)
-      const live=await listPlaces()
-      if(!active())return
-      if(conflictOf(site,live.places)||live.reservations?.some(r=>!r.own&&intersectsPlace(site,r))){
-        title.textContent='File returned · Area changed'
-        copy.textContent='Keep the downloadable .br.json. Reopen this area to check availability or upload it manually for recovery instructions.'
-        return
-      }
-      const ctx={...startAttempt(row),version:versionBucket(pkg.format)}
-      const d={id:crypto.randomUUID(),date:Date.now(),...locationFor([site],row.scope,row.region),...signals(ctx),
-        raw,package:result.package,stats:result.stats,repairs:result.repairs,direct:true,evidence:row.evidence,
-        name:pkg.name,version:pkg.format,release:row.release,mapPin:site.pin,status:'matched',
-        selection:site.selection,canAddRoom:streetRooms(result.package,{draft:true}).some(r=>!r.full)}
-      await storeReturn(row,d)
-      reportPass(row,'delivery.received',updated,live.now)
-      changes?.postMessage('refresh')
-      // A sheet redraw between the durable write and server cleanup is
-      // safe. A different receipt or an open picker must never be replaced.
-      if(currentReceipt())await offerPreview(d,ctx)
-      else refreshLocal()
-    }catch{
-      if(active()){
-        reportPass(row,'delivery.failed')
-        title.textContent='Return not confirmed · Retry'
-        copy.textContent='Reopen this kit or use Upload .br.json. If another tab already saved the file, open Your drafts.'
-      }
-    }finally{
-      const queued=queuedPanel
-      checkingPass=queuedPanel=null
-      if(queued?.isConnected)queueMicrotask(()=>queued.refresh?.())
-      else if(host.isConnected&&waiting(row))passTimer=setTimeout(check,60000)
+    const current=focusedKit()
+    if(row&&!error)changes?.postMessage('refresh')
+    await refreshLocal(true)
+    if(current&&current===focusedKit()&&(!row||row.id===current))await showCollected(error)
+    else if(model.stage==='drafts'&&idleSheet()&&el('creatorMap').open)await showDrafts()
+  }})
+function updateTime(panel,row){
+  const at=row.returnTime,age=Math.max(0,serverTime()-at),old=age>=600000
+  const stamp=age<60000?'just now':age<3600000?Math.floor(age/60000)+' min ago':'at '+passTime(at)
+  const time=panel.querySelector('.report-time')
+  if(time)time.textContent=(row.report?'AI estimate':'AI report')+' · '+(old?'Last update ':'Updated ')+stamp
+  if(old){
+    // A past estimate says nothing about whether the assistant is still running.
+    const title=panel.querySelector('h3')
+    if(title)title.textContent='Last build update'
+    const eta=panel.querySelector('.estimate-line progress+b')
+    if(eta)eta.hidden=true
+    const copy=panel.querySelector('.report-detail')
+    if(copy){copy.textContent='No recent update. Check your AI conversation.';copy.classList.remove('play-hint')}
+  }
+}
+function progressView(row){
+  const progress=node(content(),'div','','ai-progress')
+  progress.setAttribute('role','status')
+  const estimate=row.report
+  const working=row.returnStage!=='received'
+  node(progress,'h3',working?'Building your area':row.deliveryProblem?'Collecting your build':'Checking the returned file…')
+  if(estimate&&working){
+    const line=node(progress,'div','','estimate-line')
+    node(line,'b',estimate.percent+'%')
+    const bar=node(line,'progress')
+    bar.setAttribute('aria-label','AI estimate')
+    bar.max=100;bar.value=estimate.percent
+    if(estimate.minutes!==null){
+      const minutes=estimate.minutes,rest=minutes%60
+      const time=minutes>=60?Math.floor(minutes/60)+' h'+(rest?' '+rest+' min':''):minutes+' min'
+      node(line,'b',minutes?'~'+time+' left':'<1 min left')
     }
   }
-  link(actions,'Check now',check,'checkReturn')
-  link(actions,'Revoke pass',async()=>{
-    // Require a second intentional tap before deleting uncollected data.
-    const yes=link(actions,'Confirm revoke',async()=>{
-      await endReturn(row)
-      reportPass(row,'delivery.revoked')
-      changed()
-    },'confirmRevoke')
-    link(actions,'Cancel',()=>{changed()},'keepReturn')
-    el('revokeReturn').hidden=true
-    copy.textContent='This deletes any uncollected file and stops private return. The ZIP and saved drafts stay here.'
-    yes.focus()
-  },'revokeReturn')
-  host.refresh=check
-  passTimer=setTimeout(check,400)
+  if(working){
+    node(progress,'p','','journey-copy report-time')
+    node(progress,'p',estimate?.percent===100?'Waiting for the checked file.':'You can keep playing while it builds.','journey-copy report-detail'+(estimate?.percent===100?'':' play-hint'))
+    updateTime(progress,row)
+  }
+  if(row.deliveryProblem)node(progress,'p',row.deliveryProblem,'journey-copy report-detail')
+  icon(action('Back to game',()=>el('creatorMap').close(),'backWhileBuilding'),'M6 4v16l13-8Z')
 }
 function receipt(){
   const row=model.resumeRow
-  const title=heading(previewName(row))
-  if(['street','geographic'].includes(model.areaPlan?.mode)||geographic(row.selection)){
-    const header=node(content(),'div','','area-heading')
-    header.append(title)
-    link(node(header,'div','','city-links'),'Change area',changeStreet,'changeStreet')
-  }
+  builderHeading(previewName(row))
   if(row.stale){
-    note('Needs update · The map has changed. Save the original ZIP and move your edits to a current kit.')
+    note(row.returnBlocked?'Already built · Your original ZIP is still saved here.':'Needs update · The map has changed. Save the original ZIP and move your edits to a current kit.')
     action('Download ZIP again',()=>again(row),'downloadAgain')
     link(content(),'Find this area',()=>{
       dismiss(false)
@@ -2562,58 +2613,65 @@ function receipt(){
     moreDrafts()
     return
   }
-  const route=browserRoute(navigator.userAgent,document.referrer)
-  const working=inProgress(row)&&model.passSection!==row.returnStage
-  const ai=working||row.aiOpen,confirmed=row.zipConfirmed
-  const state=node(content(),'p',working?'Private return · This browser only':confirmed?'Kit ready · You confirmed the ZIP':'ZIP ready · Download not confirmed','kit-ready')
-  icon(state,confirmed?'M4 12l5 5L20 6':'M12 3 3 8l9 5 9-5-9-5ZM3 8v9l9 5 9-5V8M12 13v9')
+  const working=workingOn(row)
+  const ai=working||row.zipConfirmed&&row.aiOpen!==false
+  const meta=[row.cityLabel,row.area&&cityArea(row.area,row.selection)].filter(Boolean)
+  if(meta.length)node(content(),'p',meta.join(' · '),'area-meta')
   if(row.volatile)note(outcomes[row.storage][1]+' The ZIP is available in this tab until you leave this selection.')
   trail(ai?2:1)
-  deliveryView(row)
-  const links=document.createElement('div')
-  links.className='journey-links'
-  const upload=()=>fileChooser({...row,preferredOnly:true})
-  const retry=()=>again(row)
-  // The AI links are added to the sheet as a group, after its primary
-  // action. Keep the actual button while that group is still detached.
-  let downloadButton
-  if(ai){
-    if(working)node(content(),'p','Return here to review the file. If your AI gives you a .br.json, you can also upload it.','journey-copy')
-    else assistantTiles(true)
-    icon(action('Upload .br.json',upload,'uploadFinished'),uploadPath)
-    downloadButton=link(links,'Download ZIP again',retry,'downloadAgain')
-    if(!working&&!confirmed)link(links,'I have the ZIP',()=>kitStep(row,true,true),'confirmZIP')
+  const route=model.returnRoute||(row.navigation?{navigation:row.navigation}:undefined)
+  const choose=()=>fileChooser({...row,preferredOnly:true,route})
+  const ended=route?.stamp&&['expired','revoked'].includes(row.returnStage)
+  if(ended||route?.kind==='import'&&row.returnStage!=='received'){
+    const why=ended?(row.returnStage==='expired'?'The private return expired. ':'Automatic return is off. '):''
+    node(content(),'p',why+'Choose the finished file from your AI.','journey-copy')
+    icon(action('Upload .br.json',choose,'uploadFinished'),uploadPath)
+    link(content(),'Back to build',()=>{
+      model.returnRoute=null
+      displayReceipt(row)
+      render()
+    },'returnToKit')
+    return
+  }
+  if(working)progressView(row)
+  else if(ai){
+    assistantTiles()
+    if(!row.returnFailed&&!row.deliveryProblem&&!['expired','revoked'].includes(row.returnStage))
+      node(content(),'p',waiting(row)?(ownerPreview?'Test site access required for AI return.':'Waiting for your AI’s return.'):'Bring the finished .br.json back here.','journey-copy waiting-copy')
   }else{
-    const embedded=route.embedded&&portableKit(row)
-    node(content(),'p',embedded?'In-app browsers can block downloads.':
-      'Check Downloads for the ZIP. You can try again here.','journey-copy')
-    if(embedded){
-      downloadButton=link(links,'Try download here',retry,'downloadAgain')
-      openElsewhere(row,route,links)
-    }else{
-      downloadButton=action('Download ZIP again',retry,'downloadAgain',true)
-      icon(downloadButton,downloadPath)
-      openElsewhere(row,route,links)
+    node(content(),'h3',row.zipConfirmed?'You have the ZIP':'Did you get the ZIP?','zip-question')
+    if(!row.zipConfirmed)node(content(),'p','Check your Downloads.','journey-copy downloads-hint')
+    const button=action(row.zipConfirmed?'Continue to AI':'Yes, I have the ZIP',()=>kitStep(row,true,true),'confirmZIP')
+    icon(button,'M4 12l5 5L20 6')
+    const links=node(content(),'div','','journey-links')
+    const retry=link(links,'Download again',()=>again(row),'downloadAgain')
+    if(row.filename)retry.title=row.filename
+    link(links,'Download not working?',()=>information('infoDownload'),'needHelp')
+  }
+  if(!working&&row.deliveryProblem)note(row.deliveryProblem)
+  else if(row.returnFailed&&ai)note('Automatic return was unavailable for this ZIP. Upload the finished file here.')
+  else if(['expired','revoked'].includes(row.returnStage))note('Automatic return is off. Upload your file or get a new pass in ⓘ.')
+  link(content(),'Upload .br.json manually',choose,'uploadFinished')
+}
+function importSheet(){
+  builderHeading('Open your build')
+  const route=model.returnRoute
+  const here=route&&model.local?.rows.some(d=>d.navigation===route.navigation)
+  note(here?'This link needs the exact .br.json backup your AI returned. Your other drafts will stay as they are.':
+    route?'This browser can’t access that private return. Open the link in the browser that issued the kit, or upload the matching .br.json here.':'This build link is incomplete. Ask your AI for its original link or upload the finished .br.json.')
+  icon(action('Upload .br.json',()=>fileChooser(route?{route}:undefined),'uploadFinished'),uploadPath)
+  if(route)link(content(),here?'Copy build link':'Copy link for the original browser',async()=>{
+    const url=buildUrl(location.origin,route.navigation,route.stamp)
+    try{
+      await navigator.clipboard.writeText(url)
+      note('Copied. Paste the link into the original browser.')
+    }catch{
+      const input=node(content(),'input')
+      input.readOnly=true;input.value=url
+      input.setAttribute('aria-label','Build link')
+      input.focus();input.select()
     }
-    content().append(links)
-    link(content(),confirmed?'Continue to AI':'I have the ZIP · Continue to AI',()=>kitStep(row,true,true),'confirmZIP')
-    link(content(),'Upload .br.json',upload,'uploadFinished')
-    if(waiting(row)&&embedded)note('An external browser gets the same area, never this private pass. Enable return there for the new ZIP.')
-  }
-  const foot=ai?links:node(content(),'div','','journey-links')
-  if(row.filename)downloadButton.title=row.filename
-  link(foot,'Need help?',()=>buildHelp(row),'needHelp')
-  if(ai)content().append(foot)
-  moreDrafts()
-  if(!row.volatile)node(content(),'p','Saved here · This browser only','kit-local')
-  if(row.selection||row.until){
-    const details=node(content(),'details','','notice-info')
-    node(details,'summary','About this kit')
-    if(row.filename)node(details,'p',row.filename)
-    if(row.selection&&(!row.edit||row.room))
-      link(details,row.room?'Reopen this entrance':'Reopen this area',()=>reopenKit(row),'reopenArea')
-    node(details,'p','This kit does not reserve the area. Availability is checked again before publication.')
-  }
+  },'copyReturnLink')
 }
 // Build here uses the same map, catalogue, verified survey and ZIP receipt
 // as every other area. Only the source of the proposed boundary changes.
@@ -2672,7 +2730,11 @@ async function chooseGeography(ll,name,direct=false){
       model.name=hit?.building?'Building':hit?'Reserved area':'Already built'
       model.reason=hit?.building?'Work is in progress. Try again after '+when(hit.expires)+' or choose another area.':hit?'Reserved until '+when(hit.expires)+'. Choose a different spot.':'This point is inside existing coverage. Choose an unbuilt spot.'
       render()
-      if(hit?.own&&hit.city)reservation(content(),model.cityLabels?.find(c=>c.id===hit.city)||{id:hit.city,reservation:hit})
+      if(hit?.own&&hit.city)link(content(),'Release reservation',async()=>{
+        await call('release',{city:hit.city})
+        await loadCities()
+        dismiss(false)
+      },'releaseCity')
       return
     }
   }catch{
@@ -2763,47 +2825,6 @@ async function returnFromReservation(params){
   await openStudio({mode:'area',existing})
   if(!existing)feedback('Select the area again. No reservation was made.')
 }
-function geographicReservation(host,site){
-  const hold=heldFor(site)
-  if(hold)node(host,'p','Reserved for you until '+when(hold.expires),'compact')
-  if(!model.directory?.signed){
-    const login=signIn(host,'/?create=area&reserve=return','Sign in to reserve 72 hours')
-    login.addEventListener('click',()=>{
-      // A concave outline need not contain its own centre. Preserve the
-      // exact expansion locally, never a personal label or a URL payload.
-      try{rememberBoundary(site,model.atlas)}
-      catch{feedback('Sign in, then select this area again. No reservation was made.')}
-    })
-    return
-  }
-  const id=selectionId
-  link(host,hold?'Release reservation':'Reserve 72 hours',async()=>{
-    if(!here(id)||model.adjusting)return
-    model.adjusting=true
-    try{
-      const answer=await call(hold?'release-area':'reserve-area',hold?{ref:hold.ref,expires:hold.expires}:{selection:site.selection})
-      if(!here(id))return
-      if(hold&&!answer.released||!hold&&!answer.ref)throw Error('Refresh this point to verify your reservation.')
-      if(hold)model.reservations=model.reservations.filter(r=>r.ref!==hold.ref)
-      else model.reservations.push({...answer,reserved:true,own:true,selection:site.selection,kind:'area',ring:site.ring,units:site.units})
-      track(hold?'unreserve':'reserve')
-      model.adjusting=false
-      render()
-      feedback(hold?'Reservation released':'Reserved for 72 hours')
-    }finally{
-      if(here(id))model.adjusting=false
-    }
-  },hold?'releaseArea':'reserveArea')
-}
-function geographicInfo(plan,chosen,held){
-  const info=node(content(),'div','','geographic-info')
-  const share=chosen?.connected
-  const connected=node(info,'div',share?'✓ Shares a playable boundary':'Separate area','geographic-join')
-  connected.title=share?'The outlines meet. Terrain and crossings still need to match.':'You can build here without a neighbour.'
-  if(held)node(info,'div','Reserved for you','geographic-limit')
-  else if(chosen.stop)node(info,'div',chosen.stop,'geographic-limit')
-  else if(!plan.index)node(info,'div','Minimum · 1 unit','geographic-limit')
-}
 const unitLabel={land:'Land',street:'Street',park:'Park',sports:'Sports ground',field:'Field',forest:'Forest',
   square:'Square',path:'Path',beach:'Beach',river:'River',water:'Water',island:'Island',shore:'Waterfront',mountain:'Mountain',sparse:'Approximate area'}
 function geographicLabel(site){
@@ -2847,14 +2868,6 @@ function changeStreet(){
   dismiss(false)
   model.pickingBlock=true
   render()
-}
-function changeArea(title){
-  const header=node(content(),'div','','area-heading')
-  header.append(title)
-  const links=node(header,'div','','city-links')
-  link(links,'Change area',changeStreet,'changeStreet')
-  const {choices,index}=model.areaPlan
-  if(model.areaPlan.mode==='street'&&model.stage==='build'&&model.survey&&choices[index+1])link(links,'Expand area +',()=>resizeStreet(1),'expandStreet')
 }
 function changeSection(choice){
   if(model.stage!=='build'||!model.choices.includes(choice)||!model.areaPlan?.directional)return
@@ -3179,9 +3192,9 @@ async function downloadSelection(button){
   const {site,atlas,edit}=model,{selection}=site
   const name=model.name.trim(),engine=engines[model.engine],normal=button.textContent
   const present=()=>here(id)&&['build','inside'].includes(model.stage)&&model.site===site
-  if(!name||/[<>{}\n\r]|https?:|www\./i.test(name))return issue('Choose a short location name in kit details.')
+  if(!name||/[<>{}\n\r]|https?:|www\./i.test(name))return issue('We couldn’t verify the place name. Choose another spot.')
   const selectionType={scale:kitScale(site)}
-  const optIn=el('allowReturn')?.checked===true&&offerReturn(model,site)
+  const optIn=preferences().automatic&&offerReturn(model,site)
   const ctx=requestKit(selectionType.scale)
   let delivery
   const progress=t=>{if(present())button.textContent=t}
@@ -3199,6 +3212,7 @@ async function downloadSelection(button){
     const overlap=conflictOf(site,model.live,edit?.id)
     if(overlap)throw Error('This location now overlaps '+overlap.name+'. Choose another spot.')
     const map={...model.survey,nearby:nearbyPlaces(site,model.live)}
+    progress('Getting kit files…')
     const core=await call('core')
     if(!present())return
     progress('Including the game…')
@@ -3210,13 +3224,19 @@ async function downloadSelection(button){
     if(!present())return
     const scope=site.units?{mode:'geographic'}:model.areaPlan?.directional?{mode:model.areaPlan.mode,levels:model.chosen.levels}:model.areaPlan?.mode==='street'?{mode:'street'}:null
     let version
-    const options={site,atlas,core,snapshot,map,world,engine,name,original:model.room?.pkg||current?.pkg,
+    const original=model.room?.pkg||current?.pkg
+    const navigation=await makeNavigation([site],core.basis,edit||original?.update,model.room)
+    const options={site,atlas,core,snapshot,map,world,engine,name,original,navigation,origin:location.origin,
       edit,scope,onFormat:v=>{version=v}}
-    if(optIn){
+    if(optIn&&preferences().automatic){
       progress('Securing private return…')
       try{
-        delivery=await makePass({selection,pin:site.pin,site,basis:core.basis})
+        delivery=await makePass({selection,pin:site.pin,site,basis:core.basis,navigation,reporting:preferences().reporting})
         delivery.manual=()=>makeKit(options)
+        if(!preferences().automatic||delivery.pass.reporting&&!preferences().reporting){
+          await destroy(delivery.secret).catch(()=>{})
+          delivery=null
+        }
       }catch{delivery={failed:true};recordCheck('delivery.failed',ctx)}
       if(!present())return
     }
@@ -3227,6 +3247,7 @@ async function downloadSelection(button){
     const note=audit.source+'. '+range+' · no verified street photos. Inferred in the starter · '+audit.inferred+'.'
     const item={...locationFor([site],kitScale(site),name),filename,version,evidence:note,selection,name,
       publicLabel:site.units?[...surveyLabels(map)].find(([,title])=>title&&stamp(title)===name)?.[0]:undefined,
+      navigation,cityLabel:siteRegion(),targetMinutes:workPlan(site,audit).targetMinutes,manualOnly:!delivery?.secret,returnFailed:!!delivery?.failed,
       mapPin:site.pin,edit:edit?.id,revision:edit?.rev,street:model.chosen?.street,footprints:model.areaPlan?.mode==='street'?model.chosen?.footprints:undefined}
     if(model.room){
       const {house,entrance,place:{id,draft,rev}}=model.room
@@ -3318,6 +3339,7 @@ export function bindStudio(cancel,gameplay,plan,gameMarker,publicationView){
     if(draftId)return
     refreshLocal(true).then(()=>{
       if(!el('creatorMap').open||el('buildPanel').open)return
+      if(focusedKit()&&idleSheet())return showCollected()
       if(model.stage==='drafts')showDrafts().catch(()=>issue('Reopen Your drafts.'))
       else if(model.resumeRow&&!model.resumeRow.volatile&&model.local&&
         !model.local.rows.some(d=>d.id===model.resumeRow.id))dismiss(false)
@@ -3328,11 +3350,21 @@ export function bindStudio(cancel,gameplay,plan,gameMarker,publicationView){
     changes.unref?.()
     changes.onmessage=updateFromTab
   }catch{}
-  window.addEventListener('pageshow',e=>{if(e.persisted)updateFromTab()})
-  document.addEventListener('visibilitychange',()=>{
-    if(!document.hidden&&!el('creatorMap').open)updateFromTab()
-    else if(!document.hidden)document.querySelector('.return-panel')?.refresh?.()
+  const wake=event=>{
+    if(!document.hidden)updateFromTab()
+    scheduleReturns(100,event.type==='online')
+  }
+  window.addEventListener('pageshow',wake)
+  window.addEventListener('focus',wake)
+  window.addEventListener('online',wake)
+  onPreferenceChange(()=>{
+    if(model.stage==='build'&&el('creatorMap').open&&!el('kitPrivacy').hidden)showPrivacy()
   })
+  document.addEventListener('visibilitychange',wake)
+  window.addEventListener('hashchange',()=>{
+    if(!draftId&&idleSheet()&&location.hash.startsWith('#br-'))openStudio({mode:'area',ref:location.hash})
+  })
+  if(location.protocol==='https:'&&location.origin!=='https://draft.invalid')scheduleReturns(1600)
   model.previewPlan=plan
   model.gameplay=gameplay
   model.trace=track
@@ -3405,7 +3437,7 @@ export function identify(place,pending){
     text.dataset.locality=place.buildName&&place.name!==place.buildName?place.name:''
   }
   else {delete text.dataset.preview;delete text.dataset.locality}
-  const label=place.draft?(draft?.trial?'Review example':'Review & publish'):
+  const label=place.draft?(draft?.trial?'Review example':draft&&blockedReturn(draft)?'Review file':'Review & publish'):
     'Share place'+(place.detail==='approximate'?' · Approx.':'')
   text.textContent=label
   badge.setAttribute('aria-label',label+' · '+(place.draft?'Private preview · '+text.dataset.preview:place.name))
@@ -3492,6 +3524,9 @@ export function afterStart(){
     else review(draft)
 
   }else if(draftId)return
+  else if(params.get('create')==='area'&&location.hash.startsWith('#br-')){
+    openStudio({mode:'area',ref:location.hash})
+  }
   else if(params.get('create')==='area'&&isBuildLink(location.hash)){
     const pickup=location.hash
     // Strip the one-shot handoff. No activity can select a draft, start
@@ -3741,7 +3776,33 @@ function mapOfDraft(){
   // drafts, which deliberately have no dependency on the street streamer.
   fill('places',listPlaces().then(r=>r.places))
 }
-export async function openStudio({ll,vicinity,door,street,pickup,city,cityId,mode,point,scale,viewport,pin,onReturn,existing,spawn=false}={}){
+async function followBuild(hash,token){
+  const route=readBuildUrl(hash)
+  const current=()=>here(token)&&model.stage==='restoring'&&model.building
+  if(!current())return
+  const rows=model.local?.rows||[]
+  const exact=route&&rows.filter(r=>r.navigation===route.navigation)
+  const saved=exact?.find(d=>validLocal(d)&&matchesRoute(d,route))
+  const kit=exact?.find(d=>d.kit&&!d.shared&&!d.stale)
+  if(saved){
+    try{
+      // Re-open the stored package through the normal validator. A stale
+      // index entry (or a missing chunk) can never produce a ready sheet.
+      for(const id of saved.ids||[saved.id])await readBuild(id,true)
+      if(!current())return
+      return resumeBuild(saved)
+    }catch{if(!current())return}
+  }
+  const blocked=exact?.find(d=>blockedReturn(d)&&matchesRoute(d,route))
+  if(blocked&&current())return resumeBuild(blocked)
+  if(kit&&(!route.stamp||waiting(kit)||['expired','revoked'].includes(kit.returnStage)))
+    return resumeBuild(kit,route)
+  reset('import')
+  model.direct=true
+  model.returnRoute=route
+  render()
+}
+export async function openStudio({ll,vicinity,door,street,pickup,ref,city,cityId,mode,point,scale,viewport,pin,onReturn,existing,spawn=false}={}){
   if(draftId)return mapOfDraft()
   const modal=el('creatorMap')
   if(!modal)return
@@ -3755,7 +3816,7 @@ export async function openStudio({ll,vicinity,door,street,pickup,city,cityId,mod
   model.pin=pin||freshPin()
   const at=point||pin?.point
   const shortcut=mode==='resume'&&!viewport&&!ll&&!at&&!city&&!existing
-  reset(shortcut?'restoring':'browse')
+  reset(shortcut||ref?'restoring':'browse')
   model.saved=null;model.region=city||'malmo';model.startedBuild=false;model.problem=''
   model.ready=false;model.returnView=onReturn;model.spawn=spawn
   model.building=false
@@ -3765,6 +3826,7 @@ export async function openStudio({ll,vicinity,door,street,pickup,city,cityId,mod
   model.autoFit=!viewport&&!ll&&!at&&!shortcut
   const token=selectionId
   const local=refreshLocal(true).then(async()=>{
+    if(ref)return followBuild(ref,token)
     if(!shortcut||selectionId!==token||!modal.open||model.stage!=='restoring'||!model.building)return
     const d=model.local?.newest
     const direct=d&&!d.error&&!d.pending&&!d.stale&&!d.offline&&(!d.kit||!d.legacy)
@@ -3783,7 +3845,7 @@ export async function openStudio({ll,vicinity,door,street,pickup,city,cityId,mod
     model.vicinity=vicinity
     controller.frameSite([ll,vicinity.point],ll,290,false)
   }else if(!viewport&&ll)controller.go(ll,scale||2.1,false)
-  else if(shortcut)model.region='world'
+  else if(shortcut||ref)model.region='world'
   else if(!viewport&&mode==='area'&&!at){model.region='world';controller.showWorld(false)}
   else if(!viewport)controller.fit(model.region,false)
   if(at)handle({ll:at})

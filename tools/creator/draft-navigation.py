@@ -72,6 +72,7 @@ def workflow(s):
     with s.p.expect_download() as dl:s.click('#downloadAgain')
     assert dl.value.path().read_bytes()==bytes([5,0])
     assert s.at('.saved-area').is_visible()
+    s.click('#closeSheet')
     s.click('#allDrafts')
     s.click(s.at('.draft-row:has(select) .remove-draft'))
     s.at('#buildPanel[open]').wait_for()

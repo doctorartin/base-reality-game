@@ -41,7 +41,7 @@ function world(){
     get value(){throw Error('No form reads')},get href(){throw Error('No link reads')}
   })
   for(const id of ['traceInvite','traceToggle','traceNotice','traceYes','traceNo','traceErase','lookStick','moveStick',
-    'touchGuides','help','primaryHint','trailer','creatorMap','feedbackDialog','findAddress','playerCard','buildBadge'])els.set(id,item(id))
+    'touchGuides','help','primaryHint','trailer','creatorMap','builderInfo','feedbackDialog','findAddress','playerCard','buildBadge'])els.set(id,item(id))
   const get=id=>els.get(id)
   get('traceInvite').hidden=true
   get('touchGuides').dataset.mode='drive'
@@ -91,9 +91,13 @@ function world(){
   const points=()=>events.filter(([k])=>k==='point').map(([,d])=>d)
   assert.deepEqual(points().map(x=>x.id),[1,2,3,2,2])
   assert.deepEqual(points()[0],{role:'map',id:1,phase:'down',x:500,y:500})
+  get('builderInfo').open=true
+  ui.change('menu');fire('pointerdown',map,{pointerId:29})
+  assert.equal(points().length,5)
+  assert(events.some(([k,d])=>k==='screen'&&d.screen==='help'))
   get('feedbackDialog').open=true
   ui.change('menu');fire('pointerdown',map)
-  get('feedbackDialog').open=false;get('playerCard').open=true;ui.change('menu')
+  get('feedbackDialog').open=false;get('builderInfo').open=false;get('playerCard').open=true;ui.change('menu')
   fire('pointermove',map,{pointerId:10})
   assert.equal(points().length,5)
   assert(!JSON.stringify(events).includes(fake))

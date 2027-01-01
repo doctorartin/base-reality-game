@@ -1,4 +1,4 @@
-"""Opt-in upload via the production UI and returned kit client, with real
+"""Private upload via the production UI and returned kit client, with real
 Web Crypto and isolated SQLite. Browser and sender transport both go straight
 to the local compiled Worker. No credentials in screenshots or log output."""
 import base64, contextlib, importlib, io, json, os, re, runpy, subprocess, sys, tempfile, time, urllib.error, zipfile
@@ -31,47 +31,127 @@ def sender(path,stage,expected=True):
     old=Path.cwd()
     out=io.StringIO()
     try:
-        with patch('urllib.request.build_opener',return_value=Stub()),patch.object(sys,'argv',['deliver.py',stage]),contextlib.redirect_stdout(out):
+        with patch('urllib.request.build_opener',return_value=Stub()),patch.object(sys,'argv',['deliver.py',*stage.split()]),contextlib.redirect_stdout(out):
             try:
                 runpy.run_path(str(path/'deliver.py'),run_name='__main__')
                 ok=True
             except SystemExit:ok=False
     finally:os.chdir(old)
     assert 'brw_' not in out.getvalue() and 'brr_' not in out.getvalue()
-    assert ok==expected,(stage,out.getvalue()[-180:])
+    assert ok==expected,(stage.split()[0],'unexpected success' if ok else 'sender stopped')
+    return out.getvalue()
+
+def receipts(path):
+    # A connection or status 200 is not confirmation for a v2 sender.
+    # Do not log headers or payloads, even when a test fails.
+    import hashlib
+    manifest=json.loads((path/'manifest.json').read_text())
+    output=path/manifest['output']
+    original=output.read_bytes()
+    nav=manifest['delivery']['navigation']
+    checksum=hashlib.sha256(original).hexdigest()
+    stamp=hashlib.sha256(('receipt-2|'+nav+'|'+checksum).encode()).hexdigest()
+    url=host+'/?create=area#br-preview-'+nav+'/'+stamp
+    ok=dict(ok=True,version=2,status='accepted',checksum=checksum,
+        previewUrl=url,homeUrl=host+'/',requiresOriginalBrowser=True,published=False)
+    for result in [TimeoutError(),urllib.error.HTTPError('',403,'Denied',{},None),
+                   {},{'ok':True},{**ok,'published':True},{**ok,'checksum':'0'*64},
+                   {**ok,'previewUrl':url.replace(host,'https://unrelated.invalid')},
+                   {**ok,'previewUrl':url+'?extra=1'},ok]:
+        calls=[]
+        def intercept(req):
+            calls.append(True)
+            if isinstance(result,Exception):raise result
+            response=io.BytesIO(json.dumps(result).encode())
+            response.status=200
+            return response
+        with patch.dict(sender.__globals__,request=intercept):
+            message=sender(path,'deliver',result is ok)
+        assert len(calls)==1
+        assert ('[Open your Base Reality preview]' in message)==(result is ok)
+        if result is not ok:
+            assert url not in message and 'accepted privately' not in message
+            assert '[Import your checked file]('+manifest['delivery']['importUrl']+')' in message
+            assert '[Base Reality]('+host+'/)' in message and 'unrelated.invalid' not in message
+        else:assert '[Import your checked file]' not in message
+    # The helper will not send untested changed bytes, expired keys or
+    # a pass with a different geographical binding. Even a failed test
+    # restores the same files for the real Worker call below.
+    policy=path/'delivery.json'
+    key=path/'return.key'
+    metadata=policy.read_bytes()
+    private=key.read_bytes()
+    altered={**json.loads(metadata),'scope':'0'*64}
+    for target,data in [(output,original+b' '),(policy,json.dumps(altered).encode()),(key,private[:4]+bytes(8)+private[12:])]:
+        saved=target.read_bytes()
+        calls.clear()
+        try:
+            target.write_bytes(data)
+            with patch.dict(sender.__globals__,request=intercept):
+                sender(path,'deliver',False)
+            assert not calls
+        finally:target.write_bytes(saved)
+    h.log('PASS missing, stale, denied and mismatched receipts, one attempt, wrong bytes and expired key rejected offline')
 def inspect(s):
-    s.p.wait_for_function("() => !!document.querySelector('.return-panel')",polling=80,timeout=50000)
-    if not s.e("document.querySelector('.return-panel').open"):s.click('.return-panel summary')
-def poll(s,word):
-    inspect(s)
-    s.click('#checkReturn')
-    s.p.wait_for_function("w => document.querySelector('.return-panel')?.innerText.includes(w)",arg=word,polling=100,timeout=24000)
+    if not s.at('#builderInfo').is_visible():s.click('#howToBuild')
+    assert s.at('#builderInfoTitle').inner_text()=='How building works'
+    assert s.at('#builderFeedback').is_visible()
+
+def receive(s,selector):
+    # The tab may have missed the first report while in the provider app.
+    s.e("window.dispatchEvent(new Event('focus'))")
+    s.at(selector).first.wait_for(timeout=48000)
+
 def unzip(archive,path):
     with zipfile.ZipFile(io.BytesIO(archive)) as z:
         assert z.testzip() is None
-        assert 'token' not in z.read('manifest.json').decode()
-        assert 'deliver.py started' in z.read('START.md').decode()
-        key=json.loads(z.read('delivery.json'))['token'].encode()
-        assert key.startswith(b'brw_') and len(key)>128
+        m=json.loads(z.read('manifest.json'))
+        assert m['delivery']['enabled'] is True and m['delivery']['publication'] is False
+        assert m['delivery']['progress'] is True and m['delivery']['version']==2
+        assert 'token' not in json.loads(z.read('delivery.json'))
+        assert 'deliver.py deliver' in z.read('START.md').decode()
+        key=z.read('return.key')
+        assert len(key)>128
         for name in z.namelist():
-            if name=='delivery.json':continue
+            if name=='return.key':continue
             data=z.read(name)
-            assert key not in data and not re.search(rb'brr_[a-f0-9]{64}',data)
+            assert key not in data and not re.search(rb'brr_[a-f0-9]{64}|brw_[a-zA-Z0-9+/]{120}',data)
         z.extractall(path)
     subprocess.run(['node','start.mjs'],cwd=path,capture_output=True,check=True)
     return json.loads((path/'site.json').read_text())
+
 def create(s):
     s.main('/?qa=owner&returnTest=1&create=area#at='+geo.road_pin)
-    geo.ready(s)
-    assert s.at('#allowReturn').count()==1 and not s.at('#allowReturn').is_checked()
+    s.p.set_default_timeout(22000)
+    label,size,info=geo.ready(s)
+    privacy=s.at('#kitPrivacy').inner_text()
+    assert ('AI return requires test site access' if s.at('body[data-creator-preview]').count() else 'AI can return') in privacy
+    assert s.at('#kitButton').inner_text()=='Download builder kit (.zip)'
+    assert size in s.at('#sheetContent').inner_text()
+    inspect(s)
+    assert s.at('#infoAutomatic').is_checked() and s.at('#infoReports').is_checked()
+    s.click('#infoClose')
     s.shot('pilot',False)
-    s.click('#allowReturn')
-    assert s.at('#allowReturn').is_checked()
-    s.click('#kitButton')
-    s.at('#downloadAgain').wait_for(timeout=90000)
-    assert s.at('.return-panel').count(),s.at('#sheetContent').inner_text()[:460]
-    data=j.download(s,'#downloadAgain')
+    data=j.download(s,'#kitButton')
+    s.at('#confirmZIP').wait_for()
+    assert 'Did you get the ZIP?' in s.at('#sheetContent').inner_text()
+    assert not s.at('.ai-tiles,.return-panel,#checkReturn').count()
+    assert s.at('#siteName').inner_text()==label and size in s.at('#mapSheet').inner_text()
+    assert '#br-kit-' in s.p.url
+    s.shot('zip-question',False)
+    assert j.download(s,'#downloadAgain')==data
+    assert not j.values(s)[0]['zipConfirmed']
+    s.click('#needHelp')
+    assert s.at('#infoDownload').is_visible()
+    s.click('#infoBack')
+    s.click('#confirmZIP')
+    assert s.at('.build-steps .complete').count()==1
+    assert s.at('.ai-tiles a').count()==2
+    assert s.at('#uploadFinished').is_visible() and not s.at('#externalKit').count()
+    assert j.values(s)[0]['zipConfirmed']
+    s.shot('ai',False)
     return data
+
 def stranger(s,site):
     ctx=s.ctx.browser.new_context(service_workers='block',viewport=dict(width=390,height=594))
     try:
@@ -101,49 +181,56 @@ def run(s,path):
                 bad.append('auth')
         elif any(t in str(q.headers) for t in ('brw_','brr_')):bad.append('headers')
         if any(t in q.url for t in ('brw_','brr_')):bad.append('url')
+        if any(t in str(q.headers) for t in ('#br-import-','#br-preview-','#br-kit-')):bad.append('link')
         if q.post_data_buffer and any(t in q.post_data_buffer for t in (b'brw_',b'brr_')):bad.append('body')
     s.ctx.on('request',audit)
     data=create(s)
     site=unzip(data,path)
-    sender(path,'started')
-    poll(s,'Build started')
-    assert s.at('#uploadFinished').is_visible() and s.at('#stepAI').get_attribute('aria-expanded')=='true'
-    assert not s.at('#externalKit').count() and not j.values(s)[0].get('zipConfirmed')
+    sender(path,'progress modelling 42 5 18 medium')
+    receive(s,'.ai-progress progress')
+    assert s.at('.estimate-line').inner_text().split()==['42%','~18','min','left']
+    assert s.at('#backWhileBuilding').is_visible() and s.at('#uploadFinished').is_visible()
+    assert not s.at('.ai-tiles,#stepAI,#checkReturn,#confirmPreview').count()
     s.shot('building',False)
+    inspect(s)
     s.click('#revokeReturn')
     s.click('#keepReturn')
-    poll(s,'Build started')
     s.click('#revokeReturn')
     s.click('#confirmRevoke')
     s.at('#renewReturn').wait_for(state='attached')
     sender(path,'checking',False)
-    inspect(s)
+    assert j.download(s,'#infoRedownload')==data
     replacement=j.download(s,'#renewReturn')
-    assert 'brw_' in replacement.decode() and 'brr_' not in replacement.decode()
-    assert j.download(s,'#downloadAgain')==data
+    assert replacement.startswith(b'BRR2') and b'brw_' not in replacement and b'brr_' not in replacement
+    s.click('#infoBack')
     sender(path,'started',False)
-    (path/'delivery.json').write_bytes(replacement)
-    sender(path,'started')
-    sender(path,'checking')
-    poll(s,'Validating')
-    h.log('PASS progress, cancel revoke, revoke, renew and byte-identical ZIP')
+    assert 'token' not in json.loads((path/'delivery.json').read_text())
+    (path/'return.key').write_bytes(replacement)
+    sender(path,'progress delivering 100 2 0 high')
+    receive(s,'.ai-progress progress')
+    s.p.wait_for_function("() => document.querySelector('.ai-progress progress')?.value===100",timeout=43000)
+    assert not s.at('#confirmPreview').count()
+    assert 'Waiting for the checked file.' in s.at('.ai-progress').inner_text()
+    h.log('PASS signed estimate and ETA, cancel revoke, revoke, renew, byte-identical ZIP and no preview from a 100% report')
     # Close the entire tab. In a regular browser the original key is
     # non-extractable and remains local in the IndexedDB object store.
     s.p.close()
     subprocess.run(['node','start.mjs','finish'],cwd=path,capture_output=True,check=True)
     raw=(path/'place.br.json').read_bytes()
     assert raw==(path/json.loads((path/'manifest.json').read_text())['output']).read_bytes()
-    sender(path,'deliver')
-    sender(path,'deliver')
+    receipts(path)
+    receipt=sender(path,'deliver')
+    assert receipt==sender(path,'deliver')
+    href=re.search(r"\[Open your Base Reality preview\]\((https://[^)]+)\)",receipt).group(1)
+    assert href.startswith(host+'/?create=area#br-preview-') and not re.search('brw_|brr_|draft=|secret|token',href)
     stranger(s,site)
     s.new_tab()
     s.p.set_viewport_size(dict(width=390,height=594))
-    s.main('/?qa=owner')
-    # Hold a real response while the same receipt is redrawn. In a slow
-    # browser the registry, map and kit check can settle in any order.
+    # A user follows the actual receipt from another app with this original
+    # browser closed. Neither local ID nor reader goes in the navigation.
     delayed='--delayed' in sys.argv
     if delayed:
-        s.e('''() => {
+        s.p.add_init_script("""(() => {
             const real=window.fetch
             let once=true
             window.nReceiptReads=0
@@ -158,23 +245,41 @@ def run(s,path):
                 }
                 return response
             }
-        }''')
-    s.click('#buildMode')
+        })()""")
+    s.p.goto(href,wait_until='domcontentloaded',timeout=200000)
+    s.ready()
     if delayed:
         s.p.wait_for_function('()=>!!window.releaseReceipt',polling=80,timeout=50000)
-        s.click('#stepKit')
-        s.p.wait_for_timeout(800)
+        s.at('#howToBuild').wait_for()
+        inspect(s)
         s.e('()=>window.releaseReceipt()')
-    s.at('#confirmPreview').wait_for(timeout=35000 if delayed else 70000)
+        s.p.wait_for_timeout(1200)
+        assert s.at('#builderInfo').is_visible()
+        s.click('#infoClose')
+    s.at('#confirmPreview').wait_for(timeout=70000)
     if delayed:
         assert 1<=s.e('nReceiptReads')<=2
-        h.log('PASS replacing a waiting sheet preserves exactly one checked result without a poll storm')
-    assert 'Preview ready' in s.at('#sheetContent').inner_text()
+        h.log('PASS reopening a waiting sheet preserves exactly one checked result without a poll storm')
+    assert 'Build received · Preview ready' in s.at('#sheetContent').inner_text()
+    assert s.at('.build-steps li.complete').count()==2
+    assert not s.at('#uploadFinished,#kitButton,.ai-tiles,#checkReturn').count()
     assert not bad
     s.shot('direct-confirm',False)
     saved=j.values(s)
     assert len(saved)==2
-    sender(path,'deliver',False)
+    assert sender(path,'deliver')==receipt
+    assert saved[0]['selection']==saved[1]['selection']==site['selection']
+    assert saved[0]['build']==saved[1]['build'] and all(saved)
+    inspect(s)
+    assert j.download(s,'#infoRedownload')==data
+    s.click('#infoBack')
+    assert s.at('#confirmPreview').is_visible()
+    if '--reload' in sys.argv:
+        s.p.reload(wait_until='domcontentloaded',timeout=170000)
+        s.ready()
+        s.at('#confirmPreview').wait_for(timeout=38000)
+        assert len(j.values(s))==2
+        h.log('PASS reload opens persisted Step 3 for same area with no extra draft')
     geo.mobile.excluded(s)
     h.confirm(s)
     j.play(s)

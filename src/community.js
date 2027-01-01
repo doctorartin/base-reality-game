@@ -1,3 +1,4 @@
+import {privateTestOrigin} from './creator/delivery-protocol.js'
 import {createChecks} from './creator/checks.js'
 import {keepaliveFetch} from './keepalive.js'
 import {sharePlace} from './creator/store.js'
@@ -21,7 +22,11 @@ const query=new URLSearchParams(location.search)
 const driveOnly=document.body.dataset.pilot!==undefined&&['streets','emporia','ovagen','existing','arrival'].includes(query.get('drive'))
 const stage=document.body.dataset.replayStage==='1'
 const testing=stage?{active:true}:testBrowser(query)
-if(driveOnly)testing.active=true
+// This one access-controlled preview is an isolated QA environment. An
+// ordinary visit there must use the same test inbox as an owner link,
+// including on a fresh tab. No persistent opt-out or production flag.
+export const ownerPreview=document.body.dataset.creatorPreview!==undefined&&location.origin===privateTestOrigin
+if(driveOnly||ownerPreview)testing.active=true
 export const excludedBrowser=()=>testing.active
 // This opt-in encounter link cannot take over an area, draft or invitation.
 export const escapeTest=location.search==='?playtest=escape'&&!location.hash
@@ -65,7 +70,9 @@ export async function api(url,body,editingKey,returnKey){
   if(location.protocol==="file:")throw Error("Community features require the hosted game")
   const init={headers:{...headers,'Content-Type':body instanceof Uint8Array?'application/zip':'application/json'},method:body?'POST':'GET',body:body instanceof Uint8Array?body:JSON.stringify(body),cache:'no-store',
     ...(url==='feedback'?{referrerPolicy:'origin',redirect:'error'}:{}),
-    signal:AbortSignal.timeout(/^creator\/(publish-city|renew)/.test(url)?60000:body instanceof Uint8Array?35000:8000)}
+    // The full reference bundle can take longer than a small API reply to
+    // arrive on mobile, even after a successful response header.
+    signal:AbortSignal.timeout((url==='creator/core'&&!body)||/^creator\/(publish-city|renew)/.test(url)?60000:body instanceof Uint8Array?35000:8000)}
   // A restricted pilot can substitute an immutable signed-out GET for the
   // public catalog. This flag grants no access and never carries an ID.
   if(driveOnly&&query.get('drive')==='existing'&&url.startsWith('creator/'))

@@ -3,7 +3,7 @@ fresh Chromium contexts. Persist no packages, build links, traces or accounts.
 The test Worker uses throwaway SQLite. BR_CREATOR_PREVIEW=1 npm run build first.
 """
 import importlib, io, json, os, re, shutil, subprocess, sys, zipfile
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote
 import browser as h
 
 j=importlib.import_module('journey-browser')
@@ -54,13 +54,22 @@ def excluded(s):
 def wait_map(s):
     # The release build draws its real WebGL frame on software-rendered CI.
     s.p.wait_for_function("() => !document.querySelector('#creatorMap').dataset.flying",polling=80,timeout=90000)
-def open_link(s,url):
+def open_link(s,url,saved=None):
     # Bypass h.main's URL logging. Let the app handle its ordinary startup.
     assert url.startswith(h.origin+'/?create=area&qa=owner#kit1-')
     s.p.goto(url,wait_until='domcontentloaded',timeout=200000)
     s.ready()
     s.at('#creatorMap[open]').wait_for()
-    assert '#' not in s.p.url
+    # A fresh browser must drop the handoff entirely. An issuing browser
+    # restores only its own independent, non-authorizing navigation reference.
+    if saved is not None:
+        with zipfile.ZipFile(io.BytesIO(saved)) as z:
+            nav=json.loads(z.read('manifest.json'))['delivery']['navigation']
+        assert re.fullmatch(r'[0-9a-f]{32}\.[0-9a-f]{64}',nav)
+        s.p.wait_for_function('x=>location.hash==="#br-kit-"+x',arg=nav,timeout=42000)
+    else:
+        assert '#' not in s.p.url
+    assert not any(key in s.p.url for key in ('kit1-','brw_','brr_'))
 def clear_map(s,selector):
     # The heading is exact, so move the label rather than the arrow. A
     # clickable centre alone would miss a clipped recenter icon in X.
@@ -124,20 +133,21 @@ def issue(s):
     attempted=[]
     s.p.on('download',lambda dl:attempted.append(True))
     s.click('#kitButton')
-    s.at('#copyBuildLink:enabled').wait_for(timeout=150000)
+    s.at('#confirmZIP').wait_for(timeout=150000)
     h.settled(s)
-    h.log('Step one',s.at('#mapSheet').inner_text()[:430])
     assert not attempted and s.e('attempts')==1
-    assert 'Download not confirmed' in s.at('#mapSheet').inner_text()
-    assert 'intent://' in s.at('#externalKit').get_attribute('href')
-    assert s.at('#externalKit').evaluate("e=>e.classList.contains('gold')")
-    for part in ('#atlasPlus','#atlasMinus','#externalKit','#copyBuildLink','#downloadAgain','#uploadFinished'):
-        assert s.at(part).evaluate("""e=>{
-            const r=e.getBoundingClientRect()
-            return r.y>=0&&r.bottom<=innerHeight+1&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
-        }"""),part
+    assert 'Did you get the ZIP?' in s.at('#mapSheet').inner_text()
+    assert not s.at('.ai-tiles,#stepAI').count()
+    for part in ('#atlasPlus','#atlasMinus','#confirmZIP','#needHelp','#downloadAgain','#uploadFinished'):
+        j.dimensions(s,part)
     clear_map(s,'.saved-area')
     s.shot('attempt',False)
+    s.click('#needHelp')
+    s.at('#copyBuildLink:enabled').wait_for()
+    assert 'intent://' in s.at('#externalKit').get_attribute('href')
+    assert s.at('#externalKit').evaluate("e=>e.classList.contains('gold')")
+    for part in ('#externalKit','#copyBuildLink','#infoRedownload'):j.dimensions(s,part)
+    s.shot('recovery',False)
     s.e("""()=>document.querySelector('#externalKit').addEventListener('click',e=>e.preventDefault())""")
     s.click('#externalKit')
     assert 'paste' in s.at('.handoff-feedback').inner_text()
@@ -146,6 +156,7 @@ def issue(s):
     url=s.e('navigator.clipboard.readText()')
     assert '#kit1-' in url and len(url)<1800
     assert len(j.values(s))==1 and j.values(s)[0]['kit']
+    s.click('#infoBack')
     data=j.download(s,'#downloadAgain')
     raw,site=j.finish(data)
     assert site['ring']==j.values(s)[0]['ring']
@@ -163,29 +174,25 @@ def issue(s):
             assert sum(bool(a) for a in street['blocks'][0]['sides'])==1
         assert json.loads(z.read('world/index.json'))['selection']==[site['ring']]
         assert len(json.loads(z.read('world/edges.json'))[0]['roads'])>=2
-    assert 'Download not confirmed' in s.at('#mapSheet').inner_text()
+    assert 'Did you get the ZIP?' in s.at('#mapSheet').inner_text()
     filename=s.at('#downloadAgain').get_attribute('title')
-    assert filename
-    # Open AI while the ZIP is unconfirmed. Verify the detached footer
-    # finished rendering before retrying or acknowledging the ZIP.
-    s.click('#stepAI')
-    assert 'Download not confirmed' in s.at('#mapSheet').inner_text()
-    assert s.at('#downloadAgain').get_attribute('title')==filename
-    for target in ('#confirmZIP','#needHelp','#uploadFinished'):
-        assert s.at(target).is_visible(),target
+    assert filename and not s.at('.ai-tiles a').count()
+    s.click('#confirmZIP')
+    assert s.at('.build-steps .complete').count()==1
+    assert not s.at('#downloadAgain,#needHelp,#externalKit').count()
     s.click('#stepKit')
-    assert s.at('#externalKit').is_visible()
+    assert not s.at('#externalKit').count()
     assert s.at('#downloadAgain').get_attribute('title')==filename
     s.click('#stepAI')
     destinations=s.at('.ai-tiles a').evaluate_all("aa=>aa.map(a=>[a.href,a.target,a.rel])")
     h.log('Public AI destinations',destinations)
-    assert [a[0].rstrip('/') for a in destinations]==['https://chatgpt.com/codex/cloud','https://claude.ai']
+    request="I'll attach a Base Reality Builder Kit ZIP. Please unzip it and follow its instructions to build the area."
+    assert [a[0] for a in destinations]==['https://chatgpt.com/codex/cloud','https://claude.ai/code/new?q='+quote(request)]
+    assert s.at('#copyStart').is_visible() and s.at('#copyStart').get_attribute('title')==request
     assert all(target=='_blank' and 'noreferrer' in rel for _,target,rel in destinations)
-    s.click('#confirmZIP')
-    assert 'You confirmed' in s.at('#mapSheet').inner_text()
+    assert j.values(s)[0]['zipConfirmed']
     assert not s.at('#confirmZIP').count()
-    assert s.at('#downloadAgain').get_attribute('title')==filename
-    assert s.at('#needHelp').is_visible() and s.at('#uploadFinished').is_visible()
+    assert s.at('#howToBuild').is_visible() and s.at('#uploadFinished').is_visible()
     h.settled(s)
     clear_map(s,'.saved-area')
     h.log('PASS short map, heading arrow, area readout and recenter clear at both steps')
@@ -204,7 +211,7 @@ def reprepare(s,url,site,data):
     else:
         assert s.at('.city-size button:last-child').is_enabled()
     assert not j.values(s)
-    assert 'Same selected area' in s.at('#mapSheet').inner_text()
+    assert 'Same area' in s.at('#mapSheet').inner_text()
     assert 'Hornsgatan' in s.at('#sheetContent').inner_text()
     s.shot('reopened',False)
     other=j.download(s,'#kitButton')
@@ -214,24 +221,30 @@ def reprepare(s,url,site,data):
         differ=[p for p in a.namelist() if p not in b.namelist() or a.read(p)!=b.read(p)]
         h.log('Independent preparation',len(other),j.digest(other),'ZIP identical',data==other,'different member count',len(differ))
         assert sorted(a.namelist())==sorted(b.namelist())
-        assert not differ,differ
-        assert data==other
-        h.log('PASS',len(a.namelist()),'identical manual kit members, no competing notice')
-    assert 'Download not confirmed' in s.at('#mapSheet').inner_text()
-    s.click('#stepAI')
+        # Both profiles must own their own navigation and any private pass.
+        # Compare actual geography/engine members, never copy a return key.
+        assert 'manifest.json' in differ
+        assert set(differ)<=set(['manifest.json','delivery.json','return.key']),differ
+        assert json.loads(a.read('manifest.json'))['delivery']['navigation']!=json.loads(b.read('manifest.json'))['delivery']['navigation']
+        h.log('PASS geometry and game match, isolated navigation and delivery metadata')
+    assert 'Did you get the ZIP?' in s.at('#mapSheet').inner_text()
+    s.click('#confirmZIP')
     s.shot('ai',False)
     h.log('PASS isolated fresh Chrome, same selection, site and map')
     excluded(s)
     s.new_tab()
-    open_link(s,url)
-    s.at('#downloadAgain').wait_for()
+    open_link(s,url,other)
+    s.at('.ai-tiles').wait_for()
     assert s.at('.ai-tiles a').count()==2
-    assert len(j.values(s))==1 and j.download(s,'#downloadAgain')==other
+    s.click('#howToBuild')
+    assert len(j.values(s))==1 and j.download(s,'#infoRedownload')==other
+    s.click('#infoClose')
     h.log('PASS Chrome also recovers its own ZIP from the original in-app link')
 def preview(s,raw,site):
     s.file('#uploadFinished',raw,'returned.br.json')
     s.at('#confirmPreview').wait_for(timeout=33000)
-    assert 'Package matched' in s.at('#mapSheet').inner_text()
+    assert 'Build received · Preview ready' in s.at('#mapSheet').inner_text()
+    assert any(d['selection']==site['selection'] and not d.get('kit') and d['status']=='matched' for d in j.values(s))
     h.confirm(s)
     j.play(s)
     assert any(d['selection']==site['selection'] and d['ready'] for d in j.values(s))
@@ -252,10 +265,12 @@ def builder(browser):
         other=None
         current=first
         first.new_tab()
-        open_link(first,url)
-        first.at('#downloadAgain').wait_for()
-        assert 'You confirmed' in first.at('#mapSheet').inner_text()
-        assert j.download(first,'#downloadAgain')==data
+        open_link(first,url,data)
+        first.at('.ai-tiles').wait_for()
+        assert j.values(first)[0]['zipConfirmed']
+        first.click('#howToBuild')
+        assert j.download(first,'#infoRedownload')==data
+        first.click('#infoClose')
         h.log('PASS same profile recovered exact ZIP and step after tab close')
         preview(first,raw,site)
     except Exception:

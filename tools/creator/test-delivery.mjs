@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict'
 import {gunzipSync} from 'node:zlib'
 import {readFileSync as file} from 'node:fs'
+import {spawnSync} from 'node:child_process'
+import {addSender} from '../../src/creator/delivery-kit.js'
+import {conciergeKit} from '../../src/creator/concierge.js'
 import {setup} from './env.mjs'
 import {api} from '../../worker/api.js'
 import {deliverySweep} from '../../worker/delivery.js'
@@ -9,8 +12,13 @@ import {guideIndex} from '../../src/creator/geo-data.js'
 import {geographicPlan} from '../../src/creator/geo-plan.js'
 import {nativePlan} from '../../src/creator/native-plan.js'
 import {checkPackage} from '../../src/creator/contract.js'
-import {binding,capability,decode,encode,proofInput,senderKeys,correctBasis,fingerprint,pilot,receiverKeys,packetLimit,returnWindow,seal,unseal,utf8} from '../../src/creator/delivery-protocol.js'
+import {replacementKey,signedReceipt,makeNavigation,returnBinding,readBuildUrl,buildUrl,acceptsBuild,fileStamp,reportLimit,binding,capability,decode,encode,proofInput,senderKeys,correctBasis,fingerprint,returnArea,returnDuration,receiverKeys,packetLimit,returnWindow,seal,unseal,utf8} from '../../src/creator/delivery-protocol.js'
 
+// The request budget uses calendar minutes. An actual run may span several
+// boundaries on a slow host, so exercise each boundary independently of CPU.
+const clock=Date.now
+let now=Date.UTC(2027,0,1,7,59,59,999)
+Date.now=()=>now
 const {db,env,atlas,send,state}=setup({asyncRun:true})
 env.BR_PRIVATE_RETURN='on'
 const basis={source:'a'.repeat(64),renderer:'b'.repeat(64),schema:'c'.repeat(64)}
@@ -18,8 +26,11 @@ state.atlas.kit={basis}
 const g=guideIndex(JSON.parse(gunzipSync(file('src/creator/geographic-guides.gz'))))
 const {choices}=geographicPlan(atlas,g,[],[12.992765,55.5947009])
 const {site}=choices[0],{selection,pin}=site
-assert.ok(pilot(site))
-assert.ok(!pilot(choices[1].site))
+assert.ok(choices.length>1)
+assert.ok(choices.every(({site})=>returnArea(site)))
+assert.ok(!returnArea({selection}))
+assert.ok(!returnArea({...site,units:{...site.units,minutes:601}}))
+assert.ok(!returnArea({...site,selection:{kind:'room'}}))
 const pkg={...nativePlan(site,{lookup:'unavailable',vectors:[]},'Test loc'),play:{version:1,autoActivities:false},basis}
 checkPackage(pkg,site,false)
 const {key,publicKey}=await receiverKeys()
@@ -50,6 +61,7 @@ const claim=(j,action='open',code=200,extra={})=>request('delivery',j.reader,typ
 async function sign(j,stage,raw,url=origin){
   const key=await crypto.subtle.importKey('pkcs8',decode(j.writer.slice(4)),
     {name:'ECDSA',namedCurve:'P-256'},false,['sign'])
+  const scope=j.scope||receipt.scope
   const proof=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,await proofInput(url,scope,stage,raw))
   return {'x-br-scope':scope,'x-br-stage':stage,'x-br-sender':j.sender,'x-br-signature':encode(proof)}
 }
@@ -93,13 +105,15 @@ await claim(A,'revoke',403,{origin:'https://other.invalid'})
 await request('publish',A.writer,{package:pkg},{},'POST',403)
 assert.equal((await catalog()).length,0)
 const race=await Promise.all([post(A,'started',null),post(B,'started',null)])
-assert.deepEqual(race.map(r=>r.code).sort(),[200,409])
-const [first,other]=race[0].code===200?[A,B]:[B,A]
-const live=await catalog()
-assert.equal(live.length,1)
-assert.ok(live[0].building&&live[0].reserved)
-assert.ok(!/reader|writer|secret|checksum|scope|public_key|packet|started|uid|visitor/.test(JSON.stringify(live)))
-assert.equal((await send('creator/reserve-area','another',{selection}))[0],409)
+assert.deepEqual(race.map(r=>r.code).sort(),[200,200])
+const [first,other]=[A,B]
+assert.deepEqual(await catalog(),[],'private progress is not public activity or a claim')
+const lease=(await send('creator/reserve-area','another',{selection}))[1]
+assert.ok(lease.ref)
+assert.equal((await catalog()).length,1)
+await post(other,'deliver',409)
+await send('creator/release-area','another',lease)
+assert.deepEqual(await catalog(),[])
 const stamp=(await claim(first,'check')).updated
 await post(first)
 assert.equal((await claim(first,'check')).updated,stamp)
@@ -109,7 +123,7 @@ await post(first,'deliver',413,' '.repeat(packetLimit+1))
 await post(first,'deliver',422,'[invalid')
 await post(first,'deliver',409,{...pkg,pin:'stale'})
 await post(first,'deliver',409,{...pkg,update:{revision:1}})
-await post(first,'deliver',409,{...pkg,selection:choices[1].selection})
+await post(first,'deliver',409,{...pkg,selection:choices[1].site.selection})
 await post(first,'deliver',422,{...pkg,street:{}})
 assert.equal((await claim(first,'take')).packet,null)
 await post(first,'deliver')
@@ -132,7 +146,7 @@ await claim(first,'revoke')
 await claim(first,'check',403)
 await post(first,'deliver',403)
 await post(other,'started')
-assert.equal((await catalog()).length,1)
+assert.equal((await catalog()).length,0)
 await claim(other,'revoke')
 assert.equal((await catalog()).length,0)
 console.log('PASS delivery · encrypted exact bytes, scope, auth, invalid/oversize, concurrent active grants, idempotency, revocation')
@@ -153,10 +167,17 @@ const D=await job()
 await claim(D,'open',200,{'x-br-test':'1'})
 await post(D)
 assert.equal((await catalog()).length,0,'quiet QA never marks the public map')
-await claim(await job(),'open',429)
+const E=await job()
+await claim(E,'open',429) // Four grants in the same window, including quiet QA.
+now++
+await claim(E) // First millisecond of the new minute.
+await claim(E,'revoke')
 for(let i=0;i<10;i++)await claim(D,'check')
 await claim(D,'check',429)
+now+=60000
+await claim(D,'check')
 await claim(D,'revoke')
+console.log('PASS delivery · grants 4/5 and reads 10/11, both reopen across a minute boundary')
 db.exec('DELETE FROM creator_inbox_budget')
 const stale=await job()
 await claim(stale)
@@ -172,7 +193,7 @@ const tiny=await job()
 const real=env.DB.prepare
 env.DB.prepare=s=>{
   const stmt=real(s)
-  if(s==='SELECT count(*) n FROM creator_inbox'){
+  if(s==='SELECT count(*) n FROM creator_inbox WHERE state<3 OR packet IS NOT NULL'){
     const orig=stmt.all;stmt.all=async()=>({...await orig(),meta:{size_after:320000001}})
   }
   return stmt
@@ -189,7 +210,7 @@ await post(tiny,'deliver')
 assert.equal((await claim(tiny,'check')).state,'received')
 await claim(tiny,'revoke')
 for(let i=0;i<24;i++){
-  if(i===12)db.exec('UPDATE creator_inbox_budget SET minute=minute-1')
+  if(i===12)now+=60000
   await claim(await job(),'open',200,{'x-visit':crypto.randomUUID()})
 }
 await claim(await job(),'open',429,{'x-visit':crypto.randomUUID()})
@@ -199,3 +220,264 @@ assert.equal(db.prepare('SELECT count(*) n FROM creator_versions').get().n,0)
 await deliverySweep(env.DB,Date.now()+returnWindow+1)
 assert.equal(row(),undefined)
 console.log('PASS delivery · expiry, backpressure, headroom, QA exclusion, failed write and retry, hard 24 ×',capacity.length,'byte envelope cap, no publication')
+
+// Negotiated v2. Only a scoped writer can post an estimate, and only the
+// issuing browser can read it. Work is never an exclusive claim.
+db.exec('DELETE FROM creator_inbox_budget')
+async function modern(reporting=true,area=site){
+  const j=await job(),navigation=await makeNavigation([area],basis)
+  Object.assign(j.payload,{selection:area.selection,pin:area.pin,navigation,reporting})
+  j.scope=await returnBinding(area,basis,j.payload)
+  return j
+}
+const v=await modern(),nav=v.payload.navigation
+const manual=readBuildUrl(new URL(buildUrl(origin,nav)).hash)
+assert.equal(manual.kind,'import')
+const resume=readBuildUrl('#br-kit-'+nav)
+assert.equal(resume.kind,'kit')
+assert.equal(resume.navigation,manual.navigation)
+assert.ok(!readBuildUrl('#br-kit-'+nav+'/'+'0'.repeat(64)))
+assert.ok(await acceptsBuild(manual,pkg))
+for(const wrong of [{update:{id:'b',revision:2}},{pin:'bad'},{selection:choices[1].site.selection},{basis:{...basis,source:'c'.repeat(64)}}])
+  assert.ok(!await acceptsBuild(manual,{...pkg,...wrong}))
+assert.notEqual(v.scope,scope)
+await claim(v,{...v.payload,navigation:(await makeNavigation([choices[1].site],basis))},409)
+const opened=await claim(v)
+assert.equal(opened.scope,v.scope)
+const value=(extra={})=>({stage:'progress',phase:'researching',percent:3,elapsedSeconds:0,minutes:25,
+  at:now,confidence:'medium',...extra})
+const say=(data,code=200)=>post(v,'progress',code,data)
+for(const error of [{minutes:-1},{minutes:4000},{minutes:4.5},{percent:1.9},{percent:101},{percent:-1},
+  {phase:'preview_ready'},{phase:'test\nprivate'},{confidence:'yes'},{elapsedSeconds:-23},{at:'time'},{extra:'private'}])
+  await say(value(error),422)
+await say('x'.repeat(257),413)
+await say(value({at:now+60000}),409)
+await say(value({at:now-600000}),409)
+await say(value({elapsedSeconds:2500}),409)
+assert.equal(row().retries,0)
+const start=value()
+await say(start)
+await say(start)
+assert.equal(row().reports,1)
+assert.equal(row().active_until,0)
+assert.deepEqual((await claim(v,'check')).report,start)
+assert.deepEqual(await catalog(),[])
+now+=1000
+await say(value({percent:20,elapsedSeconds:1}),429)
+now+=15000
+const firstEstimate=value({phase:'modelling',percent:42,minutes:18,elapsedSeconds:16})
+await say(firstEstimate)
+await say(value({elapsedSeconds:1}),409)
+await say(start,409)
+now+=18000
+await say(value({phase:'refining',percent:37,minutes:null,elapsedSeconds:34}))
+now+=30000
+await say(value({phase:'validating',percent:100,minutes:0,elapsedSeconds:64}))
+const report=await claim(v,'take')
+assert.equal(report.state,'checking')
+assert.equal(report.report.percent,100)
+assert.equal(report.started,start.at)
+assert.equal(report.checking,now)
+assert.equal(report.packet,null,'no fake local readiness at 100%')
+await claim(v,'silence')
+assert.equal((await claim(v,'check')).report,null)
+await say(value(),403)
+await post(v,'started',403)
+const accepted=await post(v,'deliver')
+assert.equal(accepted.version,2)
+assert.equal(accepted.status,'accepted')
+assert.equal(accepted.published,false)
+assert.equal(accepted.requiresOriginalBrowser,true)
+assert.equal(accepted.checksum,await fingerprint(expected))
+assert.equal(accepted.previewUrl,buildUrl(origin,nav,await fileStamp(nav,accepted.checksum)))
+const url=new URL(accepted.previewUrl),route=readBuildUrl(url.hash)
+assert.equal(url.search,'?create=area')
+assert.equal(url.origin,'https://playbasereality.com')
+for(const part of [pkg.name,pin,accepted.checksum,v.scope,v.reader,v.writer,v.payload.writer,v.sender])assert.ok(!url.href.includes(part))
+assert.equal(route.navigation,nav)
+assert.ok(await acceptsBuild(route,pkg,expected))
+assert.ok(!await acceptsBuild(route,pkg,expected+' '))
+assert.ok(!readBuildUrl(url.hash+'/more'))
+assert.ok(!readBuildUrl('#br-preview-'+nav))
+assert.ok(!readBuildUrl(url.hash.replace('preview','import')))
+await claim({...v,reader:nav},'take',403)
+await claim({...v,reader:route.stamp},'take',403)
+assert.equal(new TextDecoder().decode(await unseal(await claim(v,'take'),{scope:v.scope,key})),expected)
+await claim(v,'collected')
+assert.equal((await claim(v,'take')).packet,null)
+assert.deepEqual(await post(v,'deliver'),accepted,'lost receipt after collection must still return same link')
+await post(v,'deliver',409,expected+' ')
+// Exercise the actual exported Python helper as well as Web Crypto.
+// Only disposable keys on stdin, no live requests, secrets or file output
+// in the test log. A renewal must replace only the binary signing file.
+async function exportedSender(){
+  const {code,...ack}=accepted
+  const destination=url.origin
+  const pass={version:2,scope:v.scope,origin:destination,navigation:nav,token:v.writer,
+    reporting:true,expires:clock()+returnWindow}
+  const files=addSender({'site.json':JSON.stringify(site),'work.json':expected,'map.json':'{}'},pass)
+  conciergeKit(files,{name:'Sender test',navigation:nav,pass,origin:destination})
+  const m=JSON.parse(files['manifest.json'])
+  const task={'manifest.json':files['manifest.json'],'delivery.json':files['delivery.json'],
+    'deliver.py':files['deliver.py'],[m.output]:expected,'place.br.json':expected,'checked.sha256':ack.checksum}
+  const renewal=await senderKeys()
+  const run=spawnSync('python3',['-I','-B','-c',String.raw`
+import base64,contextlib,io,json,os,runpy,sys,tempfile
+from pathlib import Path
+from unittest.mock import patch
+args=json.load(sys.stdin)
+proofs=[]
+class Isolated:
+    def open(self,req,timeout):
+        assert req.full_url==args['destination']+'/api/creator/receive'
+        assert req.data==args['files']['place.br.json'].encode()
+        h={k.lower():v for k,v in req.header_items()}
+        assert h['x-br-stage']=='deliver' and h['x-br-scope']==args['scope']
+        proofs.append(h['x-br-signature'])
+        response=io.BytesIO(json.dumps(args['ack']).encode())
+        response.status=200
+        return response
+with tempfile.TemporaryDirectory() as root:
+    before=Path.cwd()
+    os.chdir(root)
+    try:
+        for name,value in args['files'].items():Path(name).write_bytes(value.encode())
+        def send(key):
+            Path('return.key').write_bytes(base64.b64decode(key))
+            out=io.StringIO()
+            sys.argv=['deliver.py','deliver']
+            with patch('urllib.request.build_opener',return_value=Isolated()),contextlib.redirect_stdout(out):
+                runpy.run_path('deliver.py',run_name='__main__')
+            assert args['ack']['previewUrl'] in out.getvalue()
+            assert key not in out.getvalue()
+        for key in args['keys']:send(key)
+        # An otherwise checked large file must leave a correct import
+        # link, keep both complete copies and never call the transport.
+        import hashlib
+        files=[Path(json.loads(Path('manifest.json').read_bytes())['output']),Path('place.br.json'),Path('checked.sha256')]
+        backup=[p.read_bytes() for p in files]
+        large=backup[0].ljust(262145)
+        try:
+            for p,b in zip(files,[large,large,hashlib.sha256(large).hexdigest().encode()]):p.write_bytes(b)
+            capture=io.StringIO()
+            with patch('urllib.request.build_opener') as http,contextlib.redirect_stdout(capture):
+                try:runpy.run_path('deliver.py',run_name='__main__')
+                except SystemExit as e:assert e.code==1
+                else:raise AssertionError()
+                http.assert_not_called()
+            result=capture.getvalue()
+            assert 'No file was sent' in result and '#br-import-' in result and '#br-preview-' not in result
+            assert all(p.read_bytes()==large for p in files[:2])
+        finally:
+            for p,b in zip(files,backup):p.write_bytes(b)
+        # A renewal cannot repair or conceal altered original metadata.
+        p=Path('delivery.json')
+        p.write_text(json.dumps({**json.loads(p.read_bytes()),'scope':'0'*64}))
+        try:send(args['keys'][1])
+        except SystemExit:pass
+        else:raise AssertionError()
+        assert len(proofs)==2
+    finally:os.chdir(before)
+print(json.dumps(proofs))
+`],{encoding:'utf8',timeout:30000,input:JSON.stringify({ack,destination,files:task,scope:v.scope,
+    keys:[encode(files['return.key']),encode(replacementKey({...pass,token:renewal.token}))]})})
+  assert.equal(run.status,0,'The exported sender did not produce both checked receipts')
+  const proofs=JSON.parse(run.stdout)
+  for(const [index,sender] of [v.sender,renewal.sender].entries()){
+    assert.ok(await signedReceipt(sender,proofs[index],destination,v.scope,'deliver',utf8(expected)))
+    assert.ok(!await signedReceipt(sender,proofs[1-index],destination,v.scope,'deliver',utf8(expected)))
+  }
+  console.log('PASS real bundled sender, original and replacement keys, file checks and receipt validation')
+}
+await exportedSender()
+await claim(v,'revoke')
+await post(v,'deliver',403)
+assert.deepEqual(await catalog(),[])
+const quiet=await modern(false)
+await claim(quiet)
+await post(quiet,'progress',403,value())
+await post(quiet,'started',403)
+await post(quiet,'checking',403)
+assert.equal((await post(quiet,'deliver')).status,'accepted')
+await claim(quiet,'revoke')
+const many=await modern()
+await claim(many)
+for(let i=0;i<reportLimit;i++){
+  now+=20000
+  await post(many,'progress',200,value({elapsedSeconds:(i+1)*20}))
+}
+now+=20000
+await post(many,'progress',429,value({elapsedSeconds:(reportLimit+1)*20}))
+assert.equal(row().retries,0)
+await post(many,'deliver')
+await post(many,'progress',409,value())
+assert.equal(db.prepare('SELECT count(*) n FROM creator_versions').get().n,0)
+await claim(many,'revoke')
+
+// Blågransgatan: the owner's exact order of cells, also exercise the
+// adjacent area with ten hours of work and sparse open water. No private
+// export is needed. Validate every expansion and send real signed packets.
+for(const [point,marker] of [
+  [[12.9196328,55.5552697],'owner'],[[12.92125,55.55526],'limit'],[[-120,15],'ocean']
+]){
+  const plan=geographicPlan(atlas,g,[],point)
+  for(let n=1;n<plan.choices.length;n++)plan.show(n)
+  assert.ok(plan.choices.every(({site})=>returnArea(site)&&returnDuration(site,false)===returnWindow))
+  const start=plan.choices[0].site,whole=plan.choices.at(-1).site
+  assert.ok(whole.units.ids.length>2)
+  if(marker==='limit')assert.equal(whole.units.minutes,600)
+  if(marker==='ocean')assert.ok(whole.units.ids.length>10)
+  const selected=marker==='owner'?plan.choices[1].site:whole
+  if(marker==='owner'){
+    assert.deepEqual(selected.units.ids,['malmo.803_1kjqnon','malmo.799_1w7kuxj'])
+    assert.equal(selected.units.minutes,99)
+  }
+  const job=await modern(true,selected)
+  now+=86400000
+  if(marker==='ocean'){
+    // The real map pins each survey before download. Even an approximate
+    // area needs an authoritative record of the missing regional data.
+    await claim(job,'open',409)
+    const {patchKey}=await import('../../src/creator/geo-patch.js')
+    const original=globalThis.fetch
+    globalThis.fetch=async()=>{throw Error('No external tiles in this test')}
+    try{
+      for(const id of selected.units.ids){
+        const [,x,y]=id.split('_')[0].split('.')
+        const key=patchKey(+x,+y)
+        if(!g.patch(key))continue
+        const [status,data]=await send('creator/survey',null,{key})
+        assert.equal(status,200)
+        assert.equal(data.guide,null)
+      }
+    }finally{globalThis.fetch=original}
+  }
+  const opened=await claim(job)
+  assert.equal(opened.scope,job.scope)
+  assert.equal(opened.expires-opened.now,(marker==='owner'?120:selected.units.minutes+60)*60000)
+  assert.ok(opened.expires<=opened.now+11*3600000)
+  const build=s=>({...nativePlan(s,{lookup:'unavailable',vectors:[]},'Combined area'),
+    play:{version:1,autoActivities:false},basis})
+  const result=build(selected),bytes=JSON.stringify(result)
+  checkPackage(result,selected,false)
+  await post(job,'progress',200,value())
+  assert.equal((await claim(job,'check')).report.percent,3)
+  await post(job,'deliver',409,build(start))
+  assert.deepEqual(await catalog(),[])
+  now=opened.now+selected.units.minutes*60000
+  const accepted=await post(job,'deliver',200,bytes)
+  assert.equal(accepted.published,false)
+  assert.equal(readBuildUrl(new URL(accepted.previewUrl).hash).navigation,job.payload.navigation)
+  assert.equal(accepted.checksum,await fingerprint(bytes))
+  assert.equal((await post(job,'deliver',200,bytes)).previewUrl,accepted.previewUrl)
+  assert.equal(new TextDecoder().decode(await unseal(await claim(job,'take'),{key,scope:job.scope})),bytes)
+  assert.equal((await claim(job,'check')).expires,opened.expires)
+  now=opened.expires
+  await post(job,'deliver',403,bytes)
+  await claim(job,'take',403)
+  await deliverySweep(env.DB,now+1)
+  assert.equal(row(),undefined)
+  console.log('PASS scoped return',marker,selected.units.ids.length,'units',selected.units.minutes,'minutes, fixed expiration, no claims')
+}
+Date.now=clock
+console.log('PASS delivery v2 · exact non-authorizing routes, stale/invalid estimates, independent opt-out, 60-report cap, receipt after collect, no land claim')

@@ -352,7 +352,7 @@ function highlight(c,v,model){
 export function chart(canvas,model,pick){
   const c=canvas.getContext('2d'),contacts=new Map(),buttons=new Map()
   const marks=get('placeMarks'),host=get('atlasMap'),modal=get('creatorMap'),sheet=get('mapSheet')
-  let v,frame=0,down,handle,moved=false,waitTiles=0,flight,clicked,restore
+  let v,framed,frame=0,down,handle,moved=false,waitTiles=0,flight,clicked,restore
   function layout(){
     const mobile=!sheet.hidden&&sheet.offsetWidth>v.w*.85
     const bottom=mobile?sheet.offsetHeight:0
@@ -369,7 +369,8 @@ export function chart(canvas,model,pick){
     }
     return {w,h,left,bottom,short,mid:[left+w/2,h/2]}
   }
-  function stop(){flight=null;delete modal.dataset.flying}
+  function landed(){flight=null;delete modal.dataset.flying}
+  function stop(){framed=null;landed()}
   // Interpolate logarithmic scale. A nearby tap stays visible throughout,
   // even when zooming several orders of magnitude from the world view.
   function go(p,m,smooth=true,offset=true){
@@ -404,6 +405,12 @@ export function chart(canvas,model,pick){
     if(!points?.length)return go(p,.4,animate)
     const [l,t,r,b]=bounds2(points.map(q=>delta(p,q)))
     const {w,h}=layout(),wide=(r-l),tall=(b-t)
+    const centre=(point,scale)=>{
+      go(point,scale,animate)
+      // Track an untouched selection across orientation and panel changes.
+      // Panning, zooming and navigating elsewhere clear this camera lock.
+      if(model.building)framed={points,p,minSpan,w,h,stage:model.stage}
+    }
     if(model.stage==='build'&&model.areaPlan?.mode==='geographic'){
       // Leave space for a pinned, stable size control, provider credit and
       // the pin head. On short screens use the width beside the control.
@@ -419,23 +426,27 @@ export function chart(canvas,model,pick){
       const pinY=Math.max(roomy?top:Math.min(95,bottom-10),(bottom+top)/2-(t+b)/(2*m))
       const middle=width/2-(l+r)/(2*m)
       const pinX=roomy&&pinY<95?Math.max(201,Math.min(w-152,middle)):middle
-      return go([p[0]-(pinX-w/2)*m/k,p[1]+(pinY-h/2)*m/111320],m,animate)
+      return centre([p[0]-(pinX-w/2)*m/k,p[1]+(pinY-h/2)*m/111320],m)
     }
     const m=Math.max((wide+12)/Math.max(115,w-106),(tall+19)/Math.max(110,h-115),minSpan/Math.max(155,Math.min(w-78,h-65,465)))
-    go([p[0]+(l+r)/2/(111320*Math.cos(p[1]*Math.PI/180)),p[1]-(t+b)/2/111320],m,animate)
+    centre([p[0]+(l+r)/2/(111320*Math.cos(p[1]*Math.PI/180)),p[1]-(t+b)/2/111320],m)
   }
   function size(){
     if(!v||!modal.open)return
     const {width:w,height:h}=canvas.getBoundingClientRect()
     if(!w||!h)return
     const ratio=Math.min(2,devicePixelRatio||1)
+    const lock=framed
     if(w!==v.w||h!==v.h)stop()
     v.size(w,h)
     if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){
       canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio)
     }
     c.setTransform(ratio,0,0,ratio,0,0)
-    layout();invalidate()
+    const room=layout()
+    if(lock&&lock.stage===model.stage&&!contacts.size&&(lock.w!==room.w||lock.h!==room.h))
+      frameSite(lock.points,lock.p,lock.minSpan,false)
+    invalidate()
   }
   function invalidate(){if(!frame)frame=requestAnimationFrame(()=>paint())}
   function setMarkers(area){
@@ -544,9 +555,9 @@ export function chart(canvas,model,pick){
             marks.append(label);buttons.set(id,label)
           }
           label.dataset.stage=model.stage
-          const [left,top]=streetBadge(box.footprints,v,area,x,y,59,null,22,position)
+          const [left,top]=streetBadge(box.footprints,v,area,x,y,59,model.areaPlan?.here,22,position)
           label.style.left=left+'px';label.style.top=top+'px'
-          const output=cityArea(box.area)
+          const output=cityArea(box.area,box.selection)
           if(label.textContent!==output)label.textContent=output
           drawn.add(id)
         }
@@ -615,7 +626,7 @@ export function chart(canvas,model,pick){
       const f=flight,dt=Math.min(1,(performance.now()-f.start)/440),t=dt*dt*(3-2*dt)
       const ratio=f.ratio**t,progress=f.anchored?(1-ratio)/(1-f.ratio):t
       v.x=f.x+f.dx*progress;v.y=f.y+f.dy*progress;v.scale=f.scale*ratio
-      if(dt===1)stop()
+      if(dt===1)landed()
       else invalidate()
     }
     // Integer zoom only. Never pass a centre, a tile, a query or a site.

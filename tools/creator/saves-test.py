@@ -107,6 +107,8 @@ ISSUE="""async()=>{
   const b=await S.saveKit({...meta,date:2050},bytes.subarray(40))
   expect(a.id==='saved/'+build&&a.build!==b.build&&/^[0-9a-f]{32}$/.test(b.build),'independent builds')
   expect((await S.matchKit(pkg)).id===b.id&&(await S.matchKit(pkg,build)).id===a.id,'most recent and preferred')
+  expect(await S.matchKit(pkg,null,null,true)===null,'unattributed duplicate keeps both private returns')
+  expect((await S.matchKit(pkg,build,null,true)).id===a.id,'explicit older kit')
   expect((await S.matchKit({...pkg,name:'Changed',selection:{...pkg.selection,lon:-1}}))===null,'other place')
   expect(!S.matchesKit(a,{...pkg,pin:'another'}),'map version')
   expect(!S.matchesKit(a,{...pkg,basis:{...pkg.basis,source:'f'.repeat(64)}}),'basis')
@@ -220,6 +222,28 @@ FAILURES="""async()=>{
   expect(!(await S.drafts('get','pending'))&&(await S.drafts('get','retry')).raw===pending.raw,'atomic retry')
   await S.drafts('batch',[{id:'another'}],'1-old')
   expect((await S.drafts('get','1-old')).raw===JSON.stringify(pkg),'never discard old originals')
+  const kit=await S.saveKit({...meta,navigation:'local'},bytes,{mark:'one',version:2,opened:100,expires:1000})
+  const manual={id:'manual',build:kit.build,package:pkg,navigation:kit.navigation,date:900}
+  api.put=function(row){
+    if(row.secret?.saved==='manual')throw new DOMException('Synthetic quota fault','QuotaExceededError')
+    return abort.call(this,row)
+  }
+  try{
+    await rejects(()=>S.drafts('batch',[manual],null,kit),'QuotaExceededError')
+  }finally{api.put=abort}
+  expect(!await S.drafts('get',manual.id)&&!(await S.receiver(kit)).saved,'manual interruption keeps the inbox open')
+  for(const [id,stamp,ref] of [['old','old','local'],['different','one','other']]){
+    expect(!await S.drafts('batch',[{...manual,id,navigation:ref}],null,{...kit,returnMark:stamp}),'never revoke a different key')
+    expect(!(await S.receiver(kit)).saved,'original key untouched')
+    await S.drafts('delete',id)
+  }
+  expect(await S.drafts('batch',[manual],null,kit),'matching original closes after commit')
+  const row=await S.drafts('get',kit.id)
+  expect(row.cleanupPending&&row.returnStage==='saved'&&(await S.receiver(row)).saved==='manual','durable manual cleanup flag')
+  await rejects(()=>S.changeReturn(kit,'receive',{draft:{...manual,id:'duplicate'}}),'Error')
+  expect(!await S.drafts('get','duplicate'),'delayed delivery did not duplicate the file')
+  await S.changeReturn(kit,'release')
+  expect(!(await S.receiver(kit))&&!(await S.drafts('get',kit.id)).cleanupPending&&await same(kit,bytes),'release keeps original')
   IDBFactory.prototype.open=()=>{throw new DOMException('Storage off','SecurityError')}
   try{await rejects(()=>S.saveKit(meta,bytes),'SecurityError')}
   finally{IDBFactory.prototype.open=open}
@@ -293,6 +317,6 @@ with sync_playwright() as pw:
     page.evaluate(REMOVE)
     print('PASS stable area grouping, atomic scope, sibling, publication and unrelated ZIP protection')
     page.evaluate(FAILURES)
-    print('PASS storage refusal, transaction rollback, retry and original retention')
+    print('PASS storage refusal, atomic retry, manual commit, rotated or different returns, original retention')
     context.close()
     browser.close()

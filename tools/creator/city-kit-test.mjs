@@ -11,6 +11,7 @@ import {api} from '../../worker/api.js'
 import {portable} from './portable.mjs'
 import {citySite,cityPoint,cityBounds} from '../../src/creator/city-stream.js'
 import {local} from '../../src/creator/site.js'
+import {makeNavigation,acceptsBuild,readBuildUrl} from '../../src/creator/delivery-protocol.js'
 import {proposeCity} from '../../src/creator/city-plan.js'
 import {makeCityKit} from '../../src/creator/city-kit.js'
 import {checkCityPackage} from '../../src/creator/city-contract.js'
@@ -36,7 +37,8 @@ try{
     globalThis.fetch=path=>worker.fetch(req(path.slice('/api/'.length)),env)
     try{snapshot=await viewerSnapshot(core)}finally{globalThis.fetch=fetch}
   }
-  const kit=await makeCityKit({plan,maps,atlas,core,snapshot})
+  const navigation=await makeNavigation(sites,core.basis)
+  const kit=await makeCityKit({plan,maps,atlas,core,snapshot,navigation})
   save(join(cwd,'kit.zip'),new Uint8Array(await kit.arrayBuffer()))
   exec('python3',['-m','zipfile','-e','kit.zip','.'],{cwd})
   const {output}=read('plan.json')
@@ -107,6 +109,14 @@ try{
   const compact=await proposeCity(atlas,city,{adjust:-1})
   const compactPkg={...pkg,plan:compact.plan,chunks:[0,1,3,4].map(i=>pkg.chunks[i])}
   assert.equal(checkCityPackage(compactPkg,atlas).chunks.length,4)
+  const policy=read('manifest.json').delivery
+  assert.equal(policy.enabled,false)
+  const route=readBuildUrl(new URL(policy.importUrl).hash)
+  assert.equal(route.navigation,navigation)
+  assert(await acceptsBuild(route,pkg))
+  assert(!await acceptsBuild(route,compactPkg),'cannot import another area with the same first chunk')
+  assert(!await acceptsBuild(route,pkg.chunks[0]),'one chunk is not a complete city')
+  console.log('PASS combined-area import link binds every part of the original selection')
   if(snapshot)console.log(exec(process.execPath,['tools/creator/city-ui-test.mjs',join(cwd,output)],{encoding:'utf8'}).trim())
   assert.deepEqual(result.package,pkg)
   assert(result.links.length>=sites.length-1)

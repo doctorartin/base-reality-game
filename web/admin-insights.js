@@ -216,7 +216,7 @@ function ownerInsights({el,add,call,table}){
     table('linkTimes',['Time gap','ZIP → picker','ZIP → file','ZIP → playable','File → playable','Playable → published'],
       Object.entries(gaps).map(([key,title])=>[title,...['toPicker','toFile','toPlayable','fileToPlay','playToPublish']
         .map(field=>total(kits,r=>r[field]===key))]))
-    const paths={confirmed:'Reports having ZIP',handoff:'Requested external browser',assistant:'Opened AI link',opted:'Private return enabled',started:'Verified start',checking:'Verifying',available:'Checked file received',retrieved:'Retrieved privately',privateFrame:'Direct file playable',manual:'Manual file matched',playable:'Playable by either path',published:'Published',mounted:'Mounted after publication'}
+    const paths={confirmed:'Reports having ZIP',handoff:'Requested external browser',assistant:'Opened AI link',opted:'Private return enabled',started:'Verified start',reported:'Received AI estimate',checking:'Verifying',available:'Checked file received',retrieved:'Retrieved privately',privateFrame:'Direct file playable',manual:'Manual file matched',playable:'Playable by either path',published:'Published',mounted:'Mounted after publication'}
     table('linkPaths',['Observed step','Kits','Of triggers'],Object.entries(paths).map(([field,label])=>{
       const n=total(returns,r=>r[field]);return [label,n,nk&&!sample?rate(n,nk):'—']
     }))
@@ -348,8 +348,8 @@ function ownerInsights({el,add,call,table}){
       if(clear)host.replaceChildren()
       for(const message of payload.messages){
         const item=add(host,'article')
-        add(item,'strong',message.category==='feature'?'Feature request':'Feedback')
-        add(item,'small',stamp(message.created)+' UTC · '+(message.source==='help'?'Help':'Knockout'))
+        add(item,'strong',message.category==='feature'?'Feature request':message.category==='bug'?'Bug report':'Feedback')
+        add(item,'small',stamp(message.created)+' UTC · '+(message.source==='builder-help'?'Builder help':message.source==='help'?'Help':'Knockout'))
         // Always text nodes. Messages may include arbitrary markup.
         add(item,'p',message.body)
       }

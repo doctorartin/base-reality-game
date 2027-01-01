@@ -54,15 +54,16 @@ const signals=js.match(/([\w$]+)=([\w$]+)=>\(\{build:\2\?\.build,attempt:\2\?\.a
 assert(signals&&checkWrites.every(m=>m[3]===signals[1]))
 const readBack=js.match(/function ([\w$]+)\(([\w$]+)=([\w$]+)\)\{try\{let ([\w$]+)=JSON\.parse\((sessionStorage\.getItem\(\2\))\);if\((sessionStorage\.removeItem\(\2\)),\4\?\.id===[\w$]+&&Date\.now\(\)-\4\.clock<6e5&&[\w$]+\.linked\?\.\(\)\)/)
 assert(readBack&&readBack[3]===previewKey&&js.includes(readBack[1]+'('+signinKey+')'))
-// Only the explicitly requested reservation sign-in roundtrip may store
-// one validated geographic block and its ten-minute expiry. Reject an
-// additional field, site, label, arbitrary JSON, extra writer or longer TTL.
-const handoffWrite=js.match(/sessionStorage\.setItem\("br-reserve-return",JSON\.stringify\(\[[\w$]+\.block,Date\.now\(\)\+6e5\]\)\)/)?.[0]
+// A V67 sign-in can return once to an existing geographic outline.
+// The new flow must never write a reservation handoff. Require one legacy
+// read and cleanup only. test-geographic also checks the time and bounds.
 const handoffTake='sessionStorage.getItem("br-reserve-return")'
 const handoffClear='sessionStorage.removeItem("br-reserve-return")'
-assert(handoffWrite)
+assert.equal(js.split('br-reserve-return').length-1,2)
+assert(js.indexOf(handoffTake)<js.indexOf(handoffClear))
+assert(!js.includes('sessionStorage.setItem("br-reserve-return"'))
 let rest=js
-for(const expected of [handoffWrite,handoffTake,handoffClear,handoffClear,...checkWrites.map(m=>m[1]),readBack[5],readBack[6],readCue,writeCue,writeSave,'sessionStorage.getItem('+saveKey+')','sessionStorage.removeItem('+saveKey+')',
+for(const expected of [handoffTake,handoffClear,...checkWrites.map(m=>m[1]),readBack[5],readBack[6],readCue,writeCue,writeSave,'sessionStorage.getItem('+saveKey+')','sessionStorage.removeItem('+saveKey+')',
     writeTab,writeStep,'sessionStorage.getItem('+replayTab+')','sessionStorage.removeItem('+replayTab+')',
     'sessionStorage.getItem('+replayStep+')','sessionStorage.removeItem('+replayStep+')',
     readChoice,readChoice,writeChoice,'sessionStorage.removeItem('+choiceKey+')']){

@@ -1,5 +1,6 @@
 // The same five controls serve pointer, touch and keyboard input. Their
 // positions are presentation only. Selection always uses surveyed metres.
+import {geographic} from './geo-ring.js'
 import {bounds2} from './contours.js'
 const clamp=(v,l,r)=>Math.max(l,Math.min(r,v))
 const angles={north:-90,east:0,south:90,west:180,all:0}
@@ -90,8 +91,8 @@ export function blockHandles(area,v,model,marks,buttons,drawn,pick){
   }
 }
 
-export function cityArea(area){
-  if(area<10000)return Math.round(area).toLocaleString('en')+' m²'
+export function cityArea(area,selection){
+  if(geographic(selection)||area<10000)return Math.round(area).toLocaleString('en')+' m²'
   return (area/1e6).toFixed(area<250000?3:2)+' km²'
 }
 

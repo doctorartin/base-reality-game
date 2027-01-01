@@ -1,14 +1,14 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V67 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V68 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V67 · From a map pin to a playable place
+## Production V68 · From your ZIP to a private preview
 
 Mint marks public coverage. Zoom in to see its edges. A yellow outline marks your selection. A dashed **Preview** outline marks a private draft. In connected areas you can drive across the outline and review the draft from either side.
 
-Download your kit and attach it to the assistant. The kit asks it to check the location, build the area and return one downloadable **.br.json**. Keep the file. You can upload it in Build even if your original tab has closed. [Private return](docs/builder-concierge.md) is optional for eligible small areas when available.
+Choose **Download builder kit (.zip)**, confirm the ZIP is in Downloads and choose **Copy start prompt**. Attach the ZIP in your AI, paste the prompt if missing and send both together. When your AI finishes, save the **.br.json** backup and open its link in the browser you used for the kit. **Preview world** appears once the game has checked and saved your build.
 
 ### Build on land or water
 
@@ -40,7 +40,7 @@ Choose **Stop and delete replays** in Help to stop sharing and remove live acces
 
 In [Build](https://playbasereality.com/?create=area), choose **Upload a package** or **Upload a revision**. Choose the finished `.br.json` file. If a check fails, follow the repair message. For a package error, use **Copy repair prompt** and give it to the builder who has your kit. Choose **Upload repaired package** when the replacement is ready. Keep your original until the preview works.
 
-Build checks are off by default. You can send one error report or turn on **Share build checks** for this tab in Help. With permission, these reports group file endings, detected formats, size ranges, validation codes and playable outcomes. Reports omit names, contents and account identifiers. Manual preview uses local storage. If you request private return, the server validates the file and holds an encrypted copy for collection. Publication still needs your review and confirmation. Renewing a reservation is a separate action that sends a checkpoint for validation.
+Build checks are off by default. You can send one error report or turn on **Share build checks** for this tab in Help. With permission, these reports group file endings, detected formats, size ranges, validation codes and playable outcomes. Reports omit names, contents and account identifiers. Eligible kits include [private return](docs/builder-concierge.md) by default. The game validates and holds the file encrypted for the issuing browser. Collection clears the server copy. Choose **ⓘ** to change this before downloading, revoke an active pass or leave feedback.
 
 ## Controls and pursuit
 
@@ -104,7 +104,11 @@ On desktop, move with **W A S D** and drag to look. On touchscreens, drag on the
 
 ## Add a street or an interior
 
-Choose **Build** under the minimap or switch to **Build** on the map. Choose an available place and review its outline. Download the ZIP, give it to GPT-6.3 Astra or Claude Opus 5.6 with code and file tools, then upload the single finished `.br.json`. Check the location and choose **Preview world**. Use the private map to pick a point and **Spawn here** anywhere in the saved area. **Leave preview** returns to the main map. You can return to a saved kit or a locked preview in the same browser. Publishing is a separate choice. Guests can publish anonymously. Sign in if you want credit for your work. See the [builder guide](CONTRIBUTING.md#add-a-place) for recovery, older releases and publication.
+Choose **Build** under the minimap or switch to **Build** on the map. Tap an available point on land or water and check the outline. Download the ZIP and check Downloads. Choose **Copy start prompt** in step 2. In a compatible Codex or Claude workspace, attach the ZIP and paste the prompt if missing. Send both in one message. Save the checked `.br.json` backup and open the return link in the original browser or upload the file. Check the location and choose **Preview world**. **Resume build** returns to work saved in the same browser.
+
+Open **ⓘ** beside the place name for **How building works**, feedback and private return settings. Eligible new geographic kits include a temporary write-only pass by default. Enlarging a selection keeps all units together in a single return. Keep the ZIP private. Progress reports never reserve land. The [return guide](docs/builder-concierge.md) explains what the pass can do and how to opt out.
+
+A draft stays private until you choose to publish. After exploring, **Review & publish** lets you check the rights and choose **Publish anonymously** or **Sign in to get credit**. Anonymous edits require the same browser and its saved key. See the [builder guide](CONTRIBUTING.md) for recovery, older releases and publication.
 
 The installed game resolves named materials, native building plans, residents, vehicles and actions. New street kits support formed panels, mapped building contours, linked terraces and native interactive furnishings. A kit includes reviewed read-only source and verified offline client bytes from the same release. The building assistant can use `python3 preflight.py`, `node finish.mjs` and `python3 view-draft.py --navigation` in the extracted ZIP with Playwright, Chromium and WebGL 2. Compare the rendered result to permitted sources and check movement and actions. Report missing evidence separately. The creator does not need these tools on their phone.
 

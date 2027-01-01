@@ -147,7 +147,7 @@ function returnReach(list,origin){
   const channel=sources[0]?.split('.')[1]||'unobserved'
   return {release:origin.release,scope:origin.scope,platform:origin.platform,browser:origin.browser,resumed:origin.resumed,
     channel,fromLink:sources.some(s=>s.startsWith('transfer.')),handoff:has('kit.handoff'),confirmed:has('kit.confirmed'),assistant:has('assistant.codex')||has('assistant.claude'),
-    opted:has('delivery.opted'),started:has('delivery.started'),checking:has('delivery.checking'),
+    opted:has('delivery.opted')||has('delivery.enabled'),reported:has('delivery.report'),started:has('delivery.started'),checking:has('delivery.checking'),
     available:has('delivery.available'),retrieved:direct,manual,
     privateFrame:direct&&has('delivery.playable'),playable:origin.playable||direct&&has('delivery.playable'),
     published:has('publish.complete'),mounted:has('world.mounted'),

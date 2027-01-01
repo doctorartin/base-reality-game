@@ -4452,7 +4452,7 @@ start().catch((e) => {
 // exposed search field or activated a control on the next sheet.
 // Action rows already dispatch on pointerup, including second-thumb taps.
 // Calling click() here would repeat Fire (or the next action on that row).
-const fastTouchButton = 'button:not(#trialStatus):not(#streetTrial button):not(#openStats):not(#actionHint button):not(#leaveCar):not(#globe):not(#buildMode):not(#trueInterior):not(#buildBadge):not(#creatorMap button):not(#previewMap button):not(#buildPanel button):not(#help):not(#guide button):not(#knockout button):not(#feedbackDialog button):not(#traceInvite button)'
+const fastTouchButton = 'button:not(#trialStatus):not(#streetTrial button):not(#openStats):not(#actionHint button):not(#leaveCar):not(#globe):not(#buildMode):not(#trueInterior):not(#buildBadge):not(#creatorMap button):not(#previewMap button):not(#buildPanel button):not(#help):not(#guide button):not(#knockout button):not(#feedbackDialog button):not(#builderInfo button):not(#traceInvite button)'
 if(!replayStage)bindFastTouch()
 function bindFastTouch(){
   const presses = new Map()

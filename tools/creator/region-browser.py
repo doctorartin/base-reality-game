@@ -189,7 +189,7 @@ def selection(s):
         h.log('PASS matching street ZIP',len(raw),len(area['ring']),len(ref['buildings']))
     s.at('#downloadAgain').wait_for()
     assert s.at('#uploadFinished').is_visible() and s.at('#needHelp').is_visible()
-    assert s.at('#allDrafts').is_visible() and not s.at('#kitButton').count()
+    assert s.at('#howToBuild').is_visible() and not s.at('#kitButton,#allDrafts').count()
     s.shot('build-ready',False)
     s.click('#creatorBack')
     s.at('#creatorMap').wait_for(state='hidden',timeout=8000)

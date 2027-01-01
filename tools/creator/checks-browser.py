@@ -137,8 +137,9 @@ def gate(s):
  h.log('PASS guest gate, simulated sign-in, real local profile, offline, denied, validation, then confirmed in-memory publish')
 def place(s):
  h.enterMap(s)
- h.choose(s,'55.5914920, 12.9831200')
- h.pick_mode(s,'area')
+ s.click('#modeBuild')
+ h.choose(s,'55.6035934, 12.9815070')
+ h.current(s,'build')
  pkg=h.kit(s,save_to=str(root/'block-kit.zip'))
  raw=s.outfile
  (root/'place.br.json').write_bytes(raw)
@@ -176,14 +177,21 @@ def place(s):
  close(s)
  problem(s,raw+b' '*(1048577-len(raw)),'file.place_limit')
  close(s)
+ another=s.e("fetch('/api/creator/play?id=garden-radio',{headers:{'X-Junction':'16'}}).then(r=>r.json()).then(q=>q.package)")
+ # A linked upload must keep this receipt pinned to the original area.
+ # A deliberate generic upload still checks the live overlap and map pin.
+ before=len(s.sent)
+ s.file('#uploadFinished',another)
+ s.at('#chooseMatching').wait_for()
+ seen(s,'package.selection')
+ assert 'package.selection' in steps(s)[before:]
+ assert s.at('#uploadOther').is_visible() and not s.at('#confirmPreview').count()
+ problem(s,another,'site.overlap',button='#uploadOther')
+ assert not s.at('#buildPanel textarea').count() and s.at('#buildCommands .br-primary').inner_text()=='Pick another place'
+ close(s)
+ s.at('#uploadBuild:visible').wait_for()
  problem(s,dict(pkg,pin='wrong'),'package.pin')
  close(s)
- another=s.e("fetch('/api/creator/play?id=garden-radio',{headers:{'X-Junction':'16'}}).then(r=>r.json()).then(q=>q.package)")
- # The kit is a preference. A different valid area is checked against its
- # own metadata and cannot slip past the live overlap guard.
- problem(s,another,'site.overlap',button='#uploadFinished')
- close(s)
- s.click('#closeSheet')
  problem(s,another,'site.overlap')
  close(s)
  s.p.route('**/api/creator/catalog',lambda r:r.fulfill(status=503,json={'error':'offline'}),times=1)
@@ -288,14 +296,14 @@ def receipt(s):
  s.main('/')
  open_map(s)
  helsinki(s)
- s.at('#cityDownload').wait_for(timeout=60000)
- s.click('#cityInfo')
- s.at('#cityWarning').wait_for()
- assert '10+ hours' in s.at('#cityWarning').inner_text()
- s.click('#cityInfo')
- with s.p.expect_download(timeout=180000) as kit:s.click('#cityDownload')
- assert kit.value.suggested_filename.endswith('Builder Kit.zip')
- raw,meta=h.finish_test_city(kit.value.path())
+ s.at('#kitButton:enabled').wait_for(timeout=65000)
+ assert s.at('.city-size button:first-child').is_disabled()
+ assert not s.at('#cityInfo,#cityWarning,#cityDownload,#reserveCity').count()
+ # City search now produces the same minimum as a tap. Combined returns
+ # from earlier kits remain importable after choosing a different area.
+ offered=h.kit(s)
+ assert offered['selection']['block']
+ raw=data('centre')
  s.click('#closeSheet')
  s.click('#buildPrivacy > summary')
  pref=s.at('#mapSheet .checkChoice button')
@@ -303,14 +311,18 @@ def receipt(s):
  s.click(pref)
  s.click('#continueBuild')
  upload=s.at('#uploadFinished')
- # A different valid area must identify itself, not inherit the on-screen
- # centre selection or leak its chunks. An explicit revision remains scoped.
+ # The linked upload refuses an unrelated place. A deliberate switch to
+ # a general import then accepts the unchanged earlier district and centre.
  s.file(upload,data('district'))
+ s.at('#uploadOther').wait_for()
+ seen(s,'package.selection')
+ assert not s.at('#confirmPreview').count()
+ s.file('#uploadOther',data('district'))
  s.at('#confirmPreview').wait_for()
- assert 'Area verified' in s.at('#mapSheet').inner_text()
- assert 'Package matched' not in s.at('#mapSheet').inner_text()
- upload=s.at('#chooseAnother')
- s.file(upload,raw,meta['output'])
+ assert 'Check the area on the map' in s.at('#mapSheet').inner_text()
+ assert 'Build received · Preview ready' in s.at('#mapSheet').inner_text()
+ assert s.at('.build-steps li.complete').count()==2
+ s.file('#chooseAnother',raw,'Helsinki 3D package.br.json')
  await_preview(s,'centre')
  seen(s,'package.combined','storage.batch')
  assert {'district','centre'} <= {r['scope'] for r in s.sent}
@@ -330,21 +342,78 @@ def renewal(s):
  s.p.goto(h.origin+'/style.css')
  api(s,'creator/builder',dict(name='Test reservation',links=[]))
  api(s,'creator/reserve',dict(city='658225'))
+ try:
+  verify_hold(s)
+ finally:
+  # No other case should inherit this synthetic account's Helsinki hold.
+  fresh=api(s,'creator/cities')['cities']
+  owned=next(c['reservation'] for c in fresh if c['city']=='658225')
+  assert owned['own']
+  assert api(s,'creator/release',dict(city='658225',expires=owned['expires']))['released']
+  assert not any(c.get('reservation') for c in api(s,'creator/cities')['cities'] if c['city']=='658225')
+  h.log('PASS isolated reservation cleared by its original account at the verified expiry')
+
+def verify_hold(s):
  s.main('/')
  opt_in(s)
  open_map(s)
  helsinki(s)
- renew=s.p.get_by_role('button',name='Upload progress to renew',exact=True)
- renew.wait_for(timeout=18000)
- problem(s,data('district'),'package.selection',button=renew)
- close(s)
- s.file(renew,data('progress'))
- seen(s,'renew.valid','renew.started','renew.complete')
- assert all(r['flow']=='renew' for r in s.sent)
- assert not any(k.startswith(('preview.','publish.')) or k=='storage.batch' for k in steps(s))
+ # A legacy centre hold protects its full footprint, even from a new
+ # overlapping minimum unit issued to the same builder.
+ s.at('#releaseCity').wait_for(timeout=65000)
+ assert 'Reserved until' in s.at('#mapSheet').inner_text()
+ assert not s.at('#kitButton,#reserveArea,#reserveCity,#cityDownload').count()
+ assert not s.p.get_by_role('button',name='Upload progress to renew',exact=True).count()
+ assert s.posts.count('/api/creator/reserve')==1
+ def held():
+  return next(c for c in api(s,'creator/cities')['cities'] if c['city']=='658225')['reservation']
+ previous=held()
+ assert previous['own']
+ # Change the location, keep the old hold, issue an unrelated new kit.
+ h.choose(s,'55.5947009, 12.992765')
+ s.at('#kitButton:enabled').wait_for(timeout=65000)
+ assert 'Roskildevägen' in s.at('#siteName').inner_text()
+ assert not s.at('#releaseCity,#reserveArea,#reserveCity').count()
+ # A fresh kit now has neither an explicit nor an implicit reservation.
+ # Only the targeted legacy endpoint can renew the existing reservation.
+ h.kit(s)
+ assert held()==previous
+ # Generating a ZIP and calling a legacy API do not create a picker event.
+ # Make one actual selection and check that saving an unrelated private
+ # package also leaves the hold intact.
+ assert 'chooser.selected' not in steps(s)
+ s.file('#uploadFinished',s.outfile)
+ s.at('#confirmPreview').wait_for()
+ seen(s,'chooser.selected','json.parsed','registry.ready','package.valid','storage.saved')
+ assert steps(s).count('chooser.selected')==1
+ # This profile opted into counters only. A kit association is a linked
+ # event, so prove the match locally without sending it to the server.
+ assert not {'package.matched','package.unmatched'}.intersection(steps(s))
+ assert all(r['mode']=='optin' for r in s.sent)
+ assert s.e('''() => new Promise((resolve,reject)=>{
+  const db=indexedDB.open('base-reality.creator',1)
+  db.onsuccess=()=>{
+   const q=db.result.transaction('builds').objectStore('builds').getAll()
+   q.onsuccess=()=>{
+    db.result.close()
+    const rows=q.result,kit=rows.find(r=>r.summary?.kit)?.summary
+    const drafts=rows.filter(r=>r.package&&typeof r.raw==='string'&&!r.kit)
+    const [item]=drafts
+    resolve(drafts.length===1&&item.status==='matched'&&!!kit?.navigation&&
+     item.navigation===kit.navigation&&item.build===kit.build&&item.mapPin===kit.mapPin)
+   }
+   q.onerror=()=>reject(q.error)
+  }
+  db.onerror=()=>reject(db.error)
+ })''')
+ assert held()==previous
+ assert s.posts.count('/api/creator/reserve')==1 and '/api/creator/renew' not in s.posts
+ assert not any(k.startswith(('preview.','publish.','renew.')) or k=='storage.batch' for k in steps(s))
+ renewed=api(s,'creator/renew',{'package':json.loads(data('progress'))})
+ assert held()['expires']==renewed['expires']>previous['expires']
  assert s.posts.count('/api/creator/renew')==1 and '/api/creator/publish-city' not in s.posts
  assert not s.at('#buildPanel').is_visible()
- h.log('PASS reservation progress has its own flow, no preview, no conversion')
+ h.log('PASS new kit did not claim, release or silently extend the old reservation. Explicit validated legacy renewal still works.')
 def startup(s):
  s.main('/')
  opt_in(s)

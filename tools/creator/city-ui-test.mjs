@@ -25,9 +25,11 @@ const nodes=new Map(),frames=[],blank=()=>{}
 const canvas=new Proxy({getImageData:(x,z,w,h)=>({data:new Uint8Array(w*h*4)}),createImageData:(w,h)=>({data:new Uint8Array(w*h*4)}),measureText:s=>({width:s.length*7})},{get:(o,k)=>o[k]||(()=>canvas)})
 class Node {
   constructor(id){
-    this.id=id;this.style=canvas;this.dataset={};this.classList=canvas;this.children=[]
+    this.id=id;this.style={setProperty:blank,removeProperty:blank,getPropertyValue:blank};this.dataset={};this.classList=canvas;this.children=[]
     this.value='';this.textContent='';this.hidden=true;this.offsetLeft=14
   }
+  get parentNode(){return this.parent}
+  after(n){n.remove();this.parent.children.splice(this.parent.children.indexOf(this)+1,0,n);n.parent=this.parent}
   get offsetWidth(){return w<600?w:345}
   get offsetHeight(){return 248}
   get firstChild(){return this.children[0]}
@@ -104,7 +106,7 @@ if(process.argv[2]){
   el('creatorFile').files=[new File([readFileSync(process.argv[2])],'fixture.br.json')]
   await el('creatorFile').onchange()
   await until(()=>button('confirmPreview'))
-  assert(!jump&&has('Preview Helsinki?'))
+  assert(!jump&&has('Helsinki')&&has('Preview ready'))
   await button('confirmPreview').click()
   await until(()=>jump)
   const part=entries.get(new URL(jump,url).searchParams.get('draft'))
@@ -132,10 +134,11 @@ async function selected(name,count=1){
   assert.equal(label(),name)
   assert(!button('cityDownload')&&!button('cityKit')&&!button('cityDistrict')&&!button('cityBlock'))
   assert(button('changeStreet')&&button('kitButton').textContent.includes('Download builder kit'))
-  assert(has('Sign in to reserve 72 hours')&&has('GPT-6.3 Astra')&&has('Claude Opus 5.6'))
+  assert(!has('reserve')&&!has('GPT-6.3 Astra')&&!has('Claude Opus 5.6')&&!button('kitLocation')&&!button('allowReturn'))
+  assert(button('howToBuild')&&el('kitPrivacy').textContent.includes('private'))
+  assert(has(amount.textContent))
   assert(Number(button('areaEffort').dataset.minutes)>0&&Number(button('areaEffort').dataset.minutes)<=600)
-  if(count>1)assert(has(count+' connected units'))
-  else assert(has('Minimum · 1 unit'))
+  assert.equal(+button('areaEffort').dataset.units,count)
   return area()
 }
 async function change(name,index,count){
@@ -152,8 +155,12 @@ async function downloadSelection(count){
   await button('kitButton').click()
   await until(()=>!!download||has('Retry download'))
   assert(download?.endsWith('.zip'),el('siteNote').textContent)
-  await until(()=>button('downloadAgain')&&button('needHelp')&&button('stepAI'))
-  assert(has('ZIP ready')&&has('Download not confirmed')&&has('Upload .br.json'))
+  await until(()=>button('downloadAgain')&&button('needHelp')&&button('confirmZIP'))
+  assert(has('Did you get the ZIP?')&&button('howToBuild')&&!button('stepAI')&&has('Upload .br.json'))
+  await button('confirmZIP').click()
+  assert(button('stepAI')&&button('stepKit')&&has('Codex')&&has('Claude'))
+  assert(button('copyStart')&&has('Copy start prompt')&&has('Send with your ZIP in one message.'))
+  assert(button('uploadFinished')&&!button('confirmPreview'))
   const inspect="import sys, io, zipfile; print(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read('site.json').decode())"
   const site=JSON.parse(execFileSync('python3',['-c',inspect],{input:new Uint8Array(await archive.arrayBuffer())}))
   assert.equal(site.units.ids.length,count)
@@ -230,7 +237,7 @@ for(const size of [[320,568],[360,670],[1120,744]]){
     // No live provider. The same pinned approximate patch must remain
     // usable for a guest, including an exact ZIP with a resized footprint.
     const empty=await choose('Copenhagen')
-    assert(has('Approximate area'))
+    assert.equal(button('areaEffort').dataset.terrain,'sparse')
     await change('Copenhagen',2,2)
     assert.equal(await change('Copenhagen',0,1),empty)
     await change('Copenhagen',2,2)

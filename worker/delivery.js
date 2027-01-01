@@ -6,7 +6,8 @@ import {sequence,guardGeography} from './geography.js'
 import {databaseBytes} from './replays.js'
 import {siteFor,intersectsPlace} from '../src/creator/site.js'
 import {checkPackage,currentFormat} from '../src/creator/contract.js'
-import {binding,correctBasis,fingerprint,pilot,recipient,seal,signedReceipt,returnWindow,packetLimit,returnStages} from '../src/creator/delivery-protocol.js'
+import {buildUrl,fileStamp,gameOrigin,makeNavigation,validNavigation,returnBinding,validReport,reportLimit,reportInterval,
+  correctBasis,fingerprint,returnArea,recipient,seal,signedReceipt,returnDuration,packetLimit,returnStages} from '../src/creator/delivery-protocol.js'
 
 const headers={'cache-control':'private, no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}
 const reply=(body,status=200)=>Response.json(body,{status,headers})
@@ -35,21 +36,23 @@ export async function deliverySweep(db,now){
   if(old)await db.prepare('DELETE FROM creator_inbox_budget WHERE day<?').bind(date).run()
 }
 async function capacity(q){
-  const {meta,results:[{n}]}=await q('SELECT count(*) n FROM creator_inbox').all()
+  const {meta,results:[{n}]}=await q('SELECT count(*) n FROM creator_inbox WHERE state<3 OR packet IS NOT NULL').all()
   const bytes=await databaseBytes(q,meta)
   return {n,safe:bytes>0&&bytes<admission}
 }
-async function available(ctx,site,reader){
+async function available(ctx,site){
   const live=await ctx.snapshots()
   if(live.some(p=>intersectsPlace(site,p)))return false
-  return !await guardGeography({...ctx,account:null,ignoreDelivery:reader},await ctx.atlas(),site,live,{claim:true})
+  return !await guardGeography({...ctx,account:null},await ctx.atlas(),site,live,{claim:true})
 }
 async function open(ctx,request,reader,data){
   const {q,now,assets,testing,visitor}=ctx
-  // A disabled pilot never prevents collection, revocation or manual
+  // Disabled issuance never prevents collection, revocation or manual
   // uploads. QA uses the same limits and can neither reserve nor publish.
   if(!ctx.returnsOn&&!testing)return denied()
-  if(!exact(data,'action basis pin publicKey selection writer')||!validKey(data.writer)||data.writer===reader||
+  const v2=exact(data,'action basis pin publicKey selection writer navigation reporting')
+  if(!(v2?validNavigation(data.navigation)&&typeof data.reporting==='boolean':
+    exact(data,'action basis pin publicKey selection writer'))||!validKey(data.writer)||data.writer===reader||
     !correctBasis(data.basis,assets.kit?.basis)||!exact(data.basis,'renderer schema source'))return denied()
   // Separate from the visitor/analytics store. Daily and minute limits use a
   // day-scoped one-way digest of the edge address, falling back only to the
@@ -67,17 +70,19 @@ async function open(ctx,request,reader,data){
   let site
   try{
     site=siteFor(await ctx.atlas(),data.selection)
-    if(!pilot(site)||site.pin!==data.pin)return conflict()
+    if(!returnArea(site)||site.pin!==data.pin)return conflict()
     await recipient(data.publicKey)
   }catch{return denied()}
   if(!await available(ctx,site))return conflict()
-  const {selection,pin,basis}=data
-  const scope=await binding(site,basis)
-  const expires=now+returnWindow
+  const {selection,pin,basis,navigation,reporting}=data
+  if(v2&&navigation!==await makeNavigation([site],basis,null,null,navigation.slice(0,32)))return conflict()
+  const target={selection,pin,basis,...(v2?{navigation,reporting,origin:gameOrigin(new URL(request.url).origin)}:{})}
+  const scope=await returnBinding(site,basis,target)
+  const expires=now+returnDuration(site,v2)
   const saved=await q(`INSERT OR IGNORE INTO creator_inbox
     (reader,writer,scope,public_key,target,expires,opened,updated,quiet)
-    SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM creator_inbox)<24`,
-    reader,data.writer,scope,data.publicKey,JSON.stringify({selection,pin,basis}),expires,now,now,testing?1:0).run()
+    SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM creator_inbox WHERE state<3 OR packet IS NOT NULL)<24`,
+    reader,data.writer,scope,data.publicKey,JSON.stringify(target),expires,now,now,testing?1:0).run()
   return saved.meta.changes?reply({scope,expires,now}):full()
 }
 async function manage(ctx,request,reader){
@@ -92,6 +97,19 @@ async function manage(ctx,request,reader){
     await q('DELETE FROM creator_inbox WHERE reader=?',reader).run()
     return done()
   }
+  if(data.action==='silence'){
+    // Disable further reports immediately, including requests already in flight.
+    const muted=await q('UPDATE creator_inbox SET silenced=1,report=NULL WHERE reader=? AND expires>? AND state<3',
+      reader,now).run()
+    return muted.meta.changes?done():denied()
+  }
+  if(data.action==='collected'){
+    // Only the reader can acknowledge a durable local commit. Keep a small
+    // checksum receipt until expiry for an identical retry after a lost reply.
+    const collected=await q('UPDATE creator_inbox SET packet=NULL,report=NULL,silenced=1 WHERE reader=? AND state=3 AND expires>?',
+      reader,now).run()
+    return collected.meta.changes?done():denied()
+  }
   if(!['check','take'].includes(data.action))return denied()
   const slot=Math.floor(now/minute)
   const code=await q(`UPDATE creator_inbox SET pulls=iif(minute=?,pulls+1,1),minute=?
@@ -102,45 +120,76 @@ async function manage(ctx,request,reader){
     return denied()
   }
   const fields=data.action==='take'?',packet,checksum':''
-  const row=await q('SELECT state,scope,opened,updated,started,checking,expires'+fields+
+  const row=await q('SELECT state,scope,opened,updated,started,checking,expires,report,silenced'+fields+
     ' FROM creator_inbox WHERE reader=? AND expires>?',reader,now).first()
   if(!row)return denied()
-  return reply({...row,state:returnStages[row.state],now})
+  return reply({...row,report:row.report?JSON.parse(row.report):null,state:returnStages[row.state],now})
+}
+
+async function report(ctx,row,writer,scope,data){
+  const {q,now}=ctx
+  if(!validReport(data))return fail('Invalid progress report.',422)
+  const previous=row.report?JSON.parse(row.report):null
+  const {at,elapsedSeconds,minutes,phase,percent,confidence}=data
+  if(row.state===3||at<Math.max(row.opened-30000,now-5*minute)||at>now+30000||
+     elapsedSeconds*1000>now-row.opened+minute)return conflict()
+  const body=JSON.stringify({stage:'progress',phase,percent,minutes,elapsedSeconds,at,confidence})
+  if(body===row.report)return done()
+  if(previous&&(at<=previous.at||elapsedSeconds<previous.elapsedSeconds))return conflict()
+  if(row.reports>=reportLimit||previous&&now-row.updated<reportInterval)return full()
+  // Estimates can be revised after testing. Neither 100% nor a phase change
+  // is a substitute for actually validating and storing an encrypted file.
+  const checking=['validating','delivering'].includes(phase)
+  const result=await q(`UPDATE creator_inbox SET updated=?,started=COALESCE(started,?),
+      checking=COALESCE(checking,?),state=max(state,?),report=?,reports=reports+1
+    WHERE reader=? AND writer=? AND scope=? AND expires>? AND state<3 AND reports=? AND silenced=0`,
+    now,now,checking?now:null,checking?2:1,body,row.reader,writer,scope,now,row.reports).run()
+  return result.meta.changes?done():conflict()
 }
 
 async function receive(ctx,request,writer){
   const {q,now}=ctx
   const headers=request.headers,stage=headers.get('x-br-stage'),scope=headers.get('x-br-scope')
-  const delivery=stage==='deliver'
-  if(!['started','checking','deliver'].includes(stage)||!validKey(scope))return denied()
-  if(Number(headers.get('content-length'))>(delivery?packetLimit:128))return fail('Use manual upload for larger files.',413)
+  const delivery=stage==='deliver',reporting=stage==='progress'
+  if(!['started','checking','progress','deliver'].includes(stage)||!validKey(scope))return denied()
+  const maxBytes=delivery?packetLimit:reporting?256:128
+  if(Number(headers.get('content-length'))>maxBytes)return fail('Use manual upload for larger files.',413)
   // Check an indexed, non-secret key fingerprint before parsing a file.
   // Never consume the holder's attempts for unsigned or altered requests.
-  if(!await q('SELECT 1 FROM creator_inbox WHERE writer=? AND scope=? AND expires>? AND retries<12',
-    writer,scope,now).first())return denied()
+  const row=await q(`SELECT reader,target,public_key,silenced,report,reports,state,updated,opened FROM creator_inbox
+    WHERE writer=? AND scope=? AND expires>? AND retries<12`,writer,scope,now).first()
+  if(!row)return denied()
+  const target=JSON.parse(row.target)
+  const {pin,selection,basis,navigation}=target
+  const origin=gameOrigin(new URL(request.url).origin)
+  if(navigation&&origin!==target.origin)return denied()
+  if(!delivery&&(row.silenced||navigation&&!target.reporting||reporting&&!navigation))return denied()
   let raw,data
-  try{raw=await bounded(request.body,delivery?packetLimit:128)}
+  try{raw=await bounded(request.body,maxBytes)}
   catch{return fail('Use manual upload for larger files.',413)}
   if(!await signedReceipt(headers.get('x-br-sender'),headers.get('x-br-signature'),
     new URL(request.url).origin,scope,stage,raw))return denied()
+  if(reporting){
+    try{data=read(raw)}catch{return fail('Invalid progress report.',422)}
+    return report(ctx,row,writer,scope,data)
+  }
   const recorded=await q('UPDATE creator_inbox SET retries=retries+1 WHERE writer=? AND scope=? AND expires>? AND retries<12',
     writer,scope,now).run()
   if(!recorded.meta.changes)return denied()
   try{data=read(raw)}catch{return fail('Return a verified JSON package.',422)}
   if(!delivery&&(!exact(data,'stage')||data.stage!==stage))return denied()
-  const row=await q(`SELECT reader,target,public_key,quiet FROM creator_inbox
-    WHERE writer=? AND scope=? AND expires>?`,writer,scope,now).first()
-  if(!row)return denied()
-  const {pin,selection,basis}=JSON.parse(row.target)
   const checksum=delivery?await fingerprint(raw):null
+  const receipt=async()=>!navigation||!delivery?done():reply({ok:true,version:2,status:'accepted',checksum,
+    previewUrl:buildUrl(origin,navigation,await fileStamp(navigation,checksum)),homeUrl:origin+'/',
+    requiresOriginalBrowser:true,published:false})
   const reader=row.reader
   const state=()=>q('SELECT state,checksum,expires FROM creator_inbox WHERE reader=? AND expires>?',reader,now).first()
   const previous=await state()
   if(!previous)return denied()
-  if(delivery&&previous.state===3)return checksum===previous.checksum?done():conflict()
+  if(delivery&&previous.state===3)return checksum===previous.checksum?receipt():conflict()
   let site
   try{site=siteFor(await ctx.atlas(),selection)}catch{return conflict()}
-  if(pin!==site.pin||await binding(site,basis)!==scope)return conflict()
+  if(pin!==site.pin||await returnBinding(site,basis,target)!==scope)return conflict()
   let packet
   if(delivery){
     if(!correctBasis(data?.basis,basis)||data?.pin!==pin||data?.selection?.block!==selection.block||'update' in data)return conflict()
@@ -156,18 +205,18 @@ async function receive(ctx,request,writer){
     const current=await state()
     if(!current)return denied()
     // Replies are acknowledgements only. Retries do not extend a lease.
-    if(delivery&&current.state===3)return checksum===current.checksum?done():conflict()
+    if(delivery&&current.state===3)return checksum===current.checksum?receipt():conflict()
     const next=delivery?3:returnStages.indexOf(stage)
     if(current.state===next)return done()
     if(next<current.state||next===2&&current.state!==1)return conflict()
-    if(!await available(ctx,site,reader))return conflict()
-    // Compare both stage and map revision in the same statement. A completed
-    // file releases the short claim. It remains private until the user acts.
-    const until=delivery||row.quiet?0:Math.min(now+10*minute,current.expires)
+    if(!await available(ctx,site))return conflict()
+    // Neither delivery nor signed progress can reserve or publish a footprint.
+    // Recheck the map fence atomically against independent public changes.
     const result=await q(`UPDATE creator_inbox SET state=?,updated=?,started=CASE WHEN ?=1 THEN ? ELSE started END,
-      checking=CASE WHEN ?=2 THEN ? ELSE checking END,active_until=?,packet=?,checksum=? WHERE reader=? AND writer=? AND state=? AND expires>? AND `+whereCurrent,
-      next,now,next,now,next,now,until,packet??null,checksum,reader,writer,current.state,now,seq).run()
-    if(result.meta.changes)return done()
+      checking=CASE WHEN ?=2 THEN ? ELSE checking END,active_until=0,packet=?,checksum=?
+      WHERE reader=? AND writer=? AND state=? AND expires>? AND (?=3 OR silenced=0) AND `+whereCurrent,
+      next,now,next,now,next,now,packet??null,checksum,reader,writer,current.state,now,next,seq).run()
+    if(result.meta.changes)return receipt()
   }
   return conflict()
 }

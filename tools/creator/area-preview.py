@@ -210,7 +210,7 @@ def migration(s):
  package=json.loads(raw)
  s.file('#uploadFinished',raw)
  s.at('#confirmPreview').wait_for()
- assert 'Package matched' in s.at('#mapSheet').inner_text()
+ assert 'Build received · Preview ready' in s.at('#mapSheet').inner_text()
  h.confirm(s)
  s.p.wait_for_url('**/?draft=*',wait_until='domcontentloaded',timeout=170000)
  s.ready()
@@ -240,7 +240,9 @@ def migration(s):
  assert old!=new
  s.click('#buildMode')
  check_focus(s,'return','Helsinki')
- assert download(s,'#downloadSaved')==kit
+ s.click('#howToBuild')
+ assert download(s,'#infoRedownload')==kit
+ s.click('#infoBack')
  s.click('#reviewSaved')
  s.at('#publishBuild').wait_for()
  assert 'chunk' not in s.at('#buildPanel').inner_text().lower()
