@@ -470,6 +470,193 @@ def slow(s,path):
     assert j.download(s,'#downloadAgain')==data
     h.log('PASS timed out early, retained area, slow retry HTTP 200, unconfirmed ZIP and identical retry')
 
+def contexts(s,path):
+    # Instrument only player placement and the simulation clock. Both
+    # opportunities and the reader run against the actual local Worker.
+    site=d.unzip(d.create(s),path)
+    label=s.at('#siteName').inner_text()
+    d.sender(path,'progress modelling 48 12 104 medium')
+    d.receive(s,'#backWhileBuilding')
+    s.click('#backWhileBuilding')
+    s.at('#buildMode[data-state=building]').wait_for()
+    s.main('/?qa=owner&area=MMA-FRIISGATAN')
+    s.p.set_default_timeout(55000)
+    s.at('#testNotice').wait_for(state='hidden')
+    def companion(name):
+        s.at('#buildMode[data-state=here]').wait_for()
+        s.at('#buildProgress[data-state=building]').wait_for()
+        assert s.at('#buildMode').inner_text()=='Build here'
+        assert s.at('#buildProgress').inner_text()=='48%'
+        assert label in s.at('#buildProgress').get_attribute('aria-label')
+        assert not s.at('#here:visible,#edgeOffer:visible,#trueInterior').count()
+        assert s.at('#buildMode .spark').is_visible()
+        # The gold orbit deliberately extends beyond the button box.
+        # Check the label and icon themselves and hit-test the button.
+        assert not geometry(s,'body',['#buildProgress'])['fail']
+        j.dimensions(s,'#buildMode')
+        assert s.at('#buildMode').evaluate('''e=>{
+          const r=e.getBoundingClientRect()
+          return [...e.children].every(node=>{
+            const c=node.getBoundingClientRect()
+            return c.left>r.left && c.right<r.right && c.top>r.top && c.bottom<r.bottom
+          })
+        }''')
+        anim="getComputedStyle(document.querySelector('#buildMode'),'::before').animationName"
+        assert s.e(anim)=='build-orbit'
+        s.p.emulate_media(reduced_motion='reduce')
+        assert s.e(anim)=='none'
+        s.p.emulate_media(reduced_motion='no-preference')
+        s.shot('hud-'+name)
+        pos=s.e('G.me.slice(0,3)')
+        s.click('#buildProgress')
+        s.at('.ai-progress progress[value="48"]').wait_for()
+        assert s.at('#siteName').inner_text()==label
+        s.click('#backWhileBuilding')
+        s.at('#creatorMap').wait_for(state='hidden')
+        assert pos==s.e('G.me.slice(0,3)')
+    assert s.e('G.horn()')[1]=='Build here'
+    assert s.at('#place').inner_text().strip()=='Unbuilt area'
+    assert s.at('#place .area-warning').is_visible() and s.at('#place #city').is_hidden()
+    companion('street')
+    s.click('#buildMode')
+    s.at('#kitButton:enabled').wait_for()
+    assert 'Hornsgatan' in s.at('#sheetContent').inner_text()
+    # A newer, unstarted ZIP cannot take over a genuine in-flight report.
+    assert j.download(s,'#kitButton')[:2]==b'PK'
+    s.click('#closeSheet')
+    s.click('#creatorBack')
+    s.at('#creatorMap').wait_for(state='hidden')
+    h.log('PASS triangle only, contextual area opens Hornsgatan, active companion returns to original progress')
+    h.tower(s,approach_only=True)
+    companion('door')
+    s.click('#buildMode')
+    s.at('#kitButton:enabled').wait_for()
+    assert s.at('#siteName').inner_text()=='Turning Torso'
+    assert s.at('#creatorMap[data-stage=inside]').is_visible()
+    s.click('#closeSheet')
+    s.click('#creatorBack')
+    s.at('#creatorMap').wait_for(state='hidden')
+    assert not s.e('G.inside')
+    h.log('PASS unbuilt door and ordinary door controls, exact active draft over newer ZIP, motion preferences')
+    assert s.e('G.horn()')[1]=='Build here'
+    d.signed_start(path,finish=True)
+    d.receive(s,'#buildProgress[data-state=ready]')
+    assert s.at('#buildMode').inner_text()=='Build here'
+    assert s.at('#buildProgress .check').is_visible()
+    s.shot('hud-companion-ready')
+    s.click('#buildProgress')
+    j.play(s)
+    assert label in s.at('#buildBadge').get_attribute('aria-label')
+    target=next(r for r in j.values(s) if not r['kit'] and r['selection']==site['selection'])
+    assert target['ready'] and not target['shared'] and ('?draft='+target['id']) in s.p.url
+    geo.mobile.excluded(s)
+    h.log('PASS unbuilt area remains available and secondary shortcut enters the returned private preview')
+
+def hud(s,path):
+    # The same guest button used from play, with the ordinary local reader
+    # and real signed reports. No HUD setters or map hooks in this case.
+    site=d.unzip(d.create(s),path)
+    label=s.at('#siteName').inner_text()
+    def pill(state,copy,shot=None,wait=77000):
+        s.at('#buildMode[data-state='+state+']').filter(has_text=copy).wait_for(timeout=wait)
+        b=s.at('#buildMode')
+        assert b.inner_text()==copy and label in b.get_attribute('aria-label')
+        assert s.at('#buildProgress').is_hidden() and not s.at('#trueInterior').count()
+        assert s.at('#creatorMap').is_hidden()
+        j.dimensions(s,'#buildMode')
+        assert b.evaluate("""e=>{
+          const r=e.getBoundingClientRect()
+          return [...e.children].every(node=>{
+            const c=node.getBoundingClientRect()
+            return c.left>r.left && c.right<r.right && c.top>r.top && c.bottom<r.bottom
+          })
+        }""")
+        if shot:s.shot('hud-'+shot,False)
+        return list(b.bounding_box().values())
+    s.click('#closeSheet')
+    s.click('#creatorBack')
+    box=pill('resume','Resume build','resume')
+    s.click('#buildMode')
+    s.at('.ai-tiles').wait_for()
+    assert s.at('#siteName').inner_text()==label
+    d.sender(path,'started')
+    d.receive(s,'#backWhileBuilding')
+    assert not s.at('.ai-progress progress').count()
+    s.click('#backWhileBuilding')
+    assert pill('building','Building','start')==box
+    ring="getComputedStyle(document.querySelector('#buildMode svg')).animationName"
+    assert s.e(ring)=='builder-turn'
+    s.p.emulate_media(reduced_motion='reduce')
+    assert s.e(ring)=='none'
+    s.p.emulate_media(reduced_motion='no-preference')
+    assert '48%' in d.sender(path,'progress modelling 48 12 104 medium')
+    # Remain on the gameplay screen. No click, timer override, focus or
+    # forced refresh should be necessary to pick up the latest percentage.
+    assert pill('building','Building 48%','active',104000)==box
+    s.click('#buildMode')
+    s.at('.ai-progress progress[value="48"]').wait_for()
+    assert s.at('#siteName').inner_text()==label and '~1 h 44 min left' in s.at('.estimate-line').inner_text()
+    assert s.at('.build-steps .building').count()==1
+    s.shot('hud-sheet',False)
+    s.click('#backWhileBuilding')
+    assert pill('building','Building 48%')==box
+    h.log('PASS exact Back to game, confirmed start without %, automatic 48% and 1 h 44 min on the same sheet')
+    s.p.reload(wait_until='domcontentloaded',timeout=180000)
+    s.ready()
+    pill('building','Building 48%')
+    # Advance the display clock and its catalog time reference together.
+    # A fresh catalog normally corrects a phone clock that runs fast.
+    # No changes to progress timestamps, the sender or private file.
+    s.e('''()=>{
+      const base=Date.now,read=window.fetch
+      let offset=0
+      window.fetch=async (...args)=>{
+        const r=await read(...args)
+        if(!offset||!r.ok||new URL(r.url).pathname!='/api/creator/catalog')return r
+        const data=await r.clone().json()
+        return Response.json({...data,now:data.now+offset})
+      }
+      window.ageHUD=n=>{
+        offset=n*60000
+        Date.now=()=>base()+offset
+        window.dispatchEvent(new Event('focus'))
+      }
+      ageHUD(11)
+    }''')
+    pill('attention','Last 48%','stale')
+    assert s.e(ring)=='none'
+    s.click('#buildMode')
+    s.at('.ai-progress h3').filter(has_text='Last build update').wait_for()
+    assert s.at('.estimate-line progress+b').is_hidden()
+    s.click('#backWhileBuilding')
+    s.e('ageHUD(0)')
+    pill('building','Building 48%')
+    h.log('PASS reload, honest stale HUD and inactive spinner, last report opens without ETA')
+    d.sender(path,'progress delivering 100 16 0 high')
+    s.e("window.dispatchEvent(new Event('focus'))")
+    pill('waiting','Awaiting file','await')
+    assert s.e(ring)=='none' and not any(not q['kit'] for q in j.values(s))
+    assert d.signed_start(path,finish=True).startswith(h.origin+'/?create=area#br-preview-')
+    s.e("window.dispatchEvent(new Event('focus'))")
+    assert pill('ready','Preview ready','ready')==box
+    glow="getComputedStyle(document.querySelector('#buildMode'),'::before')"
+    assert s.e(glow+".animationName==='build-glow' && Number("+glow+".animationIterationCount)<=2")
+    s.p.emulate_media(reduced_motion='reduce')
+    assert s.e(glow+".animationName")== 'none'
+    s.p.emulate_media(reduced_motion='no-preference')
+    rows=j.values(s)
+    result=next(q for q in rows if not q['kit'])
+    assert result['status']=='matched' and not result['shared'] and result['selection']==site['selection']
+    h.log('PASS 100% waits for checked bytes, then green HUD, bounded glow and reduced motion')
+    s.click('#buildMode')
+    j.play(s)
+    assert ('?draft='+result['id']) in s.p.url
+    assert s.at('#buildMode').is_hidden() and s.at('#buildProgress').is_hidden()
+    assert not s.at('dialog[open]').count()
+    s.shot('hud-arrived',False)
+    geo.mobile.excluded(s)
+    h.log('PASS one tap to exact playable private draft, no publish or other action')
+
 def reports(s,path):
     s.main('/?create=area#at='+geo.road_pin)
     s.p.set_default_timeout(25000)
@@ -503,13 +690,14 @@ def reports(s,path):
     s.click('#backWhileBuilding')
     s.at('#creatorMap').wait_for(state='hidden')
     assert '#br-' not in s.p.url
-    s.at('#buildMode[data-resume="yes"]').wait_for()
+    s.at('#buildMode[data-state=building]').wait_for()
+    assert s.at('#buildMode').inner_text()=='Building 42%'
     s.click('#buildMode')
     s.at('.ai-progress progress').wait_for()
     assert s.at('.ai-progress progress').evaluate('e=>e.value')==42
     assert '~18 min' in s.at('.ai-progress').inner_text()
     assert not s.at('#kitButton,.ai-tiles,#checkReturn,#allDrafts').count()
-    h.log('PASS Back to game and Resume build return to the last report in the matching draft')
+    h.log('PASS Back to game and Building 42% return to the last report in the matching draft')
     # Advance only the display clock. No progress is posted to the Worker.
     s.e('''()=>{const clock=Date.now;window.jumpMinutes=n=>{
         Date.now=()=>clock()+n*60000
@@ -1024,7 +1212,13 @@ def v67(s,path):
     for _ in range(2):assert 'Private file accepted' in d.sender(path,'deliver')
     s.new_tab()
     s.main('/?qa=owner&returnTest=1')
-    s.click('#buildMode')
+    # The checked return uses the new one-tap shortcut. Inspect the same
+    # file from Your drafts first so we can also test ZIP recovery.
+    s.at('#buildMode[data-state=ready]').wait_for(timeout=92000)
+    s.click('#globe')
+    s.click('#findAddress')
+    s.click('#buildList')
+    s.click(s.at('#sheetContent .draft-row .br-item').first)
     s.at('#confirmPreview').wait_for(timeout=71000)
     assert s.at('.build-steps .complete').count()==2
     assert len(j.values(s))==2
@@ -1044,6 +1238,14 @@ def v67(s,path):
         }
       }
     })""")==hashlib.sha256(raw).hexdigest()
+    saved=next(r for r in j.values(s) if not r['kit'])
+    s.click('#closeSheet')
+    s.click('#creatorBack')
+    s.at('#creatorMap').wait_for(state='hidden')
+    s.at('#buildMode[data-state=ready]').wait_for()
+    s.click('#buildMode')
+    j.play(s)
+    assert '?draft='+saved['id'] in s.p.url and not s.at('dialog[open]').count()
     geo.mobile.excluded(s)
     h.log('PASS real V67 ZIP and sender, candidate receipt and retry, closed browser, exact ZIP and package restored')
 
@@ -1052,7 +1254,7 @@ if __name__=='__main__':
     with h.sync_playwright() as pw,tempfile.TemporaryDirectory() as td:
         h.pw=pw
         if '--canonical' in sys.argv:
-            assert '--expanded' in sys.argv or '--activity' in sys.argv
+            assert '--expanded' in sys.argv or '--activity' in sys.argv or '--hud' in sys.argv or '--contexts' in sys.argv
             os.environ['BR_TEST_CANONICAL']='1'
             d.host='https://playbasereality.com'
         # The ordinary owner-private site has no production return setting.
@@ -1064,9 +1266,11 @@ if __name__=='__main__':
         h.origin=d.host
         h.worker=h.Worker()
         b=geo.launch()
-        s=geo.mobile.profile(b,True,True)
+        probe='--contexts' in sys.argv
+        if probe:h.app=h.instrument(geo.mobile.probe)
+        s=geo.mobile.profile(b,True,not probe)
         try:
-            task=next((fn for fn in (activity,expanded,outside,filelink,lapsed,occupied,publishrace,manualrace,interrupted,reports,muted,v67,twins,slow) if '--'+fn.__name__ in sys.argv),ordinary)
+            task=next((fn for fn in (activity,hud,contexts,expanded,outside,filelink,lapsed,occupied,publishrace,manualrace,interrupted,reports,muted,v67,twins,slow) if '--'+fn.__name__ in sys.argv),ordinary)
             task(s,Path(td))
         except Exception:
             if not s.p.is_closed():

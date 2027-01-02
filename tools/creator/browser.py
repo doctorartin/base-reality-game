@@ -618,8 +618,8 @@ def publish(s):
  log('PASS',s.device,'profile at Publish, immediate create and update')
 cases.update(publish=publish)
 
-def tower(s):
- s.main('/')
+def tower(s,approach_only=False):
+ if not approach_only:s.main('/')
  # Move the observer to the surveyed approach, then use real desk/touch inputs to open and build.
  def prepare():
   target=s.e("""()=>{
@@ -644,8 +644,11 @@ def tower(s):
  log('tower',pos,s.e('G.status()'))
  assert pos and s.e("G.door")== 'mma.449376.-143221.-47525'
  assert 'Open' in s.e("G.el('primaryName').textContent")
- assert s.at('#trueInterior').is_visible() and s.at('#trueInterior').inner_text()=='Build true interior'
+ assert not s.at('#trueInterior').count()
+ assert s.at('#buildMode[data-state=here][data-door=interior]').is_visible()
+ assert s.at('#buildMode').inner_text()=='Build here'
  assert s.at('#alternateHint').is_hidden() or s.at('#alternateName').inner_text()=='Strike door'
+ if approach_only:return
  s.shot('tower-entry')
  def tap(pos,alt=False):
   if s.mobile:
@@ -673,20 +676,22 @@ def tower(s):
  s.e("G.release();G.dt(40,8)")
  pos=prepare()
  assert s.e("([x,y])=>x>0&&x<innerWidth&&y>0&&y<innerHeight",pos),(pos,s.e('G.me'))
- assert s.at('#trueInterior').is_visible() and s.at('#trueInterior').inner_text()=='Build true interior'
+ assert not s.at('#trueInterior').count()
+ assert s.at('#buildMode[data-state=here][data-door=interior]').is_visible()
+ assert s.at('#buildMode').inner_text()=='Build here'
  assert s.at('#alternateHint').is_hidden() or s.at('#alternateName').inner_text()=='Strike door'
  tap(pos,True)
  s.e('G.dt(45,34)')
  assert not s.at('#creatorMap[open]').count()
  prepare()
- s.click('#trueInterior')
+ s.click('#buildMode')
  s.at('#creatorMap[open]').wait_for(timeout=15000)
  current(s,'inside')
  assert s.at('#siteName').inner_text()=='Turning Torso'
  assert s.at('#kitButton').is_enabled()
  assert not s.e('G.inside')
  s.shot('tower-chooser',False)
- log('PASS',s.device,'Turning Torso continuous lobby walk, Build true interior picks its actual door')
+ log('PASS',s.device,'Turning Torso continuous lobby walk, upper-right Build here picks its actual door')
 def trial(s,key):
  s.main('/?trial='+key)
  s.button('Check example')
@@ -734,7 +739,7 @@ def door_room(s):
   if s.mobile:s.p.wait_for_timeout(405)
   s.e('G.dt(40,20)')
  def guarded():
-  assert s.at('#trueInterior').is_hidden() and s.at('#buildMode').is_hidden()
+  assert s.at('#buildProgress').is_hidden() and s.at('#buildMode').is_hidden()
   s.click('#globe')
   s.at('#previewMap[open] #previewPlan').wait_for()
   assert s.at('#creatorMap').is_hidden() and s.at('#kitButton').is_hidden()
@@ -779,7 +784,7 @@ def door_room(s):
  s.ready()
  assert s.e('G.created.current.pkg')==result
  approach()
- assert s.at('#trueInterior').is_hidden()
+ assert not s.at('#buildMode[data-door=interior]:visible').count()
  use()
  until(s,'G.inside')
  assert s.e('G.created.current.site.key')==slot
@@ -806,9 +811,10 @@ def current(s,stage):
  if stage in ('build','inside'):s.at('#kitButton:enabled').wait_for()
  settled(s)
  if stage=='inside':
-  # On touch, the original Build inside button can occupy the same spot
-  # as the new sheet's Kit details. One tap must leave the latter closed.
-  assert not s.at('.kit-options').evaluate('d=>d.open'),'unrequested Kit details after entrance selection'
+  # One tap opens this exact entrance and leaves the information page closed.
+  assert s.at('#builderInfo').is_hidden() and s.at('#howToBuild').is_visible()
+  assert s.at('#sheetContent .area-meta').filter(has_text='Interior ·').count()==1
+  assert not s.at('.kit-options[open]').count()
   assert s.at('#kitButton').evaluate('b=>b.getBoundingClientRect().bottom<=window.innerHeight+1')
  assert s.e("""[...document.querySelectorAll('#mapSheet,#creatorMap,#atlasTools')].every(e=>e.clientWidth>=e.scrollWidth-1)""")
  if stage in ('play','build','inside','adjust','downloaded'):

@@ -4,9 +4,10 @@ import {buildingOptions,buildingSchedule,exampleBuilding} from './construction.j
 import {workPlan,directions,formatGuide,testGuide} from './brief.js'
 export {pinPlan,effort,footprint,workPlan} from './brief.js'
 import {portableContext} from './surround.js'
+import {works,inArea} from './public-art.js'
 import {nativePlan} from './native-plan.js'
 import {backdropFor} from './street-plan.js'
-import {checkPackage,installed,districts,streetAssets,capabilities,budgetsFor,legacyBytes,styles,finishes,surfaces,paving,effects,terraceFinishes,roofDetailKinds,patterns,panelMaterials,backdropKinds,maxBytes,motions,prefabs,strip,
+import {checkPackage,edgeDistance,installed,districts,streetAssets,capabilities,budgetsFor,legacyBytes,styles,finishes,surfaces,paving,effects,terraceFinishes,roofDetailKinds,patterns,panelMaterials,backdropKinds,maxBytes,motions,prefabs,strip,
   occupancyVersion,maxLocalRooms,surfaceRules,roomEnvelope,limits,currentFormat,localDoorSlot,threshold} from './contract.js'
 import {PLAY_VERSION,vehicleSizes,EQUIPMENT,PROPS,ACTIVITY,SHOPS} from '../play/catalog.js'
 import {playLimits} from '../play/placement.js'
@@ -19,6 +20,7 @@ import {terrainContext} from './geo-context.js'
 import {vectorExtract} from './extract.js'
 import {reviewViews} from './survey.js'
 import {evidence,evidenceCounts} from './evidence.js'
+import {locality,shopGuide} from './locality.js'
 import {directionsForWorld} from './region-guide.js'
 import {storeZip} from '../world-kits.js'
 const offline = [
@@ -47,7 +49,7 @@ const offline = [
  "save('place.br.json',output)",
  "checkPackage(read('place.br.json'),site,false)",
  "if(res.package.street?.version===3){",
- "  const review=reviewStreet(res,site,exists('map.json')&&!process.argv[3]?read('map.json'):{})",
+ "  const review=reviewStreet(res,site,exists('map.json')&&!process.argv[3]?read('map.json'):{},exists('references.json')&&!process.argv[3]?read('references.json').locality:null)",
  "  save('street.review.json',JSON.stringify(review,null,2))",
  "  for(const t of review.tasks)console.warn('Review',t.code,t.action)",
  "  const buildings=res.package.street.houses.map(buildingSchedule)",
@@ -234,10 +236,56 @@ export function makeKit(options){
 }
 // City workspaces share a single copy of the exact offline engine, assets,
 // checker and examples. Geometry, surveys and build records stay per site.
+// Re-use an existing surveyed native model when a new starter actually
+// contains it. Never move a crossing, redraw a unit, replace a previous
+// build or put a monument through a lane just to make the example fit.
+function landmarks(site,work,original,references){
+  for(const q of works){
+    const radius=Math.hypot(q.size[0],q.size[1])/2+.15
+    const p=inArea(site,q,radius)
+    if(!p)continue
+    const {x,z}=p
+    const gap=site.outline?edgeDistance(site.outline,x,z):
+      Math.min(x-site.bounds[0],site.bounds[2]-x,z-site.bounds[1],site.bounds[3]-z)
+    if(gap<=-radius)continue
+    const row={name:q.name,place:q.place,notes:q.notes,source:q.source,point:[x,z]}
+    ;(references.landmarks??=[]).push(row)
+    // A shared fixture may straddle the boundary. Supply clearance on
+    // both sides without asking either author to own the other side.
+    if(gap<radius){
+      row.shared='Existing regional landmark near the edge. Keep the intersecting apron clear. Never duplicate, move or clip it.'
+      row.clearRadius=roundMetric(radius)
+      continue
+    }
+    if(work.street?.version!==3)continue
+    row.placement={id:'public-art-'+references.landmarks.length,...p}
+    if(original||work.street.lanes.some(([a,b,c,d,w])=>{
+      const u=c-a,v=d-b,t=Math.max(0,Math.min(1,((x-a)*u+(z-b)*v)/(u*u+v*v||1)))
+      return Math.hypot(x-a-u*t,z-b-v*t)<radius+w/2
+    }))continue
+    const objects=[...work.objects,row.placement]
+    try{checkPackage({...work,objects},site,false)}catch{continue}
+    work.objects=objects
+    row.inStarter=true
+  }
+}
 export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,original,edit,scope,onFormat,world,navigation,pass,origin},chunkOnly=false){
   if(original&&edit)site={...site,update:{id:edit.id,revision:edit.rev}}
+  if(map.publicFeatures?.length&&!map.room){
+    // Multi-part ZIPs can share a source tile. Keep only local leads,
+    // in this chunk's coordinate frame, with the owning catalogue intact.
+    const [l,t,r,b]=site.bounds
+    const publicFeatures=[]
+    for(const row of map.publicFeatures){
+      const [x,z]=local(site.geo,row.lonLat).map(roundMetric)
+      if(site.outline?edgeDistance(site.outline,x,z)<0:x<l||x>r||z<t||z>b)continue
+      publicFeatures.push({...row,point:[x,z]})
+    }
+    map={...map,publicFeatures}
+  }
   const point=map.room?.mark||site.mark,[lon,lat]=point,output={},audit=evidence(site,map)
-  const references={coordinates:pp(point),...(map.streetArea?{streetArea:true}:{}),
+  const profile=locality(site)
+  const references={coordinates:pp(point),locality:profile,...(map.streetArea?{streetArea:true}:{}),
     summary:audit.source+' · '+evidenceCounts(audit)+'. No verified aerial or street-level views or measured heights supplied.'+
       (audit.heights.renderHints?' '+audit.heights.renderHints+' estimated rendering heights.':''),
     approachWarning:audit.approachWarning,densityWarning:audit.densityWarning,
@@ -290,6 +338,7 @@ export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,orig
     references.starter=site.units&&!original?(coverage.terrain?.arrival||'Geographic starter. Match the terrain, approaches and any complete structures to the available evidence. No building or street is required.'):work.street?(work.street.houses.length?'Mapped outlines with approximate finishes':'Street lines only. No buildings prefilled. Verify missing frontage independently.'):original?'Previous revision':'Generic scale example only. It does not describe the selected place. Replace the scene using independent evidence.'
   }
   if(!original&&(map.lookup==='openfreemap'||map.terrainCredit))work.credit='OpenFreeMap · © OpenMapTiles (CC BY 4.0) · © OpenStreetMap contributors (ODbL 1.0)'
+  if(!map.room&&work.street)landmarks(site,work,original,references)
   const checked=checkPackage(work,site,false)
   if(!map.room)references.review=reviewViews(site,map,work,coverage)
   if(checked.arrival)references.approach=checked.arrival
@@ -308,7 +357,7 @@ export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,orig
     put('examples/building.json',exampleBuilding,true)
   }
   put('PLAY.json',{version:PLAY_VERSION,limits:playLimits,vehicles:vehicleSizes,items:EQUIPMENT,
-    props:PROPS,shops:SHOPS,activities:{race:ACTIVITY.race,delivery:ACTIVITY.delivery},
+    props:PROPS,shops:shopGuide(profile,SHOPS),activities:{race:ACTIVITY.race,delivery:ACTIVITY.delivery},
     guidance:'Optional only. Preserve existing activity IDs on an update. Leave play.autoActivities as supplied. Never add a road or remove a landmark to fit an activity.'},true)
   put('site.json',references.plan?{...site,plan:references.plan}:site,!map.room)
   put('map.json',map)

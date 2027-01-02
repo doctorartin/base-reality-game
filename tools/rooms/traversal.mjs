@@ -196,3 +196,28 @@ for(const sign of [-1,1]){
   update()
 }
 console.log('PASS shattered window, step over sill both ways, reject closed or undersized cuts and blocked landing')
+
+// A hand strike well above the floor makes a jagged cut. The break
+// remains local to the hit panel. It never opens a whole facade.
+homes.reset()
+Object.assign(p,{x:0,z:.54,level:0,crouch:0})
+update()
+const chipped=homes.active.get('malmo:12345')
+const wallBay=chipped.panels.list.find(q=>q.exterior&&!q.locked&&q.kind==='wall'&&Math.abs(q.z)<.02&&q.x>2&&q.x<3&&q.width>1)
+assert(wallBay)
+p.x=wallBay.x
+update()
+assert(chipped.panels.hit(wallBay,1,{x:p.x+.04,y:2.27,z:0},null,{source:'hand',quiet:true}))
+update()
+assert(wallBay.gaps?.length)
+assert.equal(footStep(homes,{...p,crouch:1},p.x,-.36),false,'the lower wall stays solid')
+const cutMove=sillStep(p,.024,-.082,homes,[],context.street)
+assert(cutMove?.sill&&cutMove.rail>.35&&cutMove.rail<1.28)
+assert(!sillStep(p,0,-.08,homes,[{x:p.x,z:-.63,w:1,d:.4,h:2}],context.street))
+assert(vault.climb(cutMove))
+while(vault.active){
+  vault.move(1/60)
+  homes.update(1/60,!vault.active)
+}
+assert(homes.inside&&p.z<-.48)
+console.log('PASS punch above floor, climb through oblique hand cut, preserve foundation and landing checks')

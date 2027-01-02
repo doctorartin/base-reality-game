@@ -206,7 +206,7 @@ for(const high of [false,true]){
     check('Lot '+q.id,b,high)
   }
   for(const p of props){
-    if(!high&&p.kind!=='tree')continue
+    if(!high&&!p.far&&p.kind!=='tree')continue
     const b=new Batch(mats)
     drawItem(b,p,high)
     check(p.kind,b,high)

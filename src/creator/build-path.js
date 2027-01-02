@@ -1,5 +1,6 @@
 // Only the small, explicitly constructed check context goes to diagnostics.
 // The location, name, private draft and the browser's storage keys stay local.
+import {inProgress,recentBuild} from './build-activity.js'
 import {areaOf} from './contract.js'
 import {cityFootprint} from './city-plan.js'
 import {siteFor} from './site.js'
@@ -57,6 +58,53 @@ export function groupDrafts(rows){
   // published entries and receipts superseded by a package out of this set.
   const started=choices.filter(d=>d.kit&&!d.shared&&!d.stale&&!d.legacy&&d.ring?.length&&unique(d))
   return {choices,newest,markers,started}
+}
+// Only a committed, checked local package can become a preview. The kit
+// can remain in the index after its return was deleted or superseded.
+export const validLocal=d=>!d.kit&&!d.shared&&!d.pending&&!d.error&&!d.stale&&!d.offline&&!d.trial&&!d.progress&&!d.missingPart&&!d.conflict
+export function exactBuild(rows,target){
+  if(!target)return
+  const same=rows.find(r=>r.id===target.id&&!r.shared)
+  if(!target.kit||!target.build)return same
+  // Resolve the single return of this kit if it finished between the
+  // pointer press and the storage read. Never follow a different revision.
+  return rows.find(r=>!r.revisionOf&&!r.edit&&r.build===target.build&&r.navigation===target.navigation&&
+    (validLocal(r)||!r.kit&&r.conflict&&r.error&&!r.shared))||same
+}
+export function hudBuild(local,pinned,now){
+  if(!local)return
+  const picked=exactBuild(local.rows,pinned)
+  const active=r=>r.kit&&!r.stale&&!r.shared&&(recentBuild(r,now)||r.returnStage==='received')
+  if(picked&&(active(picked)||validLocal(picked)&&!picked.playable))return picked
+  return local.choices.find(active)||picked||local.newest||local.choices[0]
+}
+export function buildStatus(row,now,failed=false){
+  if(!row)return {state:'idle',label:'Build'}
+  const stopped=label=>({state:'attention',label})
+  if(row.conflict||row.returnBlocked)return stopped('Area taken')
+  if(row.error||row.pending||row.missingPart||row.offline)return stopped('Check build')
+  if(row.stale)return stopped('Needs update')
+  if(!row.kit){
+    if(row.playable||row.verifiedLegacy)return {state:'review',label:'Review build'}
+    if(validLocal(row)&&row.mapPin&&!row.legacy&&['matched','standalone'].includes(row.status))
+      return {state:'ready',label:'Preview ready'}
+    return stopped('Check build')
+  }
+  const stage=row.returnStage
+  if(stage==='revoked')return stopped('Return off')
+  if(stage==='saved')return stopped('Saved ZIP')
+  if(stage==='expired'||row.returnEnd<=now)return stopped('Pass expired')
+  if(failed||row.returnFailed)return stopped('Check return')
+  if(stage==='received')return {state:'checking',label:'Checking file'}
+  if(inProgress(row)){
+    const value=row.report?.percent
+    const part=Number.isInteger(value)&&value>=0&&value<=100?' '+value+'%':''
+    if(!recentBuild(row,now))return stopped(part?'Last'+part:'No update')
+    if(value===100)return {state:'waiting',label:'Awaiting file'}
+    return {state:'building',label:'Building'+part}
+  }
+  if(row.startedAt||row.checkedAt||stage==='started'||stage==='checking')return stopped('Reports off')
+  return {state:'resume',label:'Resume build'}
 }
 export function previewName(row){
   const name=row.buildName||row.region||row.name||'your build'

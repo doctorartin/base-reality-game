@@ -304,11 +304,6 @@ header #globe svg{width:21px;height:21px}
 #actionHint{display:grid;grid-template-rows:repeat(2,var(--row));row-gap:5px}
 #actionHint:has(#alternateHint[hidden]){grid-template-rows:var(--row);width:clamp(131px,36vw,155px)}
 #actionHint[data-room=yes]{width:min(182px,51vw)}
-#trueInterior{bottom:calc(var(--rail-b) - 2px);pointer-events:auto;min-height:40px;width:min(180px,52vw);color:#afffe7;border:1px solid #afffe766;background:#0b302fe8;box-shadow:0 2px 6px #001c2136}
-#trueInterior svg{flex:none;width:20px;height:20px;color:inherit}
-#trueInterior:not([hidden])~#touchGuides #aimCue{visibility:hidden}
-#trueInterior:active{background:#105850}
-@media(max-height:520px){#trueInterior{min-height:32px}}
 #view,header,#stats,.gestureRail,.gestureRail *,#touchGuides,#tapResponse{
  -webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:none
 }
@@ -758,7 +753,7 @@ header:has(.stat-delta) #place{visibility:hidden}
 }
 #knockout[open]{display:grid;gap:7px}
 #knockout::backdrop{background:linear-gradient(transparent 50%,#03141d45)}
-body:has(#knockout[open]) :is(header,#actions,#actionHint,#leaveCar,#trueInterior,#toast,#playLimit,#buildBadge,#speed){visibility:hidden}
+body:has(#knockout[open]) :is(header,#actions,#actionHint,#leaveCar,#toast,#playLimit,#buildBadge,#speed){visibility:hidden}
 .knockoutHead,.feedbackHead,.feedbackMeta{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .knockoutHead{padding:0 5px 3px}
 #knockoutTitle{margin:0;font-size:21px;line-height:1.15}
@@ -1494,17 +1489,81 @@ body:has(dialog[open],#picker:not([hidden]),#momentCue:not([hidden])) #traceInvi
 #buildCommands .checkNote{border-top:1px solid #dce5df;margin:8px 0 0;padding-top:4px}
 #buildCommands .checkNote small{letter-spacing:normal}
 #buildCommands .checkNote button{min-height:42px;font-size:14px}
-header #buildMode{position:absolute;top:calc(var(--dial) + 10px);right:0;display:inline-flex;align-items:center;justify-content:center;pointer-events:auto;background:#a5f5da;color:#092926;min-height:40px;padding:0 12px;border:2px solid #082524;border-radius:999px;font-size:16px;gap:7px}
-header #buildMode svg{width:20px;height:20px}
-header #buildMode[data-resume=yes]::after,header #buildMode[data-regional=yes]::after{content:'';position:absolute;right:-2px;top:-2px;width:9px;height:9px;border-radius:50%;background:#ffcf34;border:2px solid #123833}
-header #buildMode:hover{background:#d5fff0}
-header #globe[hidden]+#buildMode{display:none}
-@media(max-height:500px),(max-width:355px){
- header #buildMode{min-height:36px;font-size:14px;padding:0 10px;gap:4px;top:calc(var(--dial) + 7px)}
+/* One contextual action below the dial, plus a shortcut to a live
+   return when the area or doorway temporarily takes priority. */
+header{--build-top:calc(var(--dial) + 11px);--build-h:42px;--build-w:154px;--build-size:15px}
+header .build-action{
+ position:absolute;right:0;top:var(--build-top);display:inline-flex;align-items:center;justify-content:center;
+ pointer-events:auto;background:#a5f5da;color:#092926;width:var(--build-w);height:var(--build-h);min-height:0;
+ padding:0 5px;border:2px solid #082524;border-radius:999px;box-shadow:0 2px 6px #08252430;
+ font-size:var(--build-size);font-weight:730;letter-spacing:-.28px;font-variant-numeric:tabular-nums;
+ gap:5px;white-space:nowrap;line-height:1.1
 }
-@media(max-width:410px) and (min-height:521px){
- header #buildMode[data-resume=yes]{font-size:13px;gap:4px;padding-inline:8px}
- body:has(#buildMode[data-resume=yes]:not([hidden])) #buildBadge{max-width:calc(100vw - 2*var(--edge) - 147px)}
+header .build-action:focus-visible{outline:3px solid white;outline-offset:2px}
+header .build-action svg{width:1.35em;height:1.35em;stroke-width:2.25}
+header .build-action path:not(.cube),header .build-action:is([data-state=here],[data-state=ready],[data-state=building],[data-state=checking],[data-state=waiting],[data-state=attention]) .cube{display:none}
+header .build-action[data-state=here]{background:#ffda30}
+header .build-action[data-state=here] .spark,
+header .build-action:is([data-state=building],[data-state=checking]) .ring,
+header .build-action:is([data-state=waiting],[data-state=attention]) .pause,
+header .build-action[data-state=ready] .check{display:block}
+header .build-action:is([data-state=building],[data-state=checking]){background:#68d4ff}
+header .build-action:is([data-state=attention],[data-state=waiting]){background:#e0f1f2}
+header .build-action[data-state=ready]{background:#a3ff8e}
+header .build-action[data-state=ready] .check{stroke-width:3}
+header #buildProgress{top:calc(var(--build-top) + var(--build-h) + 8px);width:auto;min-width:74px;padding-inline:10px;height:38px;font-size:13px}
+header #globe[hidden]~#buildMode:not([data-door=interior],[data-door=view]),
+header #globe[hidden]~#buildMode:not([data-door=interior],[data-door=view])+#buildProgress,
+header #buildMode[hidden]+#buildProgress{display:none}
+header .build-action[data-state=here]::after{
+ content:'';pointer-events:none;position:absolute;right:4px;top:-4px;width:9px;height:9px;border-radius:50%;
+ background:#ffda30;border:2px solid #082524
+}
+@media(max-width:440px),(max-height:520px){
+ header{--build-w:138px;--build-h:40px;--build-size:14px;--build-top:calc(var(--dial) + 9px)}
+}
+@media(max-width:355px),(max-height:380px){
+ header{--build-w:128px;--build-size:13px;--build-h:38px}
+ header #buildProgress{height:36px}
+}
+@media(max-height:520px) and (min-width:520px){
+ header #buildProgress{top:var(--build-top);right:calc(var(--build-w) + 13px);height:var(--build-h)}
+}
+@media(prefers-reduced-motion:no-preference){
+ header .build-action:is([data-state=building],[data-state=checking]) svg{animation:builder-turn .95s linear infinite}
+ header .build-action[data-state=here]::before,header .build-action[data-state=ready]::before{
+  content:'';position:absolute;pointer-events:none;border-radius:50%
+ }
+ header .build-action[data-state=here]::before{
+  inset:-5px -8px;border:1px solid #ffe575bc;border-color:#ffe575bf transparent #ffe575c7;
+  box-shadow:-2px 0 5px #ffdf525c;animation:build-orbit 3.4s ease-in-out infinite alternate
+ }
+ header .build-action[data-state=here] span::after,header .build-action[data-state=ready]::after{
+  content:'';position:absolute;pointer-events:none;width:15px;height:15px;left:-1px;top:50%;margin-top:-7px;
+  background:#fff5a2;clip-path:polygon(50% 0,63% 35%,100% 50%,63% 64%,50% 100%,37% 64%,0 50%,37% 35%);
+  animation:build-star 4.5s linear infinite
+ }
+ header .build-action[data-state=ready]::before{
+  inset:-5px;border:2px solid #baff9a;border-radius:inherit;box-shadow:0 0 10px 3px #76ff7d;
+  animation:build-glow 1s ease-out 2 both
+ }
+ header .build-action[data-state=ready]::after{
+  left:auto;right:0;top:-4px;background:#d7ff9c;animation:build-glow .95s ease-out 2 both
+ }
+}
+@keyframes build-orbit{from{transform:rotate(-8deg)}to{transform:rotate(6deg)}}
+@keyframes build-star{
+ 0%,100%{transform:translate(-12px,0)}
+ 6%{transform:translate(0,calc(var(--build-h) * -.68)) scale(.63)}
+ 42%{transform:translate(calc(var(--build-w) - 28px),calc(var(--build-h) * -.6))}
+ 50%{transform:translate(calc(var(--build-w) - 3px),0) scale(.58)}
+ 57%{transform:translate(calc(var(--build-w) - 26px),calc(var(--build-h) * .6))}
+ 93%{transform:translate(4px,calc(var(--build-h) * .62)) scale(.65)}
+}
+@keyframes build-glow{
+ 0%{opacity:0;transform:scale(.94)}
+ 25%{opacity:1}
+ 100%{opacity:0;transform:scale(1.09)}
 }
 
 /* The same entry, outline and card stay on screen from selection to review. */
@@ -1662,15 +1721,13 @@ body:not(:has(dialog[open])) #traceInvite[data-owner-test]:not([hidden]){display
 #mapSheet .draft-row:has(select) .br-item{min-height:44px;padding-bottom:4px}
 #mapSheet .draft-row:has(select) .remove-draft{grid-row:1/3;grid-column:2}
 
-/* Keep the street context in the existing location slot. Never cover Build here. */
-header:has(#buildMode[data-regional=yes]) #place.arrive{animation:none;opacity:1;font-size:14px;max-width:calc(100vw - 2*var(--edge) - 138px);padding:8px 10px;gap:6px;overflow-wrap:anywhere}
-header #buildMode[data-regional=yes]{gap:5px;font-size:14px;padding-inline:10px}
-@media(max-width:383px){
- header:has(#buildMode[data-regional=yes]) #place.arrive{max-width:calc(100vw - 2*var(--edge) - 124px);padding:7px 8px;line-height:1.15}
- header:has(#buildMode[data-regional=yes]) #place svg{display:none}
- header #buildMode[data-regional=yes]{font-size:13px;padding-inline:8px}
+/* Leave room for a separate, tappable action on narrow screens. */
+header:has(#buildMode:not([hidden])) #place.arrive{
+ max-width:calc(100vw - 2*var(--edge) - var(--build-w) - 9px);overflow-wrap:anywhere
 }
-
+header #place .area-warning{display:none}
+header #place[data-wild=yes] .area-warning{display:block}
+header #place[data-wild=yes] svg:first-child,header #place[data-wild=yes] small{display:none}
 /* A route change must remain readable after the arrival animation fades. */
 header #place[data-wild=yes].arrive{
   animation:none;opacity:1;visibility:visible;border:1px solid #ffdc72;
@@ -1678,7 +1735,11 @@ header #place[data-wild=yes].arrive{
 }
 header #place[data-wild=yes] svg{color:inherit}
 header #place[data-wild=yes] strong{font-size:16px;line-height:1.16}
-header #place[data-wild=yes] #city{display:block;color:white;max-width:none;white-space:normal;font-size:13px;margin-top:2px}
+header #place[data-wild=yes]{padding:8px 11px;gap:6px}
+@media(max-width:370px){
+ header #place[data-wild=yes]{padding:7px 9px;gap:4px}
+ header #place[data-wild=yes] strong{font-size:13px}
+}
 header #place[data-wild=yes] #author{display:none}
 header #wanted:not([hidden])~#place[data-wild=yes].arrive{visibility:visible;top:125px}
 header:has(.stat-delta) #place[data-wild=yes].arrive{top:130px}
@@ -1759,10 +1820,14 @@ body:has(dialog[open],#picker:not([hidden])) :is(#trialStatus,#streetCrossing){v
  --stick:51px;--row:40px;--stick-bottom:calc(var(--visible-b) + env(safe-area-inset-bottom) + 24px);
  --rail-b:calc(var(--stick-bottom) + var(--stick) + 12px)
 }
+:root[data-hud=short] body>header{
+ --dial:clamp(70px,calc(var(--visible-h) - 317px),94px);
+ top:calc(var(--visible-y) + max(7px,env(safe-area-inset-top)))
+}
 :root[data-hud=compact] body>header{--dial:70px;top:calc(var(--visible-y) + max(7px,env(safe-area-inset-top)))}
 #actionHint button{min-height:var(--row);touch-action:none}
 #actionHint[data-input=touch],#leaveCar{bottom:var(--rail-b)}
-body:has(#trueInterior:not([hidden]),#leaveCar:not([hidden]),#aimCue.shown:not([hidden])) #actionHint[data-input=touch]{
+body:has(#leaveCar:not([hidden]),#aimCue.shown:not([hidden])) #actionHint[data-input=touch]{
  bottom:calc(var(--rail-b) + var(--row) + 7px)
 }
 #touchGuides .stick.floating{
@@ -1772,7 +1837,7 @@ body:has(#trueInterior:not([hidden]),#leaveCar:not([hidden]),#aimCue.shown:not([
 }
 /* Keep the pad below a live action even if the drag began on the pill.
    Its input origin and travel never move with this visual constraint. */
-:is(#actionHint,#leaveCar,#trueInterior):not([hidden])~#touchGuides #lookStick.floating{
+:is(#actionHint,#leaveCar):not([hidden])~#touchGuides #lookStick.floating{
  --pad-top:calc(100% - var(--rail-b) + var(--stick) / 2 + 9px);
  top:clamp(var(--pad-top),var(--contact-y),calc(100% - var(--visible-b) - env(safe-area-inset-bottom) - var(--pad)))!important
 }
@@ -1787,7 +1852,7 @@ body:has(#touchGuides .stick.shown) #speed:not([hidden])~#actions{bottom:calc(va
 #actions #hint{white-space:normal;overflow-wrap:anywhere;max-width:100%}
 :root:is([data-hud=short],[data-hud=compact]) #actions #hint{padding:6px 9px;font-size:12px}
 @media (orientation:landscape){
- :root[data-hud=compact] #actionHint[data-input=touch]:not([hidden]):has(~#trueInterior:not([hidden]),~#leaveCar:not([hidden]),~#touchGuides #aimCue.shown:not([hidden])){right:calc(var(--rail-x) + 188px);bottom:var(--rail-b)}
+ :root[data-hud=compact] #actionHint[data-input=touch]:not([hidden]):has(~#leaveCar:not([hidden]),~#touchGuides #aimCue.shown:not([hidden])){right:calc(var(--rail-x) + 188px);bottom:var(--rail-b)}
 }
 /* One horizontal kit journey, including the browser handoff. */
 #mapSheet .build-steps .step-link{display:grid;place-items:center;gap:3px;font:inherit;color:inherit;letter-spacing:inherit;width:100%;padding:0;background:none;border:0;border-radius:12px;box-shadow:none}
@@ -1940,8 +2005,6 @@ body:has(#touchGuides .stick.shown) #speed:not([hidden])~#actions{bottom:calc(va
     top:calc(151px + var(--review-gap));gap:5px;padding:8px 10px
   }
   body:has(#buildBadge:not([hidden])) #place[data-wild=yes] strong{font-size:14px}
-  body:has(#buildBadge:not([hidden])) #place[data-wild=yes] #city{display:inline}
-  body:has(#buildBadge:not([hidden])) #place[data-wild=yes] #city::before{content:' · '}
 }
 @media(max-height:520px) and (max-width:1000px){
   body:has(#buildBadge:not([hidden])){--review-top:calc(var(--visible-y) + max(9px,env(safe-area-inset-top)) + 88px)}
@@ -1963,6 +2026,18 @@ body:has(#touchGuides .stick.shown) #speed:not([hidden])~#actions{bottom:calc(va
   body:not(:has(#buildBadge:not([hidden]))) #streetCrossing{
     top:max(6px,env(safe-area-inset-top));max-width:calc(100vw - 315px);font-size:13px;padding:5px 10px
   }
+}
+
+/* A temporary notice must leave the contextual action and any companion visible. */
+@media(max-width:519px){
+ body:has(#buildMode:not([hidden])) #testNotice:not([hidden]){
+  top:calc(var(--visible-y,0px) + max(18px,env(safe-area-inset-top)) + 162px)
+ }
+ body:has(#buildProgress:not([hidden])) #testNotice:not([hidden]),
+ body:has(#buildProgress:not([hidden])):not(:has(#buildBadge:not([hidden]))) #streetCrossing{
+  top:calc(var(--visible-y,0px) + max(18px,env(safe-area-inset-top)) + 212px)
+ }
+ body:has(#buildProgress:not([hidden])):has(#streetCrossing:not([hidden])) #testNotice{visibility:hidden}
 }
 
 /* Builder sheets share the map, stepper, typography and native controls. */

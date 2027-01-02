@@ -282,8 +282,8 @@ export function streetPlay(outside,player){
     if(best.districtProp)return outside.malmo.items.focus(best)
     if(cache.has(best))return cache.get(best)
     const vertices=[],indices=[]
-    for(const part of best.parts||best.pane){
-      if(!part.indices)continue
+    for(const part of best.parts||best.pane||best.maskParts()){
+      if(!part.indices||part.key==='leaf')continue
       // The tree crown is built from alpha-cutout cards. Outline the
       // graspable trunk and limbs, never those rectangular card borders.
       if(best.tree&&(part.src.length===12||part.src.length===18||part.src[1]<.04&&part.src.every((v,i)=>i%3!==1||v<.05)))continue

@@ -14,10 +14,34 @@ const kinds={building:'building outline',transportation:'street centreline',tran
 const within=(v,l,h)=>v>=l&&v<=h
 const surveyLayers={...kinds,mountain_peak:'peak'}
 delete surveyLayers.transportation_name
-function decode(bytes,x,y,[west,south,east,north],vectors,seen,n,survey){
+// Keep public landmark leads out of the canonical survey. Optional point
+// labels never alter a street, building, selection, coverage statistic or
+// attribution. No extra requests, contact fields or private place categories.
+const publicTypes=new Set(['artwork','statue','sculpture','monument','memorial','fountain','historic',
+  'castle','ruins','obelisk','museum','theatre','stadium','lighthouse','tower','archaeological_site'])
+function landmarks(src,x,y,n,bounds,leads){
+  if(!src||!within(src.extent,1,65536)||src.length>10000)return
+  const [west,south,east,north]=bounds
+  for(let i=0;i<src.length&&leads.size<128;i++){
+    const f=src.feature(i)
+    if(f.type!==1)continue
+    const t=f.properties,kind=[t.subclass,t.class].find(v=>publicTypes.has(v))
+    if(!kind)continue
+    const [l,a,r,b]=f.bbox()
+    if(l!==r||a!==b)continue
+    const lon=+((x+l/src.extent)*360/n-180).toFixed(7)
+    const lat=+(Math.atan(Math.sinh(Math.PI*(1-2*(y+a/src.extent)/n)))/rad).toFixed(7)
+    if(!within(lon,west,east)||!within(lat,south,north))continue
+    const name=typeof t.name==='string'?t.name.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ').trim().slice(0,90):''
+    const key=kind+' '+lon+' '+lat
+    if(!leads.has(key))leads.set(key,{kind,lonLat:[lon,lat],...(name?{name}:{})})
+  }
+}
+function decode(bytes,x,y,[west,south,east,north],vectors,seen,n,survey,leads){
   const pbf=new Pbf(bytes)
   const tile=new VectorTile(pbf)
   if(!Object.keys(tile.layers).length||pbf.pos!==bytes.length)throw Error('Invalid vector tile')
+  if(!survey)landmarks(tile.layers.poi,x,y,n,[west,south,east,north],leads)
   for(const [layer,geometry] of Object.entries(survey?surveyLayers:kinds)){
     const src=tile.layers[layer]
     if(!src)continue
@@ -93,7 +117,7 @@ async function extract([west,south,east,north],survey){
   const z=survey?lat>82?11:lat>75?12:lat>63?13:14:14
   const n=2**z
   const root=survey?'https://tiles.openfreemap.org/planet/'+sourceDate+'/'+z+'/':url
-  const bounds=[west,south,east,north],tiles=[],vectors=[],seen=new Set()
+  const bounds=[west,south,east,north],tiles=[],vectors=[],seen=new Set(),leads=new Map()
   for(let x=Math.floor(col(west,n));x<=Math.min(n-1,Math.floor(col(east,n)));x++)
     for(let y=Math.floor(row(north,n));y<=Math.floor(row(south,n));y++)
       tiles.push([x,y,root+x+'/'+y+'.pbf'])
@@ -101,8 +125,8 @@ async function extract([west,south,east,north],survey){
   // Sequential, at most 12 MB decompressed, never requested on pan or zoom.
   // A single missing tile invalidates the whole lookup. No partial success.
   const signal=AbortSignal.timeout(survey?3600:6800)
-  for(const [x,y,path] of tiles)decode(await readTile(path,signal,survey),x,y,bounds,vectors,seen,n,survey)
-  return {vectors,tiles:tiles.map(t=>t[2]),lookup:'openfreemap',source:'https://openfreemap.org/',
+  for(const [x,y,path] of tiles)decode(await readTile(path,signal,survey),x,y,bounds,vectors,seen,n,survey,leads)
+  return {vectors,...(leads.size?{publicFeatures:[...leads.values()]}:{}),tiles:tiles.map(t=>t[2]),lookup:'openfreemap',source:'https://openfreemap.org/',
     license:'OpenFreeMap · © OpenMapTiles (CC BY 4.0) · © OpenStreetMap contributors (ODbL 1.0). Natural Earth places · public domain.',
     sparse:vectors.filter(v=>v.geometry!=='street label').length<9}
 }

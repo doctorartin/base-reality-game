@@ -1,5 +1,7 @@
 // One validator in the Builder Kit, at upload and at publication.
 // tools/creator/portable.mjs inlines only reviewed, pure game data and checks.
+import {artworks,originalPlacement} from './public-art.js'
+import {fixtureKind,fixtureKinds} from './fixtures.js'
 import {lineReach} from '../play/line-range.js'
 import {buildingOptions} from './construction.js'
 import {windowRow} from './window-rows.js'
@@ -149,6 +151,15 @@ const gap=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
 // need the same real outline in the walking proof and in the game.
 export function touches(a,x,z,e=0){
   if(a.broken||Math.abs(a.x-x)>=a.w/2+e||Math.abs(a.z-z)>=a.d/2+e)return false
+  if(a.contactPads){
+    const p=a.contactPads,q=x-p.x,k=z-p.z,u=q*p.c-k*p.s,v=q*p.s+k*p.c
+    for(const b of p.pads){
+      const dx=Math.abs(u-b.x),dz=Math.abs(v-b.z)
+      if(dx>b.w+e||dz>b.d+e)continue
+      if(b.round?dx*dx+dz*dz<=(b.w+e)**2:Math.max(0,dx-b.w)**2+Math.max(0,dz-b.d)**2<=e*e)return true
+    }
+    return false
+  }
   if(!a.ring)return true
   let inside=false
   for(let j=0;j<= (a.holes?.length||0);j++){
@@ -462,6 +473,8 @@ export const livingAssets={
 // Prior versions keep their exact prop identities, costs and verbs. The
 // active kinds below bind to propPlay, including contextual availability.
 export const cityProps={
+  'br/produce@1':[2.18,.98,1.29,900,96,'Pick fruit'],
+  'br/signal@1':[.32,.32,5.83,440,38,'Swing','Slam'],
   'br/shelter@1':[4.24,1.12,3.38,1450,95,'Sit'],
   'br/umbrella@1':[.54,.54,2.77,248,20,'Fold umbrella'],
   'br/fence@1':[2.6,.18,1.08,390,32,'Clean','Tag'],
@@ -474,7 +487,7 @@ export const cityProps={
   'br/glass@1':[1.56,.09,2.18,54,4,'Polish','Break glass']
 }
 export const districts={...streetAssets,...livingAssets}
-export const installed={...districts,...cityProps}
+export const installed={...districts,...cityProps,...artworks}
 // Whole blocks have more individually addressed fronts and short street
 // segments. Retain the same total mesh, actor, memory and triangle limits.
 export const blockBudget=Object.freeze({...streetLimits.area,frontages:64,segments:64})
@@ -485,7 +498,7 @@ export function capabilities(format){
     size:[width,depth,height],triangles,parts,mode:primary?'native':'scenery',primary:primary||null,alternate:alternate||null,
     clearance:primary==='Swing'?'Keep a 1 m circle clear for a full turn.':id==='br/umbrella@1'?'Leave 1.24 m of clear canopy space around the pole.':
       id==='br/shelter@1'?'Align +Z to the pavement. Leave a clear approach to the bench and room for the overhanging canopy.':id==='br/bench@2'?'Keep the front (+Z before rotation) clear for sitting.':null,
-    condition:alternate==='Slam'?'Alternate only with an eligible bystander nearby.':id==='br/walker@1'?'Native context and player state determine actions.':id==='br/directory@1'?'Requires door:[building ID, entrance index]. Places a local marker or walking line to the doorway. Use again to cancel.':null
+    condition:own(artworks,id)?'Site-specific public art. Only at the exact placement in references.json. Never place elsewhere.':alternate==='Slam'?'Alternate only with an eligible bystander nearby.':id==='br/walker@1'?'Native context and player state determine actions.':id==='br/directory@1'?'Requires door:[building ID, entrance index]. Places a local marker or walking line to the doorway. Use again to cancel.':null
   }]))
 }
 export function streetBox(o){
@@ -1010,6 +1023,19 @@ function actionSpace(site,o,a,box,active){
       check(clear(x,z,.13)&&(!site.outline||edgeDistance(site.outline,x,z)>.13),o.id+' needs space in front of the shelter.')
     }
   }
+  if(o.mesh==='br/produce@1'){
+    const x=o.x+Math.sin(angle)*1.08,z=o.z+Math.cos(angle)*1.08
+    check(clear(x,z,.42),o.id+' needs a clear counter front to pick fruit.')
+    active.push({id:o.id+' counter front',x,z,door:true,probe:true})
+  }
+  if(o.mesh==='br/signal@1'){
+    // The regional mast can extend to the player's right (+X locally).
+    for(let k=.2;k<=2;k+=.2){
+      const x=o.x+k*Math.cos(angle),z=o.z-k*Math.sin(angle)
+      check(x>=l+.3&&x<=r-.3&&z>=t+.3&&z<=d-.3&&fits(site,[[x,z]],.3)&&!box.some(q=>q!==a&&q.h>4.26&&touches(q,x,z,.31)),
+        o.id+' needs clear overhead space for the signal arm inside the selection.')
+    }
+  }
   if(o.mesh==='br/bench@2'||o.mesh==='br/shelter@1'){
     const reach=o.mesh==='br/shelter@1'?1.21:.89
     const x=o.x+Math.sin(angle)*reach,z=o.z+Math.cos(angle)*reach
@@ -1387,7 +1413,7 @@ function inspect(pkg,site,allowRepair,trial,inspectEdge){
     const n='objects['+i+']'
     const native=pkg.street&&typeof o?.mesh==='string'&&own(catalog,o.mesh)&&catalog[o.mesh]
     const walker=o?.mesh==='br/walker@1'
-    spec(o,['id','mesh','x','z','turn'],native?(walker?['to','outfit']:o.mesh==='br/directory@1'?['door']:native[5]&&o.mesh!=='br/car@1'&&!own(cityProps,o.mesh)?['next']:[]):['primary','alternate','color','scale'],n)
+    spec(o,['id','mesh','x','z','turn'],native?(walker?['to','outfit']:o.mesh==='br/directory@1'?['door']:native[5]&&o.mesh!=='br/car@1'&&!own(cityProps,o.mesh)?['next']:[]):['primary','alternate','color','scale',...(v3?['fixture']:[])],n)
     check(validId(o.id)&&!byId.has(o.id),n+' needs a unique lowercase ID.')
     const id=o.id,scale=o.scale??1
     check(!modern||o.mesh!=='keeper',id+' uses an old display figure. Use br/walker@1 for a person in a street.')
@@ -1397,6 +1423,12 @@ function inspect(pkg,site,allowRepair,trial,inspectEdge){
     if(own(o,'color'))check(typeof o.color==='string'&&colors.test(o.color),id+'.color must be #rrggbb.')
     const [width,depth,height,cost,pieces=1]=native||meshes.get(o.mesh)||prefabs[o.mesh]
     let w=width*scale,d=depth*scale,h=height*scale
+    if(own(o,'fixture')){
+      check(!native&&meshes.has(o.mesh)&&fixtureKinds.includes(o.fixture)&&fixtureKind(o,w,d,h)===o.fixture,
+        id+' needs a valid fixture type and footprint. Preserve fixed masonry, buildings, heavy objects and monuments.')
+      check(o.fixture!=='produce'||!o.primary,id+' uses the shared produce action. Remove custom actions.')
+    }
+    if(own(artworks,o.mesh))check(v3&&originalPlacement(site,o),id+' needs the exact public art placement for this site. See references.json.')
     if(native)({w,d}=streetBox(o))
     else if(modern){
       const c=Math.abs(Math.cos(o.turn*Math.PI/180)),s=Math.abs(Math.sin(o.turn*Math.PI/180))
@@ -1450,7 +1482,8 @@ function inspect(pkg,site,allowRepair,trial,inspectEdge){
       }
       if(walker)actors+=cost
       else if(o.mesh==='br/car@1')vehicles+=cost
-      else furniture+=cost
+      // Fixed public art shares the architecture cap with custom sculptures.
+      else if(!own(artworks,o.mesh))furniture+=cost
     }
     triangles+=cost;parts+=pieces;box.push(a);byId.set(id,o)
   }

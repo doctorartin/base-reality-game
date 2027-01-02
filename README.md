@@ -1,10 +1,10 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V69 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V70 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V69 · Choose where to expand
+## Production V70 · Explore a place in detail
 
 Mint marks public coverage. Zoom in to see its edges. A yellow outline marks your selection. A dashed **Preview** outline marks a private draft. In connected areas you can drive across the outline and review the draft from either side.
 
@@ -28,7 +28,7 @@ Choose **Your drafts** to find a saved area in this browser, switch versions or 
 
 Open [Build](https://playbasereality.com/?create=area) from the minimap or the Play / Build switch. Pick an area, download its kit and give the ZIP to an assistant. Already have a finished `.br.json`? Upload it directly. The map shows where it belongs. Confirm the location to play privately.
 
-**Resume build** takes you to the last saved area in this browser. In a private preview, tap the minimap, pick an open spot and choose **Spawn here**. **Leave preview** returns to the shared map. Your draft stays private until you choose to publish. [Build your first area](CONTRIBUTING.md#add-a-place).
+The button under the minimap follows the saved build in this browser. In a private preview, tap the minimap, pick an open spot and choose **Spawn here**. **Leave preview** returns to the shared map. Your draft stays private until you choose to publish. [Build your first area](CONTRIBUTING.md#add-a-place).
 
 ## Optional replay
 
@@ -113,6 +113,18 @@ Open **ⓘ** beside the place name for **How building works**, feedback and priv
 A draft stays private until you choose to publish. After exploring, **Review & publish** lets you check the rights and choose **Publish anonymously** or **Sign in to get credit**. Anonymous edits require the same browser and its saved key. See the [builder guide](CONTRIBUTING.md) for recovery, older releases and publication.
 
 The installed game resolves named materials, native building plans, residents, vehicles and actions. New street kits support formed panels, mapped building contours, linked terraces and native interactive furnishings. A kit includes reviewed read-only source and verified offline client bytes from the same release. The building assistant can use `python3 preflight.py`, `node finish.mjs` and `python3 view-draft.py --navigation` in the extracted ZIP with Playwright, Chromium and WebGL 2. Compare the rendered result to permitted sources and check movement and actions. Report missing evidence separately. The creator does not need these tools on their phone.
+
+## Local detail and movement
+
+The button beneath the minimap follows play. **Build here** opens the unbuilt area where you stand or the eligible entrance you face. Open and strike remain separate door actions. If another build is in progress, tap its smaller indicator to open that build.
+
+**Resume build** opens a saved kit before work starts. A signed start changes the button to **Building**. Only an AI report can add a percentage. An old report loses its spinner and time estimate. **Preview ready** opens the checked private file in the issuing browser. Publishing always requires review.
+
+At Möllevångstorget in Malmö, look for the figures carrying the stone in Axel Ebbe’s [Arbetets ära](https://malmo.se/Uppleva-och-gora/Arkitektur-och-kulturarv/Malmos-historia/Platser-och-byggnader/Malmos-torg/Mollevangstorget.html). The game model uses approximate dimensions. Walk between the stalls, pick fruit to recover health and try the parasols. Loose furniture, trees, signals and lamp posts can give way to a moving vehicle. Buildings and heavy stonework remain solid.
+
+In buildings with room for a stair and lift core, try the floor selector, stairs and roof. Approach low ledges, fences and raised openings from a clear landing. A wall, low ceiling, narrow gap or blocked landing still stops the move. Existing authored rooms keep their layouts.
+
+New kits include [a local research and review guide](CONTRIBUTING.md#local-research-and-review). The kit can supply public map leads and shared regional details. Coverage varies by place. Check the result on foot and from the road before choosing to publish.
 
 ## Street play · Push 8B
 

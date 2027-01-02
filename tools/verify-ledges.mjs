@@ -313,3 +313,23 @@ for(const top of [1.12,2.17,3.8]){
   assert.equal(p.level,top)
 }
 console.log('PASS lower, level and higher unguarded roof seams')
+
+// Oblique input can already put a shoulder against the guard when the
+// centre ray extends well past it. Exercise all four sides independently.
+for(const scale of [1/120,1/60,1/30,.08]){
+  const shape={...b,ring:[[-9,-8],[9,-8],[9,8],[-9,8]],holes:[],plant:[]}
+  const home={...room,b:shape,live:{step:(x,z)=>Math.abs(x)>8.625||Math.abs(z)>7.625?null:16}}
+  const ctx={...active,homes:{...homes(shape),inside:home},street:()=>null}
+  for(const [nx,nz] of [[0,1],[0,-1],[1,0],[-1,0]]){
+    for(const k of [0,-1,1]){
+      const p=actor((9-.378)*nx,(8-.378)*nz,16),speed=scale*3.9
+      const dx=(nx*.52-nz*k*.85)*speed,dz=(nz*.52+nx*k*.85)*speed
+      const lip=runningLedge(p,dx,dz,ctx)
+      assert(lip?.high?.perch,'reachable lip '+[nx,nz,k,scale])
+      travel(p,lip,scale)
+      assert(!runningLedge(p,dx,dz,{...ctx,high:lip.high}),'hold does not imply jump')
+      assert(runningLedge(p,-dx,-dz,{...ctx,high:lip.high})?.back)
+    }
+  }
+}
+console.log('PASS four roof edges, both oblique approaches and reversal at four time steps')

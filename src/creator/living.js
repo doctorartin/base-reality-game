@@ -1,5 +1,6 @@
 // The upload supplies dimensions and placements only. This module binds
 // them to the same drawing routines and actor factory used by Malmö.
+import {visibleTriangles} from './mesh-finishes.js'
 import {captureBalconies} from '../rooms/balconies.js'
 import * as T from 'three'
 import {entry} from '../entrances.js'
@@ -8,6 +9,7 @@ import {actor} from '../people.js'
 import {A} from '../malmo/materials.js'
 import {prepareHouses,paintHouse} from '../malmo/facades.js'
 import {elevation} from '../malmo/detail.js'
+import {busStop} from './street-details.js'
 import {stopFurniture} from '../malmo/hallplats.js'
 import {streetDoor} from '../malmo/addresses.js'
 import {landing} from '../malmo/roofs.js'
@@ -46,7 +48,7 @@ export function* frontageSteps(b,site,pkg,group,world){
   prepareHouses({houses},mats)
   for(const {fascia:f} of homes)if(f)mats.letter(f.text,f.back,f.ink,f.width/f.size,'bold',39)
   if(pkg.objects?.some(o=>o.mesh==='br/shelter@1'))
-    stopFurniture(new Batch(mats),{x:0,z:0,a:0,L:3.8,name:'BUS',letter:'B'})
+    stopFurniture(new Batch(mats),busStop(site))
   mats.letters.lock()
   const doors=[],here=(x,z)=>local(site.game,[x,z])
   const scene={group,mats,here,world}
@@ -132,11 +134,13 @@ export function installWalkers(asset,outside,defer=false){
 }
 // Indexed architectural detail. Expand one bounded triangle list into
 // the game's existing material batch. No URI, shader or model loader.
+const faces=new WeakMap()
 export function drawMesh(batch,m,o){
   const angle=o.turn*PI/180,c=cos(angle),s=sin(angle),k=o.scale||1
   const buf=batch.buffer(-1)
   const points=m.vertices.map(([x,y,z,u,v])=>[o.x+(x*c+z*s)*k,y*k,o.z+(-x*s+z*c)*k,u,v])
-  for(const [i,j,l,finish,tint] of m.faces){
+  if(!faces.has(m))faces.set(m,visibleTriangles(m))
+  for(const [i,j,l,finish,tint] of faces.get(m)){
     const material=A[finish],color=new T.Color(o.color||tint)
     const start=buf.p.length/3
     for(const n of [i,j,l]){

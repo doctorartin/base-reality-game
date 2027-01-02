@@ -151,10 +151,28 @@ export class Batch{
     const edge=(p,j)=>p.clone().addScaledVector(right,cos(j*tau/n)).addScaledVector(up,sin(j*tau/n)).toArray()
     for(let j=0;j<n;j++)this.face(edge(A,j),edge(A,j+1),edge(B,j+1),edge(B,j),color)
   }
+  // Record subranges without splitting a batch or copying vertex data.
+  // The impact solver only saves the original positions on first contact.
+  mark(){
+    const before=new Map()
+    for(const buf of this.bins.values())before.set(buf,buf.p.length)
+    return ()=>{
+      const parts=[]
+      for(const buf of this.bins.values()){
+        const start=before.get(buf)||0
+        if(buf.p.length===start)continue
+        const part={offset:start/3,length:buf.p.length-start}
+        ;(buf.contacts??=[]).push(part)
+        parts.push(part)
+      }
+      return parts
+    }
+  }
   finish(parent,name,cast=true,receive=true,limit=0){
     for(const [key,buf] of this.bins){
       if(!buf.idx.length)continue
       const m=buf.finish(this.materials[key])
+      if(buf.contacts)for(const q of buf.contacts)q.attr=m.geometry.attributes.position
       m.name=(this.materials.city||'Stockholm')+' · '+name
       m.castShadow=cast&&key==='ink'
       m.receiveShadow=receive&&key==='ink'

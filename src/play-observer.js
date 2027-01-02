@@ -16,7 +16,7 @@ const buttons={
   buildMode:'build',modeBuild:'build',modePlay:'map',builderCard:'profile',continueBuild:'build',buildList:'build',allDrafts:'build',
   chooseAnother:'upload',uploadRevision:'upload',uploadExisting:'upload',downloadAgain:'download',downloadSaved:'download',needHelp:'help',
   atlasPlus:'zoom',atlasMinus:'zoom',uploadBuild:'upload',uploadFinished:'upload',publishBuild:'publish',reserveCity:'reserve',releaseCity:'release',
-  creatorBack:'close',closeSheet:'close',closeBuildPanel:'close',cityDownload:'download',kitButton:'download',cityKit:'download',cityBlock:'block',cityDistrict:'district',trueInterior:'build',edgeBuild:'build',
+  creatorBack:'close',closeSheet:'close',closeBuildPanel:'close',cityDownload:'download',kitButton:'download',cityKit:'download',cityBlock:'block',cityDistrict:'district',buildProgress:'build',edgeBuild:'build',
   closer:'zoom',further:'zoom',touchMode:'controls',keyboardMode:'controls',soloView:'controls',dualView:'controls'
 }
 const norm=(a,b)=>Math.max(0,Math.min(1000,Math.round(a*1000/b)))

@@ -57,7 +57,16 @@ export function blooms(b,x,z,a,w=1.34,y=0,flowers=0xa8588e,c=0x44494a){
   }
 }
 
-function umbrella(b,x,z,y,r,c,near){
+function umbrella(b,x,z,y,r,c,near,folded){
+  if(folded){
+    b.post(x,y,z,2.834,.044,iron,7)
+    for(let i=0;i<16;i++){
+      const point=k=>[x+cos(k*PI/8)*(k%2?.168:.257),y+1.273,z+sin(k*PI/8)*(k%2?.168:.257)]
+      b.face(point(i),[x,y+2.817,z],point(i+1),null,tint(c,i%2?.87:1.047))
+    }
+    b.post(x,y+1.664,z,.079,.191,iron,9,.185)
+    return
+  }
   b.post(x,y,z,2.77,.043,iron,6)
   const corners=quad(x,z,r*1.61,r*1.54,.035)
   const make=(i,y0,k=1)=>{
@@ -78,8 +87,13 @@ function umbrella(b,x,z,y,r,c,near){
   b.post(x,y+2.794,z,.097,.043,black,5)
 }
 
-export function table(b,x,z,a,shade,near,cushion=0x923c39,y=.018){
-  if(shade)umbrella(b,x,z,y,1.99,shade,near)
+export function table(b,x,z,a,shade,near,cushion=0x923c39,y=.018,side=null,folded=false){
+  if(!side)tabletop(b,x,z,a,shade,near,y,folded)
+  if(side===0)return
+  for(const s of side?[side]:[-1,1])chair(b,x,z,a,cushion,near,y,s)
+}
+function tabletop(b,x,z,a,shade,near,y,folded){
+  if(shade)umbrella(b,x,z,y,1.99,shade,near,folded)
   b.post(x,y,z,.734,.082,iron,6)
   b.post(x,y+.723,z,.068,.547,wood,12)
   if(near){
@@ -88,20 +102,20 @@ export function table(b,x,z,a,shade,near,cushion=0x923c39,y=.018){
     b.post(x-.29,y+.791,z-.042,.177,.054,0x65907a,5,.042)
     b.flat(x+.132,y+.793,z-.275,.153,.252,a,0xebdbc8)
   }
-  for(const s of [-1,1]){
+}
+function chair(b,x,z,a,cushion,near,y,s){
     const place=(u,v)=>from(x,z,a,s*u,v)
     const [u,v]=place(.846,0)
     b.box(u,y+.442,v,.513,.088,.504,cushion,a)
     const [m,n]=place(1.11,0)
     b.box(m,y+.727,n,.061,.266,.491,wood,a)
-    if(!near)continue
+    if(!near)return
     for(const k of [-.22,.22]){
       const [U,V]=place(1.065,k),[l,r]=place(.661,k)
       b.link([U,y,V],[U,y+.906,V],.025,black,4)
       b.link([l,y,r],[l,y+.42,r],.024,black,4)
     }
     b.box(m,y+.846,n,.064,.043,.517,iron,a)
-  }
 }
 
 // The telephone kiosk at the north-east of Lilla Torg. The painted skirt,
@@ -176,34 +190,47 @@ export function fixture(data,nav,q,x,z,a,w,d,h){
   const pads=data.detailPads??=[]
   pads.push({x,z,a,pad:[w*1.52,d*1.89,.291,1],house:q})
 }
+// Surveyed objects share both streamed levels and the district's
+// breakaway system. The template owns every physical part of its mesh.
+export function streetFixture(data,nav,p,parts=[[0,0,p.w,p.d,p.h]]){
+  ;(data.streetProps??=[]).push(p)
+  for(const [u,v,w,d,h,base=0] of parts){
+    const block=nav.block(...from(p.x,p.z,p.a,u,v),w,d,p.a,h)
+    block.low=base
+    block.prop=p
+    if(p.owner)block.house=p.owner
+  }
+  return p
+}
 export function tables(data,nav,claim,q,name,arrange){
-  const {id}=q,assets=[]
-  const block=(...args)=>fixture(data,nav,...args)
+  const add=(kind,x,z,a,w,d,h,paintItem,more={})=>
+    streetFixture(data,nav,{kind,x,z,a,w,d,h,owner:q,far:true,paintItem,...more})
   function terrace(k,locations,flower,shade,menu,cushion=0x5d805f,v=1.231){
     const f=elevation(null,q.ring[(k+1)%q.ring.length],q.ring[k])
     const yaw=f.angle
     for(const [j,l] of locations.entries()){
-      const [x,z]=f.pt(l,v)
-      block(q,x,z,yaw,2.214,.942,1.022)
-      assets.push((b,near)=>table(b,x,z,yaw,j%2?shade:0,near,cushion))
+      const [x,z]=f.pt(l,v),canopy=j%2?shade:0
+      add('table',x,z,yaw,1.014,1.014,.84,(b,p,near)=>
+        table(b,x,z,yaw,canopy,near,cushion,.018,0,p.folded),{canopy})
+      for(const side of [-1,1]){
+        add('chair',...from(x,z,yaw,.846*side),yaw,.561,.5,.92,(b,p,near)=>
+          table(b,x,z,yaw,0,near,cushion,.018,side))
+      }
     }
     for(const [j,l] of flower.entries()){
       const [x,z]=f.pt(l,v+.391)
-      block(q,x,z,yaw,.63,1.53,.825)
-      assets.push((b,near)=>{
-        if(near)blooms(b,x,z,yaw+PI*.5,1.465,.004,tubs[(j+id)%4],0x885540)
+      add('flowerbox',x,z,yaw,.63,1.53,.825,(b,p,near)=>{
+        if(near)blooms(b,x,z,yaw+PI*.5,1.465,.004,tubs[(j+q.id)%4],0x885540)
         else b.box(x,.365,z,.671,.73,1.453,0x797047,yaw)
       })
     }
     if(menu){
       const [l,text]=menu,[x,z]=f.pt(l,v*1.315)
-      block(q,x,z,yaw,.856,.71,1.12)
-      assets.push((b,near)=>{if(near)chalk(b,x,z,yaw+.33,text)})
+      add('chalkboard',x,z,yaw+.33,.769,.48,1.17,(b,p,near)=>{
+        if(near)chalk(b,x,z,p.a,text)
+        else b.box(x,.651,z,.704,.927,.136,wood,p.a)
+      },{prepare:mats=>mats.letter?.(text,'#263936','#fff6cf',.589/.117)})
     }
   }
-
   arrange(terrace)
-  if(!assets.length)return
-  const host={name,x:q.x,z:q.z,l:q.l,r:q.r,t:q.t,d:q.d,get covered(){return q.covered}}
-  claim(host,(b,_,near)=>{for(const render of assets)render(b,near)},134,43)
 }

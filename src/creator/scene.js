@@ -5,6 +5,11 @@ import {action,choice} from '../interaction.js'
 import {finishStreet,nearbySolids} from './streetscape.js'
 import {renderStreet} from './street-scene.js'
 import {checkPackage,prefabs,edgeDistance,strip,installed,touches,currentFormat,districtFormat} from './contract.js'
+import {treeProfile,crown} from './canopy.js'
+import {baseBox,fixtureKind} from './fixtures.js'
+import {customTarget} from './furniture.js'
+import {propContact,removable} from './displacement.js'
+import {emitBox,visibleParts} from './mesh-finishes.js'
 import {drawMesh,detailBatch} from './living.js'
 import {cityMaterials} from './street-surfaces.js'
 import {partsFor,rigs,clips,pose} from './library.js'
@@ -30,6 +35,13 @@ class Batch{
     if(object)matrix.premultiply(object)
     normal.getNormalMatrix(matrix)
     color.set(p.color)
+    if(p.faces)return emitBox(p,(v,axis,side)=>{
+      vec.fromArray(v).applyMatrix4(matrix)
+      this.pos.push(vec.x,vec.y,vec.z)
+      vec.set(0,0,0).setComponent(axis,side).applyNormalMatrix(normal)
+      this.norm.push(vec.x,vec.y,vec.z)
+      this.color.push(color.r,color.g,color.b)
+    })
     for(let i=0;i<v.count;i++){
       vec.fromBufferAttribute(v,i).applyMatrix4(matrix)
       this.pos.push(vec.x,vec.y,vec.z)
@@ -176,16 +188,47 @@ export function* attachSteps(site,pkg,scene,place,sky,surround,preview){
   const mats=street?.mats||(pkg.meshes.some(m=>m.vertices)?cityMaterials(site,pkg,sky):null)
   const detail=mats?detailBatch(mats):null
   const surface=()=>new T.MeshStandardMaterial({vertexColors:true,roughness:.81})
+  const shapes=[],indexed=[],finishes=new Map()
+  function detailSpan(list,buffer,start,a,o,kind,box){
+    const part={offset:start/3,length:buffer.length-start}
+    list.push(part)
+    return bind(a,part,kind,o,box)
+  }
+  function bind(a,part,kind,o,box){
+    const body=removable(a,{kind,parts:[part],angle})
+    if(['produce','rail','tree'].includes(kind))street.props.push(customTarget(site,group,blocks,world,a,kind,o,box,part))
+    return body
+  }
+  function addCanopy(profile,o,body){
+    if(!profile)return
+    const parts=crown(detail,o,profile)
+    indexed.push(...parts);body.parts.push(...parts)
+  }
   for(const o of pkg.objects){
     if(street&&Object.hasOwn(installed,o.mesh))continue
-    const a=footprint(o,defs,modern)
-    blocks.push(a)
     const def=defs.get(o.mesh)
-    if(def?.vertices&&!o.primary){drawMesh(detail,def,o);continue}
-    const parts=def?.vertices?[]:def?.parts||partsFor(o.mesh,o.color)
+    const raw=footprint(street?{...o,turn:0}:o,defs,modern)
+    const kind=street?fixtureKind(o,raw.w,raw.d,raw.h):'fixed'
+    const box=street?baseBox(o,def,raw.w,raw.d,raw.h,kind):null
+    const profile=kind==='tree'&&detail?.materials.leaf?treeProfile(def,o,raw.h):null
+    const a=box?.shape||raw
+    blocks.push(a)
+    if(def?.vertices&&!o.primary){
+      const data=detail.buffer(-1).p,start=data.length
+      drawMesh(detail,profile?.stem||def,o)
+      if(kind!=='fixed')addCanopy(profile,o,detailSpan(indexed,data,start,a,o,kind,box))
+      continue
+    }
+    let parts=def?.vertices?[]:profile?.stem.parts||def?.parts||partsFor(o.mesh,o.color)
+    if(def?.parts){
+      if(!finishes.has(parts))finishes.set(parts,visibleParts(parts))
+      parts=finishes.get(parts)
+    }
     const transforms=m.compose(vec.set(o.x,0,o.z),quat.setFromEuler(spin.set(0,o.turn*Math.PI/180,0)),dim.setScalar(o.scale||1))
     if(!o.primary){
+      const start=batch.pos.length
       for(const p of parts)batch.add(p,transforms)
+      if(kind!=='fixed')addCanopy(profile,o,detailSpan(shapes,batch.pos,start,a,o,kind,box))
       continue
     }
     const root=new T.Group(),mat=def?.vertices?mats.ink.clone():surface(),layers=new Map(),bones={}
@@ -215,12 +258,17 @@ export function* attachSteps(site,pkg,scene,place,sky,surround,preview){
     const [x,z]=world(o.x,o.z)
     const target={a,root,mat,bones,x,z,y:Math.min(a.h*.81,1.31),o,active:0,mark:0,light:false}
     target.menu=choice(target,action('make',o.primary.label),o.alternate?action('change',o.alternate.label):null)
+    if(kind!=='fixed')removable(a,{kind,root,owner:target,angle,x:o.x,z:o.z})
     actors.push(target)
   }
   yield
-  batch.finish(group,surface())
+  const shared=batch.finish(group,surface())
+  for(const q of shapes)q.attr=shared.geometry.attributes.position
   yield
+  const first=group.children.length
+  const modes=detail?[...detail.bins].filter(([,v])=>v.idx.length).map(([key])=>key):[]
   detail?.finish(group,'Local detail')
+  for(const q of indexed)q.attr=group.children[first+modes.indexOf(q.key||'ink')].geometry.attributes.position
   yield
   if(!street)groundShadows(group,blocks,site)
   const pulse=new T.Mesh(new T.RingGeometry(.8,1,32),new T.MeshBasicMaterial({color:0xffe299,transparent:true,side:T.DoubleSide,depthWrite:false}))
@@ -235,13 +283,14 @@ export function* attachSteps(site,pkg,scene,place,sky,surround,preview){
   }
   // Only the active room can replace its own shell collider. Preserve
   // every other building, prop, water obstacle and playable boundary.
-  function roomClear(x,z,houseIndex=null,r=.315){
+  function roomClear(x,z,houseIndex=null,r=.315,_impact=null,y,top){
     const [u,v]=here(x,z)
     if(!inBounds(u,v,-.45))return null
     if(site.kind==='infill'||site.entry)return blocks.some(a=>touches(a,u,v,.315))?false:null
     if(v>-.3&&site.joins.length&&v<=.42&&opening(u,v))return true
     if(v>0&&site.joins.length)return null
-    return inBounds(u,v,.3)&&!nearbySolids(grid,u,v,Math.max(.315,r)).some(a=>a.houseIndex!==houseIndex&&touches(a,u,v,Math.max(.315,r)))
+    return inBounds(u,v,.3)&&!nearbySolids(grid,u,v,Math.max(.315,r)).some(a=>
+      a.houseIndex!==houseIndex&&!(y!=null&&(a.h<y+.12||a.base>top))&&touches(a,u,v,Math.max(.315,r)))
   }
   const clear=(x,z)=>roomClear(x,z)
   function focus(p,camera,yaw,aim){
@@ -327,7 +376,7 @@ export function* attachSteps(site,pkg,scene,place,sky,surround,preview){
       const [u,v]=here(x,z)
       return site.outline?edgeDistance(site.outline,u,v):Math.min(u-l,r-u,v-t,b-v)
     },
-    carBlocked(x,z,c,s){
+    carBlocked(x,z,c,s,impact){
       // The native ride substeps. Sweep body corners and the wheel line
       // against local solids, never against decorative context.
       const [u,v]=here(x,z)
@@ -340,7 +389,7 @@ export function* attachSteps(site,pkg,scene,place,sky,surround,preview){
       for(const a of blocks){
         if(a.broken||Math.abs(a.x-u)>a.w*.5+2.7||Math.abs(a.z-v)>a.d*.5+2.7)continue
         for(let k=-2;k<=2;k++)for(let j=-1;j<=1;j++)
-          if(touches(a,u+k*.91*c+j*.56*s,v-k*.91*s+j*.56*c,.45))return true
+          if(touches(a,u+k*.91*c+j*.56*s,v-k*.91*s+j*.56*c,.45)&&!propContact(a,impact))return true
       }
       return false
     },

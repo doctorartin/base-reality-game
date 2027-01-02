@@ -2,6 +2,7 @@ import {action,choice} from '../interaction.js'
 import {sound} from '../soundscape.js'
 import {EQUIPMENT,GOODS,PROPS,SHOPS} from './catalog.js'
 import {fits} from '../rooms/level-plan.js'
+import {locality,shopTitle} from '../creator/locality.js'
 import {fitCounter} from './counter-plan.js'
 import {armorer} from './armorer.js'
 import {storefront} from './shop-art.js'
@@ -65,7 +66,7 @@ export function stores(ctx){
     }
     const names=asset.play.shops.map(row=>{
       const [x,z]=asset.world(row.x,row.z),[u,v]=asset.world(row.door.x,row.door.z)
-      return {...row,x,z,place:asset.place.id,door:{x:u,z:v}}
+      return {...row,x,z,title:asset.site?shopTitle(locality(asset.site),row.kind):'',place:asset.place.id,door:{x:u,z:v}}
     })
     local.set(asset,names)
     return ()=>{for(const drop of remove)drop();local.delete(asset)}
@@ -83,6 +84,7 @@ export function stores(ctx){
     if(!plan)return
     b.counter=plan
     plan.door=door
+    plan.title=site.title??SHOPS[site.kind].label
     plan.shopKey=site.place?site.place+":"+site.id:site.id
     for(const item of plan.items)item.menu=choice(item,action('purchase',tag(item.id,GOODS[item.id].price)))
   }

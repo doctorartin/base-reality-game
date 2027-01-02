@@ -4,7 +4,8 @@ import {low,cut,inside,fountain} from './streets.js'
 import {foliage} from '../street.js'
 import {subway,mist} from './plattan.js'
 import {S} from './places.js'
-import {parasol,cafe,flag} from './streetscape.js'
+import {removable} from '../creator/displacement.js'
+import {localProp,parasol,cafe,flag} from './streetscape.js'
 const {abs,sin,cos,PI,max,min,sqrt,round,atan2,ceil,hypot,floor}=Math
 const black=0x263336,brown=0x865637,stone=0xbcb9ae,white=0xf6f7ee,steel=0xa7a6a0,blue='#124a8f',slate=0x454947
 function canopy(mats){
@@ -73,6 +74,7 @@ function light(b,x,z,ang,go=false){
   b.panel(m,1.008,n,.109,.114,ang,0x1d669c)
 }
 function bench(b,x,z,a,objects,y=0){
+  const mark=b.mark()
   for(const s of [-1,1]){
     const [u,v]=from(x,z,a,s*.736)
     b.box(u,y+.208,v,.105,.421,.6,black,a)
@@ -86,7 +88,9 @@ function bench(b,x,z,a,objects,y=0){
     if(j<4)b.box(w,y+.563+j*.115,t,2.035,.102,.049,brown,a)
   }
   const vertical=abs(sin(a))>.8
-  objects.push({x:x+S,z:z+S,w:vertical?.616:2.06,d:vertical?2.06:.616,h:y+.94,seat:a,floor:y,stock:true})
+  const seat={x:x+S,z:z+S,w:vertical?.616:2.06,d:vertical?2.06:.616,h:y+.94,seat:a,floor:y,stock:true}
+  removable(seat,{x,z,kind:'bench',parts:mark()})
+  objects.push(seat)
 }
 function transitStop(b,nav,x,z,a,name,route='7   SL'){
   const at=(t,v)=>from(x,z,a,t,v)
@@ -114,10 +118,12 @@ function transitStop(b,nav,x,z,a,name,route='7   SL'){
   },110)
   nav.box(x,z,8.35,1.71,a,0,2.78)
   const [r,s]=at(5.5,.02)
+  const sign=localProp(b,nav,'sign',r,s)
   b.post(r,0,s,3.21,.062,steel,6)
   box(5.5,2.89,0,1.49,.79,.124,0xc33233)
   const [k,l]=at(5.5,.073)
   b.sign(k,2.69,l,1.42,.51,a,route,'#c23335','#fff','bold',44)
+  sign(.18,.18,3.35)
 }
 function streetName(b,x,z,name,a=0,w=4.25){
   b.post(x,0,z,3.46,.052,0x60696e,6)
@@ -152,11 +158,16 @@ function catenary(b,rails){
 }
 export function publicSpace(group,mats,nav,data){
   const b=new Batch(mats),objects=[]
-  const corner=(x,z,a)=>{light(b,x,z,a,x<0);nav.box(x,z,.176,.176,0,0,3.5)}
+  const corner=(x,z,a)=>{
+    const attach=localProp(b,nav,'signal',x,z)
+    light(b,x,z,a,x<0)
+    attach(.176,.176,3.56)
+  }
   for(const [x,z,a] of [[-130,-34,0],[-120,-24,PI],[-120,-34,-PI/2],[-130,-24,PI/2],[-48,-35,0],[-40,-22,PI],[-35,3.8,PI/2],[8,30,PI],[115.5,44,PI],[104,62,0],[267,120,0],[278,98,PI],[-429,67,0],[-382,66,PI/2],[-391,55,-PI/2]])corner(x,z,a)
   for(const [x,z,name,a,w] of [[-113,-16,'Sergels torg',0,3.65],[-132,-40,'Klarabergsgatan',0,4.48],[-123,30,'Drottninggatan',-PI/2],[-127,-92,'Drottninggatan',PI/2],[30,12,'Hamngatan',-.38,3.43],[24,-61,'Sveavägen',.01,3.69],[-32,-274,'Hötorget',0,3.11],[-404,41,'Vasagatan',PI/2,3.44],[237,329,'Kungsträdgården',0,4.4],[-109,451,'Drottninggatan',PI/2]]){
+    const attach=localProp(b,nav,'sign',x,z)
     streetName(b,x,z,name,a,w)
-    nav.box(x,z,.141,.141,0,0,3.4)
+    attach(.141,.141,3.4)
   }
   transitStop(b,nav,-181,-22.46,PI,'T-Centralen')
   transitStop(b,nav,-208,-36.18,0,'T-Centralen')
@@ -183,14 +194,16 @@ export function publicSpace(group,mats,nav,data){
   b.finish(group,'Spårväg City · overhead',false,true,195)
   // Large civic lamps and low fixtures alternate along the square.
   for(const [x,z] of [[-114,25],[-94,26],[-81,26],[-75,30],[-55.5,30],[-35,28],[-116,-16],[-95,-17.35],[-80,-17],[-64,-16],[-51,-12],[-40,-2],[-35,11],[38,6],[24,32],[17,-41],[-7,-41],[-23,-42],[-41,-37],[-79,-39],[-103,-37],[-123,60],[-123,101],[-123,152],[-112,196]]){
-    lamp(b,x,z,x>=-33?6.68:4.56)
-    nav.box(x,z,.25,.25,0,0,4.6)
+    const attach=localProp(b,nav,'lamp',x,z),height=x>=-33?6.68:4.56
+    lamp(b,x,z,height)
+    attach(.25,.25,height+.2)
   }
   // Security bollards with contrasting stainless-steel bands.
   for(const [x,z] of [[-118,3],[-122,3],[-128,3],[-117,24.5],[-121,24.5],[-128,24.5],[-125,-48],[-129,-48],[-121,-48],[-29,-49],[-35,-49],[-38,32],[-35,32],[-32,32]]){
+    const attach=localProp(b,nav,'bollard',x,z)
     b.post(x,.01,z,.859,.147,slate,8)
     b.post(x,.736,z,.088,.15,steel,8)
-    nav.box(x,z,.29,.29,0,0,.865)
+    attach(.29,.29,.865)
   }
   b.finish(group,'Promenade lighting',true,true,191)
   transitStop(b,nav,-233,1418,-.028+PI,'Slussen','SL')
@@ -200,8 +213,9 @@ export function publicSpace(group,mats,nav,data){
   }
   for(const [x,z] of [[-166,1442],[-188,1432],[-224,1441],[-219,1422],[-252,1424],[-213,1389],[-245,1354],[-262,1310],[-132,1419],[-111,1402],[-82,1376]]){
     if(!nav.clear(x,z,0,.68))continue
+    const attach=localProp(b,nav,'lamp',x,z)
     lamp(b,x,z,6.52)
-    nav.box(x,z,.281,.281,0,0,6.63)
+    attach(.281,.281,6.63)
   }
   streetName(b,-182,1441,'Katarinavägen',-.829,3.8)
   b.finish(group,'Slussplan · benches and shelters',true,true,157)
@@ -225,7 +239,7 @@ function landscape(group,mats,nav,data,objects){
       b.flat(x,.724,z,2.31,2.31,0,0x665b43)
       nav.box(x,z,2.61,2.61,0,0,.74)
     }
-    nav.box(x,z,.34,.34,0,-.04,3.1)
+    const attach=localProp(b,nav,'tree',x,z)
     b.post(x,-.025,z,h*.605,.047*sqrt(h),0x554539,5,.075,false)
     const R=h*(.385+.065*rand())
     const tint=rose?0xfff5f2:[0xeee7b6,0xc5ddc1,0xe9efca,0xe7d999,0xc5cbbb,0xc6de9c][floor(rand()*6)]
@@ -237,6 +251,7 @@ function landscape(group,mats,nav,data,objects){
       const a=k*tau/3+rand()*.32
       b.link([x,h*.264,z],[x+cos(a)*R*.54,h*.586,z+sin(a)*R*.54],.048,0x584736,4)
     }
+    attach(.34,.34,h*.605,0,-.04)
   }
   for(const [x,z] of [[-105,32],[-90,32],[-75,33],[-56.25,33],[-34,33],[-12,33],[16,34],[-116,-39],[-97,-40],[-78,-40],[-60,-40],[-43,-40],[-28,-55],[7,-55],[39,-15],[-420,36],[-415,81],[-417,94],[-17,-290],[-20,-316]])tree(x,z,6.15,1)
   for(let i=0;i<14;i++){
@@ -306,8 +321,9 @@ function landscape(group,mats,nav,data,objects){
     for(let j=0;j<14;j++){
       const [m,n]=p(s*20,-34+j*14.7)
       if(!nav.clear(m,n))continue
+      const attach=localProp(b,nav,'lamp',m,n)
       lamp(b,m,n,3.96,1)
-      nav.box(m,n,.23,.23)
+      attach(.23,.23,4.9)
     }
   }
   b.flat(273.02,.202,198.05,13.89,53.19,angle,0xace0de,M.water,[0,0,2.57,6.12])
@@ -377,8 +393,9 @@ function summer(b,objects,nav){
   }
   flag(b,-108,20.78,43.72,7.53,-.154,3.184)
   for(const x of [-77,-71.42,-65.93]){
+    const attach=localProp(b,nav,'table',x,35.86)
     cafe(b,x,35.86,0,0,0xd97559)
-    nav.box(x,35.86,2.42,1.15)
+    attach(2.42,1.15,2.32)
   }
   // Cycle stands. A U made of two uprights and a horizontal rail, spaced
   // to align with the rack-mounted rideable bikes.
@@ -386,9 +403,10 @@ function summer(b,objects,nav){
     for(let i=0;i<n;i++){
       const Z=z+i*.911
       if(!nav.clear(x,Z,0,.653))continue
+      const attach=localProp(b,nav,'rack',x,Z)
       for(const s of [-1,1])b.post(x+s*.43,0,Z,.871,.033,steel,4)
       b.box(x,.875,Z,.939,.067,.067,steel)
-      nav.box(x,Z,.937,.115,0,0,.884)
+      attach(.937,.115,.884)
     }
   }
 }

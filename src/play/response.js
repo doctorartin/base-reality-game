@@ -57,16 +57,17 @@ export function cityResponse(config){
     t.life=heavy?.17:.09
   }
   function pool(kind){
-    let u=reserves.find(q=>q.kind===kind&&!q.active)
+    const mark=config.markings?.()||'SE'
+    let u=reserves.find(q=>q.kind===kind&&q.mark===mark&&!q.active)
     if(u)return u
     if(foot(kind)){
       const p=actor(scene,kind==='soldier'?8+(serial%2):6+(serial%2),0,0,0)
       p.responseGuard=true;p.g.visible=false
       p.streetFloor=()=>p.level||0
-      uniform(p,kind==='soldier')
+      uniform(p,kind==='soldier',mark)
       u={kind,p,mesh:p.g}
     }else{
-      const model=responseVehicle(kind)
+      const model=responseVehicle(kind,mark)
       u={...model,kind,response:true,sections:[]}
       if(kind==='patrol')u.spec={mass:1.71}
       u.mesh.visible=false
@@ -93,6 +94,7 @@ export function cityResponse(config){
         }
       }
     }
+    u.mark=mark
     reserves.push(u)
     return u
   }

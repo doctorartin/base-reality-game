@@ -400,9 +400,42 @@ assert.deepEqual(creatorBuildings(play.load({site,pkg:first,place:{id:'early'}})
 for(const key of ['interior','pavilion']){
   const s=read('examples/'+key+'.site.json'),p=read('examples/'+key+'.json')
   const m=play.load({site:s,pkg:p,place:{id:key}})
-  assert.deepEqual(creatorBuildings(m),[])
-  if(s.entry)assert(play.roomKey(s.entry.slot))
-  else assert(m.street.doors[0].placeRoof())
+  const homes=creatorBuildings(m)
+  if(s.entry){
+    assert.equal(homes.length,0)
+    assert(play.roomKey(s.entry.slot))
+  }else{
+    const [west]=homes
+    assert(m.street.doors[0].placeRoof())
+    assert(west?.route&&west.plant.length===1)
+    const b=assignPortals(west,()=>false),plan=floorPlan(b)
+    assert.equal(b.doors.length,1)
+    assert(plan?.roof&&plan?.hatch&&plan?.lift)
+    const {walkIns}=await import('../../src/rooms/walk-in.js')
+    const [x,z]=m.world(-7.61,-4)
+    const person={x,z,level:6.5}
+    const rooms=walkIns(outside,person,()=>false),detach=rooms.attach(m)
+    rooms.update(.017,true,m)
+    assert(rooms.inside?.b.route)
+    let high
+    function cross(u){
+      const [x,z]=m.world(u,-4)
+      const y=high?high.tread(x,z,person.level,.29):rooms.step(x,z,person.level)
+      assert(Number.isFinite(y),'walk-in landing at '+u)
+      Object.assign(person,{x,z,level:y})
+      high=rooms.roofChange(high)
+      rooms.update(.016,!high,m)
+    }
+    for(let i=0;i<=191;i++)cross(-7.6+.05*i)
+    assert.equal(high.section(),'east')
+    assert(Math.abs(person.level-7.072)<.005)
+    for(let i=191;i>=0;i--)cross(-7.6+.05*i)
+    assert(!high&&rooms.inside?.plan?.lift&&rooms.inside.plan.roof)
+    assert(Math.abs(person.level-6.5)<.03)
+    detach()
+    assert.equal(rooms.active.size,0)
+    console.log('PASS linked two-floor common lobby, raised bed, ramp out and back, no artificial parapet')
+  }
 }
 console.log('PASS V1 scenery, unmodified V2 houses and door slots, original interior and linked roof routes')
 

@@ -1,3 +1,4 @@
+import {officerWord} from './play/markings.js'
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 
@@ -6,7 +7,7 @@ const webbing=0x151c24, rubber=0x101419, steel=0x76828b, gold=0xefd074, piping=0
 
 // Build all trim in the local space of its joint, then batch it with the cloth.
 // The badge and lettering use solid colour so they don't need a texture atlas.
-function sewing(far){
+function sewing(far,mark='SE'){
   const pieces=[]
   function part(geometry,colour){
     geometry.deleteAttribute('uv')
@@ -49,6 +50,11 @@ function sewing(far){
       for(const [a,b] of [[x,y],[x+w,y],[x+w,y+h],[x,y+h]])v.push(...map((a-14)*width/28,(b-4)*width/28))
       idx.push(k,k+1,k+2,k,k+2,k+3)
     }
+    if(mark!=='SE'){
+      officerWord(mark,ink,28)
+      if(idx.length)surface(thread,v,idx)
+      return
+    }
     ink(0,0,1.55,8);ink(1.55,6.6,3.8,1.4);ink(1.55,3.2,3.8,1.4);ink(3.8,4.6,1.55,2)
     ink(6.6,0,1.55,8);ink(8.15,6.6,2.4,1.4);ink(8.15,0,2.4,1.4);ink(10.55,0,1.55,8)
     ink(13.45,0,1.55,8);ink(15,0,3.2,1.45);ink(19.45,0,1.55,8)
@@ -57,6 +63,7 @@ function sewing(far){
     surface(thread,v,idx)
   }
   function crest(map,size){
+    if(mark!=='SE')return
     function patch(c,coords,depth){
       const v=[],idx=[]
       coords.forEach(([x,y],j)=>{
@@ -77,8 +84,8 @@ function sewing(far){
 }
 
 // The cut follows the tucked waist and the shoulder slope on each commuter rig.
-function uniform(skin,far,male){
-  const {box,cut,cord,surface,label,finish}=sewing(far)
+function uniform(skin,far,male,mark){
+  const {box,cut,cord,surface,label,finish}=sewing(far,mark)
   const waist=male?.178:.166, chest=male?.136:.146
   const rows=[[.044,.172,.12],[.079,.187,.128],[.102,.181,.126],[.138,waist,.119],
     [.19,waist+.004,.123],[.278,.189,chest],[.355,.197,.138],[.417,.209,.118],
@@ -160,8 +167,8 @@ function uniform(skin,far,male){
 
 // Båtmössa. The sides meet in a recessed fore-aft fold. A second band
 // sweeps down at the front, edged with continuous narrow gold piping.
-function sideCap(far){
-  const {surface,crest,finish}=sewing(far)
+function sideCap(far,mark){
+  const {surface,crest,finish}=sewing(far,mark)
   const n=far?16:40
   function strip(c,fn){
     const v=[],idx=[]
@@ -204,8 +211,8 @@ function retain(g,keep){
   g.setIndex(idx)
 }
 
-function sleeve(skin,s,far,male){
-  const {cut,box,crest,label,finish}=sewing(far)
+function sleeve(skin,s,far,male,mark){
+  const {cut,box,crest,label,finish}=sewing(far,mark)
   const fit=male?1:.92
   cut(skin,[[-.341,0,0],[-.324,.035*fit,.034],[-.304,.046*fit,.045],
     [-.265,.046*fit,.048],[-.215,.052*fit,.056],[-.17,.055*fit,.055]])
@@ -238,8 +245,8 @@ function forearm(skin,s,far,male,hand){
   return finish(hand)
 }
 
-export function dressOfficer(p,male=false){
-  p.g.name='Polis'
+export function dressOfficer(p,male=false,mark='SE'){
+  p.g.name=mark==='SE'?'Polis':'Officer'
   const material=p.distant.material
   const jacket=p.trunk.children.find(o=>o.isMesh).material
   const fabric=jacket.undercoat||jacket
@@ -268,9 +275,9 @@ export function dressOfficer(p,male=false){
     }
     joint.detail(false)
   }
-  tailor(p.trunk,far=>uniform(p.skin,far,male))
+  tailor(p.trunk,far=>uniform(p.skin,far,male,mark))
   for(const {s,arm,elbow,hip,knee,foot} of p.limbs){
-    tailor(arm,far=>sleeve(p.skin,s,far,male))
+    tailor(arm,far=>sleeve(p.skin,s,far,male,mark))
     tailor(elbow,(far,g)=>forearm(p.skin,s,far,male,g),p.limbs.find(l=>l.elbow===elbow))
     for(const joint of [hip,knee,foot])tailor(joint,(far,g)=>{
       const {color,position}=g.attributes
@@ -316,7 +323,7 @@ export function dressOfficer(p,male=false){
     }
     face.geometry.computeVertexNormals()
   }
-  const cap=new T.Mesh(sideCap(false),material),lowCap=sideCap(true),highCap=cap.geometry
+  const cap=new T.Mesh(sideCap(false,mark),material),lowCap=sideCap(true,mark),highCap=cap.geometry
   const headDetail=p.head.detail
   p.head.add(cap)
   cap.receiveShadow=true

@@ -337,8 +337,8 @@ def verify(s):
   assert q("HUD.balance.equipped==='pop'")
   teaching_thumb()
   capture('armed-look')
-  # This pickup faces a door. The Build true interior control is above
-  # the joystick, so press the actual cap and check its input surface.
+  # This pickup faces a door. Check the look cap with the build action
+  # now under the minimap and the door actions on the right.
   box=s.at('#lookStick').bounding_box()
   x,y=round(box['x']+box['width']/2),round(box['y']+box['height']/2)
   assert q("([x,y])=>document.elementFromPoint(x,y).id==='view'",[x,y])

@@ -5,7 +5,7 @@ import {elevation} from './detail.js'
 import {A} from './materials.js'
 const green=0x235245,white=0xe6e1d3,lime=0x91b948,black=0x263336,steel=0x909696
 const {round,min,max}=Math
-function post(b,f,u,name,letter,depth,short){
+function post(b,f,u,name,letter,depth,short,bus='BUSS'){
   f.box(u,1.601,.132,3.185,.146,black,depth)
   f.box(u,2.048,.324,1.224,.162,green,depth)
   f.box(u,2.889,.557,.783,.18,0xedc944,depth)
@@ -13,7 +13,7 @@ function post(b,f,u,name,letter,depth,short){
     const face=s===1?f:elevation(b,f.pt(f.w),f.pt(0))
     const x=s===1?u:f.w-u,v=s*depth+.098
     face.sign(x,2.742,.434,.412,letter||'Buss','#f5e382','#0f202a',v,'bold',27)
-    face.sign(x,2.579,.459,.157,'BUSS','#15574d','#fffcf0',v,'bold',19)
+    face.sign(x,2.579,.459,.157,bus,'#15574d','#fffcf0',v,'bold',19)
   }
   if(short){
     f.box(u,1.594,.486,.623,.181,white,depth)
@@ -35,7 +35,7 @@ function info(f,u,name){
 export function stopFurniture(b,p){
   const {x,z,a,L,name,letter}=p
   const f=elevation(b,from(x,z,a,-L*.5),from(x,z,a,L*.5))
-  if(L<1){post(b,f,L*.5,name,letter,0,true);return}
+  if(L<1){post(b,f,L*.5,name,letter,0,true,p.bus);return}
   const n=max(2,round(L/1.563)),g=L/n,c=L*.5
   const roof=2.498
   for(let i=0;i<=n;i++){
@@ -72,5 +72,5 @@ export function stopFurniture(b,p){
   f.box(c,2.548,sw,.335,.164,white,.862)
   f.sign(c,2.423,sw-.047,.273,name,'#faf7f1','#16362d',.959,'bold',26)
   info(f,.586,name)
-  post(b,f,L-.264,name,letter,.277,false)
+  post(b,f,L-.264,name,letter,.277,false,p.bus)
 }

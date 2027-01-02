@@ -1,4 +1,6 @@
 import * as T from 'three'
+import {labour} from '../malmo/labour.js'
+import {labourId} from './public-art.js'
 import {A} from '../malmo/materials.js'
 import {tree,leaves} from '../malmo/lund.js'
 import {perennial} from '../malmo/herbarium.js'
@@ -15,6 +17,9 @@ import {cladding} from './cladding.js'
 import {signage} from './directions.js'
 import {roofSet,deckHeight,touches as onSlab} from './contract.js'
 import {horizon} from './horizon.js'
+import {groundCover} from './ground-cover.js'
+import {locality} from './locality.js'
+import {removable,resetStruck} from './displacement.js'
 import {furniture,resetFurniture,livingTree} from './furniture.js'
 import {installed,cityProps,houseBox,streetBox,waterBox,continuation,laneFinish} from './contract.js'
 import {overlaps,local,mDist} from './site.js'
@@ -29,9 +34,9 @@ const rad=a=>a*PI/180
 // Clip the finish too, not just the centreline. A diagonal pavement must
 // never paint over an adjoining claim or the protected end of a street.
 import {clipContours} from './contours.js'
-function trimmed(batch,ring,limits,y,color,tile,scale,outline){
+function trimmed(batch,ring,limits,y,color,tile,scale,outline,detail=0){
   if(outline){
-    for(const shape of clipContours([ring],outline,false,true))batch.surface(shape,y,color,tile,scale)
+    for(const shape of clipContours([ring],outline,false,true))batch.surface(shape,y,color,tile,scale,scale,undefined,detail)
     return
   }
   for(let i=0;i<4;i++){
@@ -43,7 +48,7 @@ function trimmed(batch,ring,limits,y,color,tile,scale,outline){
       if(s*t<0)ring.push(p.map((v,l)=>v+s*(q[l]-v)/(s-t)))
     }
   }
-  if(ring.length>=3)batch.surface([ring],y,color,tile,scale)
+  if(ring.length>=3)batch.surface([ring],y,color,tile,scale,scale,undefined,detail)
 }
 function joinFinishes(b,site){
   for(const j of site.joins){
@@ -57,7 +62,7 @@ function joinFinishes(b,site){
     }
   }
 }
-function lane(batch,[x,z,u,v,w],detail,limits,finish='road',outline,roads){
+function lane(batch,[x,z,u,v,w],detail,limits,finish='road',outline,roads,northAmerican=false){
   const L=hypot(u-x,v-z),a=atan2(z-v,u-x)
   const f=(s,d)=>from(x,z,a,s,d)
   const end=(s,d)=>{
@@ -66,24 +71,26 @@ function lane(batch,[x,z,u,v,w],detail,limits,finish='road',outline,roads){
     if(abs(v-z)>.01&&(abs(q-limits[1])<.002||abs(q-limits[3])<.002))return [X+(q-Z)*(u-x)/(v-z),q]
     return [X,Z]
   }
-  function strip(d,y,width,tile,scale,col){
+  function strip(d,y,width,tile,scale,col,fine=1){
     if(!limits)return batch.strip(f(0,d),f(L,d),y,width,col,tile,scale)
     const small=d-width/2,big=d+width/2
     const parts=roads&&d&&finish==='road'?curbIntervals([x,z,u,v],d,width,roads):[[0,L]]
     for(const [lo,hi] of parts)
-      trimmed(batch,[end(lo,small),end(hi,small),end(hi,big),end(lo,big)],limits,y,col,tile,scale,outline)
+      trimmed(batch,[end(lo,small),end(hi,small),end(hi,big),end(lo,big)],limits,y,col,tile,scale,outline,fine)
   }
   const road=finish==='road'
-  strip(0,.004,w,A[finish],road?3.3:finish==='brick'?2.4:2.38,road?0xe4e1dd:0xe9e6dc)
+  strip(0,.004,w,A[finish],road?3.3:finish==='brick'?2.4:2.38,road?0xe4e1dd:0xe9e6dc,0)
   for(const k of [-1,1]){
     const offset=k*w*.5
     if(!road){
       strip(offset,.009,.106,A.granite,1.56,0xb2b0aa)
       continue
     }
-    strip(offset+k*.94,.006,1.78,A.pavement,2.38,0xe9e6dc)
+    // Local defaults only for generated verges. Painted patches and
+    // authored lane materials still use their submitted finish.
+    strip(offset+k*.94,.006,1.78,northAmerican?A.concrete:A.pavement,northAmerican?1.81:2.38,northAmerican?0xe7e1d5:0xe9e6dc,0)
     strip(offset-k*.133,.007,.25,A.road,2.5,0xb5b3ad)
-    strip(offset,.013,.142,A.granite,1.56,0xb2b0aa)
+    strip(offset,.013,.142,northAmerican?A.concrete:A.granite,1.56,northAmerican?0xd4ccbe:0xb2b0aa)
     strip(offset+k*1.88,.002,.17,A.gravel,1.46,0xd7c488)
     if(!detail)continue
     if(roads&&w>=5.6)strip(offset-k*.23,.012,.087,-1,3.3,0xeae7da)
@@ -93,10 +100,14 @@ function lane(batch,[x,z,u,v,w],detail,limits,finish='road',outline,roads){
       if(!usable.some(([lo,hi])=>s>lo+.4&&s<hi-.4))continue
       const [X,Z]=f(s,offset-k*.24)
       if(limits&&(X<limits[0]+.4||X>limits[2]-.4||Z<limits[1]+.4||Z>limits[3]-.4))continue
-      batch.flat(X,.011,Z,.55,.283,a,0x353438)
+      const drain=(X,Z,y,w,d,tint)=>{
+        if(batch.flat)batch.flat(X,y,Z,w,d,a,tint)
+        else trimmed(batch,quad(X,Z,w,d,a),limits,y,tint,-1,2,outline,2)
+      }
+      drain(X,Z,.014,.55,.283,0x353438)
       for(let i=0;i<6;i++){
         const [g,h]=f(s-.21+i*.084,offset-k*.24)
-        batch.flat(g,.014,h,.029,.263,a,0x716f69)
+        drain(g,h,.015,.029,.263,0x716f69)
       }
     }
   }
@@ -169,6 +180,7 @@ function object(group,scene,o,world){
   group.add(root)
   const target={a,root,mat,bones:{},x,z,y:board?1.2:.51,o,active:0,mark:0,light:false,native:true}
   const labels=installed[o.mesh]
+  removable(a,{kind:o.mesh,root,owner:target,angle:group.rotation.y})
   target.menu=choice(target,action('make',labels[5],-1),board?action('change',labels[6]):null)
   if(board){
     const normal=new T.Vector3(sin(yaw),0,cos(yaw))
@@ -405,15 +417,19 @@ export function* renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surro
   const [l,t,r,d]=site.bounds
   const ground=pkg.street.ground||'lawn'
   const depth=quayDepth(site,pkg)
+  const base=modern?groundCover():b
+  const {streets}=locality(site)
+  const northAmerican=streets==='US'||streets==='CA'
   let land=[[site.outline||quad((l+r)/2,(t+d)/2,r-l,d-t)]]
   if(depth)for(const p of pkg.street.patches)if(p.surface==='water'){
     land=p.holes?p.holes.map(r=>[r]):land.flatMap(poly=>clipContours(poly,p.ring,true))
   }
-  for(const poly of land)b.surface(poly,remote?-.022:.002,ground==='lawn'?0xe0dcba:0xebe8e2,A[ground],ground==='lawn'?6.7:3.1)
+  for(const poly of land)base.surface(poly,remote?-.022:.002,ground==='lawn'?0xe0dcba:0xebe8e2,A[ground],ground==='lawn'?6.7:3.1)
   for(const [index,p] of (pkg.street.patches||[]).entries()){
     const wet=p.surface==='water',lawn=p.surface==='lawn'
     const level=wet&&depth?-depth:(remote?-.012:.0025)+index*.00005
-    b.surface([p.ring,...(p.holes||[])],level,wet?0x89b9bf:lawn?0xe0dcba:0xebe8e2,A[p.surface],lawn?6.7:3.1)
+    const floor=wet&&depth?b:base
+    floor.surface([p.ring,...(p.holes||[])],level,wet?0x89b9bf:lawn?0xe0dcba:0xebe8e2,A[p.surface],lawn?6.7:3.1)
     if(wet){
       if(depth){
         if(p.holes)for(const ring of p.holes)quay(b,ring,depth,site)
@@ -422,12 +438,13 @@ export function* renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surro
       blocks.push(waterBox(p,index))
     }
   }
-  if(!remote)joinFinishes(b,site)
+  if(!remote)joinFinishes(base,site)
   const roads=pkg.street.version===3?lanes.filter((q,j)=>laneFinish(pkg,j)==='road'):null
   for(const [j,strip] of lanes.entries()){
     yield
-    lane(b,strip,true,modern?[l,t,r,remote?d:-8]:null,laneFinish(pkg,j),site.outline,roads)
+    lane(base,strip,true,modern?[l,t,r,remote?d:-8]:null,laneFinish(pkg,j),site.outline,roads,northAmerican)
   }
+  if(modern)base.finish(b)
   const buildings=modern?new Batch(mats):null
   const doors=modern?yield* frontageSteps(buildings,site,pkg,group,world):[]
   yield
@@ -442,6 +459,7 @@ export function* renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surro
   yield
   const props=furniture(pkg,site,group,blocks,mats,world)
   yield
+  const breakaway=[]
   let car=null,i=0
   for(const o of pkg.objects){
     if(!Object.hasOwn(installed,o.mesh)||Object.hasOwn(cityProps,o.mesh)||livingTree(o,pkg)||o.mesh==='br/walker@1')continue
@@ -458,15 +476,31 @@ export function* renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surro
       }
       actors.push(prop);blocks.push(prop.a);continue
     }
-    const yaw=rad(o.turn)
+    const yaw=rad(o.turn),a=streetBox(o)
+    const offsets=new Map([...b.bins].map(([key,v])=>[key,v.p.length]))
+    if(o.mesh===labourId)labour(b,{x:o.x,z:o.z,a:yaw},true)
     if(o.mesh==='br/fountain@1')fountain(b,o.x,o.z)
     if(o.mesh==='br/tree@1')tree(b,{x:o.x,z:o.z,h:5.46+(i%4)*.39,i:i+5,garden:true},true)
     if(o.mesh==='br/lamp@1')lamp(b,o.x,o.z,yaw)
     if(o.mesh==='br/hedge@1')hedge(b,o.x,o.z,yaw,i)
-    blocks.push(streetBox(o));i++
+    // First-generation kits share the frontage batch. Remember only
+    // their own ranges, including leaf cards on a different material.
+    if(o.mesh!=='br/fountain@1'&&o.mesh!==labourId){
+      const parts=[]
+      for(const [key,buf] of b.bins){
+        const start=offsets.get(key)||0,length=buf.p.length-start
+        if(length)parts.push({key,offset:start/3,length})
+      }
+      if(parts.length){
+        breakaway.push(...parts)
+        removable(a,{parts,kind:o.mesh.slice(3,-2),angle:group.rotation.y})
+      }
+    }
+    blocks.push(a);i++
   }
   const first=group.children.length,modes=[...b.bins].filter(([,v])=>v.idx.length)
   b.finish(group,'Frontages')
+  for(const part of breakaway)part.attr=group.children[first+modes.findIndex(([key])=>key===part.key)].geometry.attributes.position
   for(const [i,[key]] of modes.entries())group.children[first+i].userData.shellSpan=[start.get(key)||0,end.get(key)||0]
   // One cached static sun pass, same vector and resolution as the city.
   // Standalone rooms and existing places never enter this branch.
@@ -494,6 +528,7 @@ export function* renderStreet(site,pkg,group,scene,world,blocks,actors,sky,surro
   const shield=overheadProtection(pkg.street,panels?.mesh)
   const guide=props.some(q=>q.kind==='directory')?signage(pkg,site,props,doors,blocks,(x,z)=>local(site.game,[x,z]),world):null
   return {car,depth,focusSun,detail:panels?.detail,doors,mats,context,showContext,warmContext,props,shield,guide,report:view?.report,bearings:view?.bearings,reset(){
+    resetStruck(blocks)
     resetFurniture(props)
     if(guide)guide.current=null
     for(const a of actors)if(a.native){

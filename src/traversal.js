@@ -114,31 +114,48 @@ export function sillStep(p,dx,dz,homes,boxes,street){
     for(const panel of a.panels.breaches){
       if(!panel.exterior||panel.storey||abs(base-panel.bottom)>.11)continue
       const {x,z,nx,nz}=panel,along=ux*nx+uz*nz
-      if(abs(along)<.75)continue
-      const d=((x-p.x)*nx+(z-p.z)*nz)/along
-      if(d<.14||d>.55+min(.19,length))continue
-      const px=p.x+ux*d,pz=p.z+uz*d
-      if(abs((px-x)*nz-(pz-z)*nx)>panel.width*.5+.02)continue
-      const fits=h=>throughPane(panel,px,base+h,pz,radius+.052,low+.02)
-      if(fits(0))continue // the normal walk or shallow crouch is enough
-      let lift=panel.pane&&!panel.gaps?panel.pane.sill+.012:.06
-      while(lift<=1.33&&!fits(lift))lift+=.035
-      if(lift>1.33||lift+low>a.plan.h-.17)continue
-      const span=d+.64/abs(along)
-      const u=p.x+ux*span,v=p.z+uz*span
-      if(a.within(u,v,base)===!!homes.inside)continue
-      const level=homes.inside?street(u,v,base+lift):base
-      if(level==null||abs(level-base)>.19)continue
-      const crossed=a.step(u,v,base,radius,p.x,p.z,!!homes.inside,low+.02,lift)
-      if(crossed!==base||a.step(u,v,base,.29,u,v,true)!==base)continue
-      if(!a.b.clear(p.x,p.z,base,radius,base+low+lift))continue
-      let clear=true
-      const n=Math.ceil(span/.09)
-      for(let j=0;j<=n;j++){
-        const s=j*span/n
-        if(occupied(boxes,p.x+s*ux,p.z+s*uz,j===n?0:1,null,a.b.proxies)){clear=false;break}
+      if(abs(along)<.58)continue
+      const depth=(x-p.x)*nx+(z-p.z)*nz
+      if(depth*along<=0||abs(depth)<.14||abs(depth)>.58+min(.18,length))continue
+      const across=(p.x-x)*nz-(p.z-z)*nx,aim=across+(ux*nz-uz*nx)*depth/along
+      if(abs(aim)>panel.width*.5+.29)continue
+      // A jagged opening can be offset from the centre of the bay. Guide
+      // a small correction toward the cut, never past an intact jamb.
+      const shoulders=[aim]
+      if(panel.gaps){
+        for(const poly of panel.gaps){
+          let l=Infinity,r=-Infinity
+          for(const q of poly){l=min(l,q[0]);r=max(r,q[0])}
+          if(r-l>.55)shoulders.push((l+r)/2)
+        }
+        shoulders.push(aim+.11,aim-.11,aim+.22,aim-.22)
+      }else shoulders.push(panel.pane.u||0)
+      for(const u of shoulders){
+        if(abs(u-aim)>.28||abs(u-across)>abs(depth)*.86||abs(u)>panel.width*.5+.02)continue
+        const px=x+u*nz,pz=z-u*nx
+        const fits=h=>throughPane(panel,px,base+h,pz,radius+.048,low+.016)
+        if(fits(0))break // the ordinary floor route already fits
+        const upper=min(1.39,a.plan.h-low-.12)
+        let lift=panel.pane&&!panel.gaps?panel.pane.sill+.008:.026
+        while(lift<=upper&&!fits(lift))lift+=.021
+        if(lift>upper)continue
+        const factor=1+.61/abs(depth)
+        const vx=(px-p.x)*factor,vz=(pz-p.z)*factor,span=hypot(vx,vz)
+        if(span>1.78||ux*vx+uz*vz<span*.68)continue
+        const endX=p.x+vx,endZ=p.z+vz
+        if(a.within(endX,endZ,base)===!!homes.inside)continue
+        const level=homes.inside?street(endX,endZ,base+lift):base
+        if(level==null||abs(level-base)>.19)continue
+        const crossed=a.step(endX,endZ,base,radius,p.x,p.z,!!homes.inside,low+.016,lift)
+        if(crossed!==base||a.step(endX,endZ,base,.29,endX,endZ,true)!==base)continue
+        if(!a.b.clear(p.x,p.z,base,radius,base+low+lift))continue
+        let clear=true
+        const n=Math.ceil(span/.09)
+        for(let j=0;j<=n;j++){
+          if(occupied(boxes,p.x+vx*j/n,p.z+vz*j/n,j===n?0:1,null,a.b.proxies)){clear=false;break}
+        }
+        if(clear)return {x:endX,z:endZ,level,rail:base+lift-level,transfer:true,sill:true,duck:true}
       }
-      if(clear)return {x:u,z:v,level,rail:base+lift-level,transfer:true,sill:true,duck:true}
     }
   }
 }

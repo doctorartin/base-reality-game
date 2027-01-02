@@ -2,6 +2,7 @@
 // publication summary only while the normal map is open.
 import {ACTIVITY,SHOPS,GOODS} from './catalog.js'
 import {local,project,cityNames} from '../creator/site.js'
+import {locality,shopTitle as localSign} from '../creator/locality.js'
 import {scoreText} from './rules.js'
 const shopTitle={equipment:'Equipment',arms:'Arms',sports:'Sports',cafe:'Café'}
 export function playMap({vendors,games,activity,created,visitGame}){
@@ -11,7 +12,7 @@ export function playMap({vendors,games,activity,created,visitGame}){
       const token=(row.place||'')+':'+row.id
       if(row.hidden||unique.has(token))return
       unique.add(token)
-      const shop=SHOPS[row.kind],label=shop?shop.label:row.name
+      const shop=SHOPS[row.kind],label=shop?(row.place?(row.title??localSign(locality({mark:ll}),row.kind))||shopTitle[row.kind]:shop.label):row.name
       const type=shop?shopTitle[row.kind]:ACTIVITY[row.kind]?.label
       if(!type)return
       const cost=shop?Math.min(...shop.stock.map(k=>GOODS[k].price)):ACTIVITY[row.kind].reward

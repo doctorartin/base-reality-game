@@ -1,6 +1,6 @@
 # Contribute to Base Reality
 
-[Play](https://playbasereality.com/) · [V69 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+[Play](https://playbasereality.com/) · [V70 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
 
 For replay changes, use synthetic data in a local test database. Run `npm run test:replay` with Python, Playwright and Chromium available. For the in-game path, build a local preview with `BR_CREATOR_PREVIEW=1 npm run build`, then run `python3 -B tools/replay/entry-test.py --decline --owner`. The test uses an isolated site and a fixture owner. A normal production bundle keeps the invitation off on local test domains. Run `npm run build` again for the standard build. Verify a fresh decline, a separate opt-in and deletion. Test recovery after a missing chunk. Keep private samples and deletion receipts out of commits. Public clones do not grant access to the hosted owner viewer.
 
@@ -58,6 +58,17 @@ Choose **Publish anonymously** for no public author credit. Keep this browser’
 See [building rules](docs/creator-occupancy.md) and [playable activities](docs/activity-routes.md). Use the shared materials, people, vehicles and actions. Keep scripts, credentials and raw reference photos out of the returned package.
 
 At an eligible doorway, select **Build true interior** to enter the map editor. The gameplay actions on the door stay separate.
+
+## Local research and review
+
+Open the new kit’s `LOCALITY.md` with `START.md`. When public research is available, check municipal heritage and public art records, road authority guidance and legitimate recent views. Start with the street, widen to the city and then the country. Keep private kit data out of searches. Record what you verified, what you estimated and which sources informed the model. Treat a nearby town, a public map pin and a country outline as leads.
+
+- Compare distinctive objects from more than one angle. Match scale, silhouette, openings, gestures, relief and materials before adding background detail. Preserve the space around a shared landmark when an area boundary crosses it.
+- Check language and script, signs, crossings, signal heads, lamps, road paint, pavement, planting and local materials. Leave uncertain lettering out. Use symbols when appropriate.
+- Give separate objects separate contact areas. Keep gaps between stalls and chairs open. Choose shared produce, tree and signal models where they fit. Keep heavy foundations fixed. Inspect surfaces from a moving camera at low angles for flicker.
+- Test entrances, stairs, the lift and each roof edge where the footprint supports them. Keep authored rooms and accessible routes intact. Try both directions through a boundary on foot and in a vehicle where appropriate.
+
+Run the supplied verifier, review its local advice and inspect the preview. A technical pass cannot establish visual accuracy or permission to use a source. Already downloaded ZIPs keep the instructions they shipped with.
 
 ## Local checks
 

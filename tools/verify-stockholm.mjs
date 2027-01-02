@@ -26,7 +26,8 @@ registerHooks({load(url,ctx,next){
   return next(url,ctx)
 }})
 const {makeStockholm}=await import('../src/stockholm/model.js')
-const {nav,group,mats,tram,data,map,objects}=await makeStockholm()
+const city=await makeStockholm()
+const {nav,group,mats,tram,data,map,objects}=city
 assert(data.buildings.length>=5600)
 assert(data.water.length>60)
 assert(objects.some(b=>Number.isFinite(b.seat)&&b.floor===low))
@@ -154,3 +155,39 @@ for(let t=0;t<6;t++){
   tram.fleet.forEach(({x,z},i)=>assert(hypot(x-prev[i][0],z-prev[i][1])>3,'stuck tram '+i))
 }
 console.log('PASS both directions of line 7 and 20 simulated minutes of service')
+
+// A real car contact clears precisely the visible furniture across
+// multiple material batches. Survey, placement and camera probes cannot.
+const {movingFixtures,resetStruck}=await import('../src/creator/displacement.js')
+const motion=movingFixtures()
+const records=[...nav.fixtures,...objects.filter(o=>o.debris)]
+for(const q of records){
+  const parts=q.debris.parts
+  assert(parts.length&&parts.every(p=>p.attr?.array&&p.length>0&&(p.offset*3+p.length)<=p.attr.array.length))
+}
+for(const kind of ['lamp','sign','signal','bollard','tree','table','rack','bench']){
+  const candidates=records.filter(b=>b.debris.kind===kind)
+  assert(candidates.length,kind)
+  let one=false
+  for(const q of candidates){
+    const {x,z}=q.debris
+    if(kind==='bench'){
+      assert(motion.strike(q.debris,-9,3))
+    }else{
+      if(!nav.solid(x,z,1.66,.15,.285))continue
+      assert(!q.broken)
+      if(nav.solid(x,z,1.66,.15,.285,null,b=>b===q.debris&&motion.strike(b,12,3)))continue
+      assert(!nav.solid(x,z,1.66,.15,.285))
+    }
+    assert(q.broken)
+    motion.step(.129)
+    assert(q.debris.saved.some(t=>t.attr.array[t.offset*3+1]!==t.src[1]),'visible '+kind)
+    one=true
+    break
+  }
+  assert(one,'clear '+kind)
+}
+motion.step(1)
+resetStruck(records)
+for(const q of records)assert(!q.broken)
+console.log('PASS restored contacts across',records.length,'Stockholm street props')

@@ -151,7 +151,7 @@ with sync_playwright() as pw:
       document.getElementById('buildMode').hidden=true
       const place=show('place');place.dataset.wild='yes';place.classList.add('arrive')
       show('street','Unbuilt area')
-      show('city','Help build it')
+      show('city','')
       const toast=show('streetCrossing','Entering an unbuilt area')
       toast.style.animation='none'
       toast.dataset.enter='yes'

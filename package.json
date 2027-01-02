@@ -1,6 +1,6 @@
 {
   "name": "base-reality",
-  "version": "69.0.0",
+  "version": "70.0.0",
   "dependencies": {
     "@mapbox/vector-tile": "2.0.4",
     "clipper-lib": "6.4.2",
@@ -14,7 +14,7 @@
     "build": "mkdir -p dist && cp web/* dist/ && cp node_modules/three/LICENSE dist/three-license.txt && esbuild src/game.js --loader:.gz=binary --loader:.zip=binary --loader:.md=text --loader:.webp=dataurl --loader:.svg=dataurl --bundle --minify --outfile=dist/game.js && node tools/build-worker.mjs",
     "test": "node verify.mjs && python tools/verify-photo-gate.py && node tools/verify-expansion.mjs && node tools/verify-original.mjs && python tools/verify-paint.py && node tools/verify-v16.mjs && node tools/verify-stockholm.mjs && node tools/verify-interactions.mjs && node tools/verify-hud.mjs && node tools/verify-orbit.mjs && node tools/verify-driving.mjs && node tools/verify-street-sound.mjs && node tools/verify-living.mjs && node tools/verify-contact.mjs && node tools/verify-game.mjs && node tools/verify-v17.mjs && node tools/verify-v18.mjs && node tools/verify-v19.mjs && node tools/verify-v20.mjs && node tools/verify-v23.mjs && node tools/verify-loop.mjs && node tools/verify-stunt.mjs",
     "test:cities": "node tools/creator/centre-test.mjs && node tools/creator/city-ui-test.mjs && node tools/creator/city-plan-test.mjs && node tools/creator/city-kit-test.mjs --built && node tools/creator/area-stream-test.mjs && node tools/creator/test-cities.mjs",
-    "test:creator": "node tools/creator/test-delivery.mjs && node tools/creator/test-file-inputs.mjs && node tools/creator/test-concierge-map.mjs && node tools/creator/test-evidence.mjs && node tools/creator/test-checks.mjs && node tools/creator/test.mjs && node tools/creator/test-kit.mjs && node tools/creator/street-test.mjs && node tools/creator/publication-test.mjs",
+    "test:creator": "node tools/creator/test-delivery.mjs && node tools/creator/test-file-inputs.mjs && node tools/creator/test-concierge-map.mjs && node tools/creator/test-evidence.mjs && node tools/creator/test-checks.mjs && node tools/creator/test.mjs && node tools/creator/test-kit.mjs && node tools/creator/locality-test.mjs && node tools/creator/street-contacts-test.mjs && node tools/creator/ground-test.mjs && node tools/creator/street-test.mjs && node tools/creator/publication-test.mjs",
     "test:geographic": "node tools/creator/test-geographic.mjs && node tools/creator/test-geographic-surveys.mjs && node tools/creator/test-geographic-terrain.mjs",
     "test:connected": "node tools/malmo/proximity-check.mjs && node tools/malmo/region-check.mjs && node tools/malmo/field-check.mjs && node tools/creator/region-selection-test.mjs && node tools/creator/interim-test.mjs && node tools/malmo/check-offers.mjs",
     "test:creator:preview": "node tools/creator/test-preview.mjs",

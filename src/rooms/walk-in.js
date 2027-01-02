@@ -2,6 +2,7 @@
 // has its own legacy/creator slot. Only the common shell owns simulation.
 import {Group,Vector3} from 'three'
 import {shoulderRig} from './shoulder-camera.js'
+import {fits} from './level-plan.js'
 import {floorPlan,streamLevels} from './levels.js'
 import {surfaces} from './surfaces.js'
 import {protectProps} from './strike-ray.js'
@@ -94,6 +95,15 @@ function shell(b,plan,scene,cuts,parked,people){
         if(!passage(entry,u,v,feet+lift,r+.047,height)||panels.blocked(u,v,feet+lift,r,height,height<1.77))return false
         if(!entry.portals.some(p=>abs((u-p.x)*p.nx+(v-p.z)*p.nz)<(p.cutDepth||.68)&&
           (p.gaps?fitsGap(p,u,feet+lift,v,r+.047,height):p.open&&abs((u-p.x)*p.nz-(v-p.z)*p.nx)<p.width*.5-r)))continue
+      }
+      // A joined ramp can continue a floor outside this single polygon.
+      // Use its own swept edge clearance and incline, without committing
+      // the new deck on a speculative diagonal or a rejected movement.
+      if(b.route&&plan.roof&&k===plan.last&&!fits(b,u,v,r+.085)){
+        const y=b.route.tread(u,v,feet,.23,false)
+        if(y==null||panels.hole(k,u,v,r)||panels.blocked(u,v,y,r,height))return false
+        feet=y;controlled=true
+        continue
       }
       if(!inner&&k>0)return false
       if(!passage(f,u,v,feet+lift,r+.047,height))return false
@@ -194,7 +204,8 @@ export function walkIns(outside,player,reserved){
   function compute(raw){
     let record=catalog.get(raw)
     const claims=raw.doors.filter(d=>reserved(d.slot)).map(d=>d.slot).join('|')
-    if(!record||record.claims!==claims){
+    const frame=raw.asset?.clearance
+    if(!record||record.claims!==claims||record.frame!==frame){
       let b=assignPortals(raw,reserved)
       // A room claim hides an opening, not the rest of the address.
       // Anchor the core to the original set whenever it was viable. A
@@ -208,7 +219,7 @@ export function walkIns(outside,player,reserved){
       }
       plan??=floorPlan(b)
       if(!plan)({b,plan}=planWithDoors(b,floorPlan))
-      record={b,plan,claims}
+      record={b,plan,claims,frame}
       catalog.set(raw,record)
     }
     return record
@@ -231,7 +242,7 @@ export function walkIns(outside,player,reserved){
       labels.delete(key)
     }
   }
-  function approach(x,z,asset,vehicle){
+  function approach(x,z,asset,vehicle,prefer){
     const selected=[],visible=[]
     for(const raw of bank.around(x,z,asset)){
       const range=raw.doors.reduce((v,p)=>min(v,hypot(x-p.x,z-p.z)),Infinity)
@@ -246,11 +257,11 @@ export function walkIns(outside,player,reserved){
         else for(const ring of [shape.ring,...shape.holes])for(let i=0;i<ring.length;i++)
           nearest=min(nearest,Math.sqrt(along(x,z,ring[i],ring[(i+1)%ring.length])))
       }
-      if(nearest>threshold&&(!raw.doors[0]?.synthetic||range>=30))continue
+      if(raw.id!==prefer&&nearest>threshold&&(!raw.doors[0]?.synthetic||range>=30))continue
       const record=compute(raw)
       if(!record.plan)continue
       if(range<30)visible.push(record)
-      if(nearest<=threshold)selected.push({...record,rank:nearest-(edited?1.1:old?.5:0)})
+      if(raw.id===prefer||nearest<=threshold)selected.push({...record,rank:raw.id===prefer?-100:nearest-(edited?1.1:old?.5:0)})
     }
     selected.sort((a,b)=>a.rank-b.rank)
     // Keep addressed indoor state around turns but never keep a whole
@@ -303,12 +314,63 @@ export function walkIns(outside,player,reserved){
     }
     hits.pool.update(dt,player)
   }
+  // Retain the survey frame right through an exposed gate, both ways.
+  // No elevator or camera reset on a change of supporting surface.
+  function roofChange(high){
+    const {x,z,level}=player,from=current?.b
+    if(!high){
+      if(!from?.route||!current.plan.roof||level<from.top-.21||contains(from,x,z))return high
+      // Use a fresh route so the home always starts on its own surface.
+      const deck=from.route,landing=from.doors[0]?.anchor?.placeRoof?.()
+      if(!landing||landing.tread(x,z,level,.23)==null)return high
+      landing.routeAsset=deck.routeAsset
+      return landing
+    }
+    const asset=high.routeAsset
+    if(!asset||high.house()==null)return high
+    for(const raw of bank.around(x,z,asset)){
+      if(raw.asset!==asset||raw.houseIndex!==high.house()||!raw.route||
+        abs(level-raw.top)>.23||!fits(raw,x,z,.39))continue
+      const {b,plan}=compute(raw)
+      if(!plan?.roof||plan.locate(x,z,level).zone!=='roof')continue
+      approach(x,z,asset,false,b.id)
+      const a=active.get(b.id)
+      if(!a)continue
+      a.load(plan.last)
+      if(a.step(x,z,level,.29,x,z,true)===false||a.panels.hole(plan.last,x,z,.29))continue
+      current=a
+      return null
+    }
+    return high
+  }
   function door(d){
     if(enabled&&d&&!reserved(d.slot))for(const a of active.values()){
       const p=a.index.get(d.slot)
       if(p)return {a,p}
     }
     return null
+  }
+  function resolve(d){
+    const direct=door(d)
+    if(direct||!enabled||!d?.slot||current||reserved(d.slot))return direct
+    const {x,z}=player
+    // A fourth doorway can be closer than an edited neighbour's facade.
+    // Resolve it on the actual tap without raising the resident room cap.
+    if(hypot(x-d.x,z-d.z)>Math.max(4.5,(d.lip||0)+2.5))return
+    for(const raw of bank.around(x,z,source)){
+      if(!raw.doors.some(p=>p.slot===d.slot))continue
+      const {b,plan}=compute(raw)
+      if(!plan||!b.doors.length)continue
+      const match=b.doors.some(p=>p.slot===d.slot||p.aliases?.includes(d.slot))
+      if(!match){
+        const list=b.doors.filter(p=>!reserved(p.slot))
+        const nearest=list.sort((a,b)=>hypot(a.x-x,a.z-z)-hypot(b.x-x,b.z-z))[0]
+        if(nearest)return {other:nearest}
+        continue
+      }
+      approach(x,z,source,false,b.id)
+      return door(d)
+    }
   }
   // A floor or closed partition cannot offer an interaction with an
   // actor on the other side. Open bays use the same test as the camera.
@@ -427,7 +489,7 @@ export function walkIns(outside,player,reserved){
     for(const a of active.values())if(a.b.proxies?.has(box))return true
     return false
   }
-  return {active,converted,roofs:bank.around,step,npcStep,door,focus,visible,inspect,protect,update,reset,status,bind,attach,synthetic,hits,register:bank.register,
+  return {active,converted,resolve,roofChange,roofs:bank.around,step,npcStep,door,focus,visible,inspect,protect,update,reset,status,bind,attach,synthetic,hits,register:bank.register,
     // A read-only game total. No world writes or automatic state changes.
     damage:id=>({...cuts.damage(id),state:'standing'}),
     get inside(){return current},get lineRevision(){return mounts+hits.revision},get nearby(){return enabled&&active.size>0}}

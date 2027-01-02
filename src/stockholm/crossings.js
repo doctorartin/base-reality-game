@@ -88,8 +88,7 @@ function ironwork(b,d,nav,A,B,thin=false,lamps=true){
       const f=elevation(b,x,z,t)
       f.block(0,.616,0,.865,1.23,.86,granite,M.granite)
       f.block(0,1.283,0,.962,.155,.96,sill)
-      lantern(d,x,z,5.51)
-      nav.box(x,z,.841,.84,t,0,5.7)
+      lantern(d,x,z,5.51,nav,.841)
     }else{
       d.box(x,.716,z,.106,.855,.127,iron,t)
       d.post(x,1.177,z,.092,.063,brass,5)

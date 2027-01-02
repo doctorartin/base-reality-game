@@ -1,7 +1,10 @@
 // The same offline review runs for a single place and every section of
 // a combined kit. Validate first. Keep advice local and out of uploads.
 // Unknown water, street furniture or facade function must stay unknown.
-import {budgetsFor,edgeDistance,laneFinish,maxBytes} from './contract.js'
+import {works,inArea} from './public-art.js'
+import {visibleTriangles,visibleParts} from './mesh-finishes.js'
+import {floorPlan} from '../rooms/level-plan.js'
+import {budgetsFor,threshold,edgeDistance,laneFinish,maxBytes} from './contract.js'
 
 const {hypot,min,max,round}=Math
 function onSegment(p,[x,z,u,v]){
@@ -11,11 +14,74 @@ function onSegment(p,[x,z,u,v]){
 const inClaim=(site,[x,z])=>site.outline?edgeDistance(site.outline,x,z)>0:
   x>=site.bounds[0]&&z>=site.bounds[1]&&x<=site.bounds[2]&&z<=site.bounds[3]
 
-export function reviewStreet(checked,site,map={}){
+// Local advisory only. A landmark may be a building or a composition
+// across meshes, and a small part can be intentional. Don't grade realism
+// by triangle count or reject older packages on the strength of a name.
+function reviewLocalDetails(pkg,map,profile,note){
+  const focal=/statue|monument|memorial|staty|skulptur|sculpture|denkmal|fountain|fontän|public.art|artwork|landmark|obelisk|bust\b|bronze|cenotaph|記念碑|彫刻/i
+  if(map.publicFeatures?.length)note('local.research','Check each publicFeatures point in map.json. Confirm its type, position and visible form with public sources. A pin alone does not verify a likeness or size.',map.publicFeatures.map((_,i)=>i))
+  const leads=[],crude=[],leaves=[],signs=[],overlap=[]
+  for(const [i,v] of (map.vectors||[]).entries()){
+    const t=v.tags||{}
+    if([v.geometry,v.name,t.historic,t.tourism,t.artwork_type,t.man_made,t.name].some(s=>typeof s==='string'&&focal.test(s)))leads.push(i)
+  }
+  const meshes=new Map((pkg.meshes||[]).map(m=>[m.id,m]))
+  for(const [i,o] of pkg.objects.entries()){
+    const m=meshes.get(o.mesh),label=o.id+' '+o.mesh
+    if(focal.test(label)&&!works.some(q=>q.mesh===o.mesh)&&(!m||m.parts?.every(p=>p.shape==='box')||(m.faces?.length??0)<80&&(m.parts?.length??0)<8))crude.push(i)
+    if(m?.parts&&/(?:^|[ _-])(tree|oak|linden|spruce|birch|pine|palm|canopy|arb[or]+|maple|lonn)\d*(?:$|[ _-])/i.test(label)&&m.parts.length<12)leaves.push(i)
+  }
+  if(profile?.country&&profile.country!=='Sweden')for(const [i,h] of pkg.street.houses.entries()){
+    if([h.fascia?.text,h.name].some(s=>s&&/^(?:fika|verkstan|bakgården|friluft|dagens|buss|bageri|kafé|matbutik|cyklar)$/i.test(s.trim())))signs.push(i)
+  }
+  const seen=new Set()
+  for(const [i,p] of (pkg.street.patches||[]).entries()){
+    const k=p.ring.map(q=>q.join(',')).sort().join('|')
+    if(seen.has(k))overlap.push(i)
+    seen.add(k)
+  }
+  const layers=[]
+  for(const [i,m] of (pkg.meshes||[]).entries()){
+    if(m.parts?visibleParts(m.parts)!==m.parts:visibleTriangles(m)!==m.faces)layers.push(i)
+  }
+  if(layers.length)note('surface.faces','These mesh indices contain duplicate triangles, repeated shapes or overlapping coplanar box faces. Remove redundant finishes and check the remaining relief at grazing angles.',layers)
+  if(leads.length)note('local.landmark','Look up these map vector indices in context. Check the location and model each in-scope landmark against public views. Respect LOCALITY.md.',leads)
+  if(crude.length)note('local.silhouette','Inspect these object indices closely. A rough landmark proxy can pass file checks. Compare contour, gesture, materials, voids and relief from multiple approaches.',crude)
+  if(leaves.length)note('local.canopy','Compare these trees to the local species at walking distance. Prefer shared foliage with branches and irregular leaf clusters.',leaves)
+  if(signs.length)note('local.language','Verify these house labels against the actual local language and evidence. Replace borrowed Swedish examples unless specifically documented.',signs)
+  if(overlap.length)note('surface.duplicate','Check repeated patch footprints. Remove competing coplanar layers and inspect in motion from a low angle.',overlap)
+}
+// Try the actual core solver in local metres. Buildings here do not have
+// a world frame, a neighbouring collider set or a finished roof mesh yet,
+// so success is only a preliminary fit. The game retests every portal.
+function reviewCores(houses,note){
+  const tight=[],access=[]
+  for(const [i,h] of houses.entries()){
+    const levels=h.levels||1,o=h.occupancy
+    const openings=h.doors||(h.entry?[h.entry]:[])
+    const doors=openings.map((p,k)=>({slot:String(k),...threshold(h.ring,p)}))
+      .filter((_,k)=>!o?.rooms?.some(r=>r.entrance===k))
+    if(!doors.length||o?.lift===false||o?.roof===false)continue
+    const p=floorPlan({ring:h.ring,holes:h.holes,base:0,top:h.height||3.65+3.15*(levels-1),
+      floors:levels,roof:h.roof==='flat',doors,generic:true})
+    if(!p)tight.push(i)
+    else if(!p.roof||levels>1&&!p.lift)access.push(i)
+  }
+  if(tight.length)note('interior.fit','A shared stair and lift core may not fit behind these entrances. Check the wall and door placement against the real footprint. Use a clear public doorway where supported. Keep tiny outbuildings intact and avoid a fake entrance.',tight)
+  if(access.length)note('interior.access','Check the route from the lobby to every storey, then the roof and back. Check clearance at the hatch and along every reachable edge.',access)
+}
+export function reviewStreet(checked,site,map={},profile){
   const {package:pkg,stats,play,arrival=site.spawn}=checked
   const {houses,lanes,patches=[]}=pkg.street
   const tasks=[]
   const note=(code,action,indices)=>tasks.push({code,action,...(indices?{indices:indices.slice(0,16)}:{})})
+  reviewLocalDetails(pkg,map,profile,note)
+  for(const q of works){
+    const p=inArea(site,q)
+    if(p&&inClaim(site,[p.x,p.z])&&!pkg.objects.some(o=>o.mesh===q.mesh))
+      note('local.public-art','Check references.json for '+q.name+'. Use the supplied placement if it fits, or check the corresponding original model. Keep public art clear of traffic, doorways and neighbouring claims.')
+  }
+  if(pkg.street.version>=2)reviewCores(houses,note)
   const native={},shapes=new Map(),residents=[],cars=[]
   for(const o of pkg.objects){
     if(o.mesh.startsWith('br/')){

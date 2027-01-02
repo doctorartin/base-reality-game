@@ -88,7 +88,7 @@ function baroque(b,d,nav,x,z,a,width,L,wall,top,col,outer,hipped=false){
       for(const s of [-1,1]){
         b.link(pt(s*width*.532,wall,D+.72),pt(0,wall+5.23,D+.72),.367,cream)
         const [u,v]=from(x,z,A,s*(width*.5+.71),D+2.12)
-        lantern(d,u,v,3.76)
+        lantern(d,u,v,3.76,nav)
       }
       for(const s of [-1,1])for(let i=0;i<2;i++){
         const [u,v]=from(x,z,A,width*.5+3.1+i*4.47,s*(width/2+.24))

@@ -6,6 +6,7 @@ import {regionalFootprint} from '../malmo/coverage.js'
 import {frameFor} from '../malmo/world-grid.js'
 import {project,local,wrap,selectionKey} from './site.js'
 import {buffer,joinedWalls} from './block-geometry.js'
+import {propContact} from './displacement.js'
 import {nearbySolids} from './streetscape.js'
 import {edgeDistance,touches} from './contract.js'
 import {cityFormat,checkCityPackage} from './city-contract.js'
@@ -139,11 +140,15 @@ export function cityBounds(assets,exact=false){
     }
     return best
   }
-  function solid(x,z,r,home,house){
+  function solid(x,z,r,home,house,impact,y,top){
     for(const m of assets){
       if(Math.abs(x-m.cx)>m.radius+r||Math.abs(z-m.cz)>m.radius+r)continue
       const [u,v]=m.here(x,z)
-      for(const b of nearbySolids(m,u,v,r))if(!(home===m&&house!=null&&b.houseIndex===house)&&touches(b,u,v,r))return true
+      for(const b of nearbySolids(m,u,v,r)){
+        if(home===m&&house!=null&&b.houseIndex===house)continue
+        if(y!=null&&(b.h<y+.12||b.base>top))continue
+        if(touches(b,u,v,r)&&!propContact(b,impact))return true
+      }
     }
     return false
   }
@@ -151,11 +156,11 @@ export function cityBounds(assets,exact=false){
   for(const m of assets){
     m.distance=m.clearance=clearance
     m.clear=clear
-    m.roomClear=(x,z,house=null,r=.315)=>clearance(x,z)>=.3&&!solid(x,z,Math.max(.315,r),m,house)
-    m.citySolid=solid
-    m.carBlocked=(x,z,c,s)=>{
+    m.roomClear=(x,z,house=null,r=.315,impact=null,y,top)=>clearance(x,z)>=.3&&!solid(x,z,Math.max(.315,r),m,house,impact,y,top)
+    m.citySolid=(x,z,r,impact)=>solid(x,z,r,null,null,impact)
+    m.carBlocked=(x,z,c,s,impact)=>{
       for(let k=-2;k<=2;k++)for(let j=-1;j<=1;j++)
-        if(solid(x+k*.91*c+j*.56*s,z-k*.91*s+j*.56*c,.45))return true
+        if(solid(x+k*.91*c+j*.56*s,z-k*.91*s+j*.56*c,.45,null,null,impact))return true
       return false
     }
   }

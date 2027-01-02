@@ -3,7 +3,7 @@
 import {Batch,from,tau,oval} from './geometry.js'
 import {M} from './surfaces.js'
 import {palace,lejonbacken,palaceHeight} from './streets.js'
-import {elevation,flag,lantern,cream,granite,sill,coal,iron,copper,gold,brass} from './streetscape.js'
+import {elevation,localProp,flag,lantern,cream,granite,sill,coal,iron,copper,gold,brass} from './streetscape.js'
 const {abs,PI,atan2,cos,sin}=Math
 const plaster=0xc29368, rust=0xb4815e, quartz=0xd4b68f, base=0x9c8977, forest=0x26433e, bronze=0x35463c
 function northWing(b,d,nav){
@@ -209,13 +209,13 @@ function parliament(b,d,nav){
   for(const s of [-1,1]){
     for(const v of [10.41,32.427]){
       const [x,z]=g.at(s*13.72,v)
-      lantern(d,x,z,4.166)
-      nav.box(x,z,.31,.31)
+      lantern(d,x,z,4.166,nav,.31)
     }
     const [x,z]=g.at(s*19.07,21.05)
+    const post=localProp(s===1?b:d,nav,'flag',x,z)
     if(s===1)flag(b,x,0,z,18.28,.031,4.84)
     else europe(d,x,z)
-    nav.box(x,z,.225,.225)
+    post(.225,.225,18.28)
     for(let i=0;i<3;i++){
       const v=12.71+7.86*i,u=s*23.35
       const [x,z]=g.at(u,v)

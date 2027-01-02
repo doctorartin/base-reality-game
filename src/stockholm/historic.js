@@ -4,7 +4,7 @@
 import {Batch,from,tau,oval,loops,length} from './geometry.js'
 import {M} from './surfaces.js'
 import {ridge} from './landmarks.js'
-import {elevation,flag,cafe,lantern,brass,cream,sill,coal,granite,copper,iron,gold} from './streetscape.js'
+import {elevation,localProp,flag,cafe,lantern,brass,cream,sill,coal,granite,copper,iron,gold} from './streetscape.js'
 const {cos,sin,PI}=Math
 function stepped(b,d,x,z,a,w,H,red){
   const tone=red?0xc34a32:0xf2bc59,edge=red?0xf9ebcc:0xffe6bc
@@ -114,8 +114,9 @@ function gamla(b,d,nav){
   }
   for(const z of [887.96,891.01,895.64,899.35,906.72]){
     const x=-100.57-(z-892)*.124
+    const seat=localProp(d,nav,'table',x,z)
     cafe(d,x,z,0,1.476,z<894?0xd9b57d:0x9b4435,z!==891.01&&z!==895.64)
-    nav.box(x,z,2.46,1.22,1.476)
+    seat(2.46,1.22,2.13,1.476)
   }
   // The pump and its small stepped octagonal surround.
   const x=-76.54,z=898.62
@@ -125,7 +126,7 @@ function gamla(b,d,nav){
   for(const s of [-1,1])b.link([x,1.98,z],[x+.95*s,1.784,z],.086,brass,7)
   nav.box(x,z,3.9,3.9)
   for(const [x,z] of [[-95,884.22],[-54,891.55],[-89.49,909.4],[-57.84,909.03]]){
-    lantern(d,x,z);nav.box(x,z,.3,.3)
+    lantern(d,x,z,4.18,nav,.3)
   }
   bourse(b,d,nav)
 }
@@ -240,16 +241,16 @@ function skeppsbron(b,d,nav,data){
   }
   for(const [x,z] of [[-98,1258],[-75,1283],[-34,1252],[5,1228],[38,1196],[73,1156],[99,1120],[113,1098]]){
     if(!nav.clear(x,z,0,.833))continue
-    lantern(b,x,z,4.99)
-    nav.box(x,z,.381,.381,0,0,5.8)
+    lantern(b,x,z,4.99,nav,.381)
   }
   // Mooring irons and paired dock lines at the Djurgården ferry.
   for(let i=0;i<18;i++){
     const [x,z]=from(12,1289,.668,i*4.44)
     if(!nav.clear(x,z,0,.62))continue
+    const post=localProp(b,nav,'bollard',x,z)
     b.post(x,.014,z,.514,.194,iron,8,.154)
     b.post(x,.527,z,.14,.29,iron)
-    nav.box(x,z,.39,.39,0,0,.682)
+    post(.39,.39,.682)
   }
   for(const [x,z,a] of [[26,1256,.691],[-113,1286,-.808]]){
     if(!nav.clear(x,z,0,.568))continue

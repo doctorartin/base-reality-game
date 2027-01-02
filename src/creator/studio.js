@@ -4,7 +4,7 @@ import {preferences,onPreferenceChange,explain,starter,assistantURL} from './bui
 import {makeNavigation,fileStamp,fingerprint,buildUrl,readBuildUrl,acceptsBuild} from './delivery-protocol.js'
 import {offerReturn,makePass,waiting,endReturn,storeReturn,destroy} from './delivery.js'
 import {removeVersion,saveKit,kitBytes,recentBuilds,matchKit,markBuild,rememberDraft,newBuildId} from './build-saves.js'
-import {areaVersions,startAttempt,locationFor,localLocation,groupDrafts,previewName,revisionTarget} from './build-path.js'
+import {areaVersions,startAttempt,locationFor,localLocation,groupDrafts,previewName,revisionTarget,validLocal,exactBuild,hudBuild,buildStatus} from './build-path.js'
 import providers from './assistants.json' with {type:'json'}
 import {buildLink,readLink,isBuildLink,externalTarget,browserRoute,localTicket,portableKit} from './kit-link.js'
 import {archiveAttempt} from './archive-checks.js'
@@ -1151,24 +1151,61 @@ export function navigationCheck(step){
   seenNav.add(step)
   recordCheck(step,navContext)
 }
-let onRegionalStreet=false
-function updateBuildButton(){
-  const label=el('buildMode')
-  if(!label)return
-  const newest=model.local?.newest
-  if(!onRegionalStreet&&label.dataset.regional!=='yes'&&label.dataset.resume&&label.dataset.resume!==(newest?'yes':'no'))
-    navigationCheck(newest?'hud.resume':'hud.build')
-  label.dataset.regional=onRegionalStreet?'yes':'no'
-  label.dataset.resume=newest?'yes':'no'
-  label.querySelector('span').textContent=onRegionalStreet?'Build here':newest?'Resume build':'Build'
-  label.title=onRegionalStreet?'Build this street':newest?'Continue building · '+newest.name:'Build'
-  label.setAttribute('aria-label',onRegionalStreet?'Build here':newest?'Resume build · '+previewName(newest):'Build')
+// HUD navigation uses the same local summaries and reader as the sheet.
+// Keep the target in memory, never in markup, public map data or analytics.
+let onRegionalStreet=false,doorMode='',hudChoice,pinnedBuild,hudTimer
+const failedChecks=new Set()
+const buildRef=({id,build,kit,navigation})=>({id,build,kit,navigation})
+export const buildSubject=secondary=>!secondary&&(doorMode||onRegionalStreet)||hudChoice?.id
+function paintBuild(button,state,label,name=label){
+  if(button.dataset.state!==state)button.dataset.state=state
+  const text=button.querySelector('span')
+  if(text.textContent!==label)text.textContent=label
+  if(button.title!==name){
+    button.title=name
+    button.setAttribute('aria-label',name)
+  }
 }
-export function regionalBuild(active){
-  if(active===onRegionalStreet)return
+function updateBuildButton(){
+  const main=el('buildMode'),extra=el('buildProgress')
+  if(!main||!extra)return
+  clearTimeout(hudTimer)
+  const now=serverTime(),row=hudBuild(model.local,pinnedBuild,now)
+  const context=doorMode||onRegionalStreet
+  const {state,label}=buildStatus(row,now,failedChecks.has(row?.id))
+  hudChoice=row&&{...buildRef(row),state}
+  if(!context&&main.dataset.regional!=='yes'&&main.dataset.resume&&main.dataset.resume!==(row?'yes':'no'))
+    navigationCheck(row?'hud.resume':'hud.build')
+  main.dataset.regional=onRegionalStreet?'yes':'no'
+  main.dataset.door=doorMode
+  main.dataset.resume=row?'yes':'no'
+  if(context){
+    if(doorMode==='view')paintBuild(main,'review','View build','View this interior')
+    else paintBuild(main,'here','Build here',doorMode?'Build here · This interior':'Build here · This area')
+  }
+  // The contextual action stays put. Keep its companion out of the
+  // touch rails and expose the complete label to assistive technology.
+  const pending=workingOn(row)||row?.startedAt||row?.checkedAt||row?.direct||row?.report
+  extra.hidden=!context||!!draftId||state!=='ready'&&(!pending||state==='review'||row?.returnStage==='saved')
+  if(!context||!extra.hidden){
+    const short=state==='building'&&row.report?label.replace('Building ',''):state==='ready'?'Preview':label
+    paintBuild(context?extra:main,state,context?short:label,row?label+' · '+previewName(row):label)
+  }
+  // Expire the indicator even if no further reports arrive. Focus and
+  // visibility restoration also refresh the index. No frame-loop polling.
+  if(!document.hidden&&waiting(row)){
+    const deadline=recentBuild(row,now)?Math.min(row.returnEnd,row.returnTime+recentWindow):row.returnEnd
+    if(deadline>now)hudTimer=setTimeout(updateBuildButton,Math.min(2147483647,deadline-now+20))
+  }
+}
+export function regionalBuild(active,door=''){
+  if(active===onRegionalStreet&&door===doorMode)return
+  if(active!==onRegionalStreet){
+    navigationCheck(active?'ghost.enter':'ghost.leave')
+    if(active)navigationCheck('street.shown')
+  }
   onRegionalStreet=active
-  navigationCheck(active?'ghost.enter':'ghost.leave')
-  if(active)navigationCheck('street.shown')
+  doorMode=door
   updateBuildButton()
 }
 function refreshLocal(redraw=false){
@@ -1185,6 +1222,7 @@ async function readLocal(n,redraw){
     const newest=groupDrafts(rows.filter(d=>!d.error&&!d.stale&&!d.missingPart&&!d.pending)).newest
     // A restored receipt must never obscure a working preview on the same spot.
     const pins=[...markers,...started]
+    for(const id of failedChecks)if(!rows.some(r=>r.id===id&&waiting(r)))failedChecks.delete(id)
     model.local={rows,choices,markers,pins,newest}
     model.noStorage=false
     updateBuildButton()
@@ -1558,6 +1596,7 @@ async function resumeBuild(row,route){
       rememberChoice(row)
       markBuild(row.id,{resumed:true}).catch(()=>{})
     }
+    if(failedChecks.has(row.id))row.deliveryProblem='Return not confirmed. We’ll retry when connected, or you can upload the file.'
     locate(row,'downloaded',route)
     if(!model.direct||!location.hash.startsWith('#br-'))displayReceipt(row)
     if(waiting(row))scheduleReturns(100)
@@ -2466,7 +2505,6 @@ function reportPass(row,step,from,to){
 // bytes. Match both the issued kit and the signed receipt's exact file.
 const focusedKit=()=>model.stage==='downloaded'&&el('creatorMap').open&&!model.resumeRow?.volatile?model.resumeRow?.id:null
 const idleSheet=()=>!currentUpload&&!model.busy&&!el('buildPanel').open&&!el('builderInfo')?.open&&!el('feedbackDialog')?.open
-const validLocal=d=>!d.kit&&!d.shared&&!d.pending&&!d.error&&!d.stale&&!d.offline&&!d.trial&&!d.progress&&!d.missingPart
 const blockedReturn=d=>!d.shared&&!d.kit&&!d.edit&&d.conflict&&d.error&&
   (d.step==='site.overlap'||d.step==='publish.conflict')
 const matchesRoute=(d,key)=>d.navigation===key.navigation&&(!key.stamp||d.fileStamp===key.stamp)
@@ -2574,6 +2612,10 @@ const scheduleReturns=watchReturns({focused:focusedKit,report:reportPass,collect
       return
     }
     const current=focusedKit()
+    if(row){
+      if(error&&waiting(row))failedChecks.add(row.id)
+      else failedChecks.delete(row.id)
+    }
     if(row&&!error){
       if(!recentBuild(row,serverTime()))clearSignals()
       changes?.postMessage('refresh')
@@ -3492,6 +3534,12 @@ export function bindStudio(cancel,gameplay,plan,gameMarker,publicationView){
     if(el('buildPanel').parentElement===el('mapSheet'))closePanel()
     if(currentUpload?.fromMap||currentKit)interrupt()
     el('buildMode').setAttribute('aria-expanded','false')
+    el('buildProgress').setAttribute('aria-expanded','false')
+    const last=model.resumeRow
+    if(last&&!last.volatile){
+      pinnedBuild=workingOn(last)||validLocal(last)?buildRef(last):undefined
+      updateBuildButton()
+    }
     track('map_exit')
     const done=model.returnView;model.returnView=null
     activityLabels.clear()
@@ -3915,12 +3963,15 @@ export async function openStudio({ll,vicinity,door,street,pickup,ref,city,cityId
   if(!modal.open){modal.showModal();track('map')}
   el('globe').setAttribute('aria-expanded','true')
   el('buildMode').setAttribute('aria-expanded','true')
+  if(!el('buildProgress').hidden)el('buildProgress').setAttribute('aria-expanded','true')
   el('expandMap').setAttribute('aria-expanded','true')
   hideFind()
   const controller=model.controller??=chart(el('plan'),model,handle)
   model.pin=pin||freshPin()
   const at=point||pin?.point
   const shortcut=mode==='resume'&&!viewport&&!ll&&!at&&!city&&!existing
+  const target=shortcut&&hudChoice
+  const jump=target?.state==='ready'
   reset(shortcut||ref?'restoring':'browse')
   model.saved=null;model.region=city||'malmo';model.startedBuild=false;model.problem=''
   model.ready=false;model.returnView=onReturn;model.spawn=spawn
@@ -3933,12 +3984,32 @@ export async function openStudio({ll,vicinity,door,street,pickup,ref,city,cityId
   const local=refreshLocal(true).then(async()=>{
     if(ref)return followBuild(ref,token)
     if(!shortcut||selectionId!==token||!modal.open||model.stage!=='restoring'||!model.building)return
-    const d=model.local?.newest
+    const d=target?exactBuild(model.local?.rows||[],target):model.local?.newest
+    if(jump&&d&&buildStatus(d,serverTime()).state==='ready'){
+      // Re-check the committed file and all city parts before the shortcut.
+      // Closing or navigating away cancels even a slow local read.
+      try{
+        for(const id of d.ids||[d.id]){
+          const {draft}=await readBuild(id,true)
+          if(draft.shared)throw Error('Already published')
+        }
+        if(!here(token)||model.stage!=='restoring')return
+        const ctx=startAttempt({...d,resumed:true},'retry')
+        recordCheck('draft.recovered',ctx)
+        return previewJump(d.ids?.[0]||d.id,ctx)
+      }catch{
+        if(!here(token)||model.stage!=='restoring')return
+        dismiss(false)
+        issue('Couldn’t open this preview. Check Your drafts or upload the original file.')
+        return
+      }
+    }
     const direct=d&&!d.error&&!d.pending&&!d.stale&&!d.offline&&(!d.kit||!d.legacy)
     if(!direct){
       reset('browse')
       render()
       controller.buildOverview(false)
+      if(!d&&target)issue('This build is no longer available here. Check Your drafts.')
     }
     if(d)try{await resumeBuild(d)}catch{
       if(!modal.open)return

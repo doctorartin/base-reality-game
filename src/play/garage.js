@@ -99,9 +99,9 @@ function cast(g,key){
 
 // One small atlas for the entire fleet. The reserved fictional letter Q
 // keeps the Swedish-style plate numbers distinct from real registrations.
-let badges
-function decals(){
-  if(badges)return badges
+const badges=new Map()
+function decals(mark){
+  if(badges.has(mark))return badges.get(mark)
   const chart=document.createElement('canvas')
   chart.width=512;chart.height=512
   const c=chart.getContext('2d')
@@ -109,40 +109,49 @@ function decals(){
     const y=64*i
     c.fillStyle='#222930';c.fillRect(0,y,320,64)
     c.fillStyle='#fcfcf5';c.fillRect(5,y+5,310,54)
-    c.fillStyle='#004796';c.fillRect(5,y+5,31,54)
-    c.fillStyle='#ffe449'
-    for(let n=0;n<10;n++)c.fillRect(19+8*cos(n*PI/5),y+18+8*sin(n*PI/5),2,2)
-    c.fillStyle='#ffffff';c.font='bold 22px sans-serif';c.fillText('S',12,y+52)
-    c.fillStyle='#161c21';c.font='bold 53px monospace'
-    c.fillText(['BRQ 52K','TQF 39M','QEB 16A','VKQ 68L','QJL 49Z','SQH 62W','LQK 07D'][i],57,y+51)
+    if(mark==='SE'){
+      c.fillStyle='#004796';c.fillRect(5,y+5,31,54)
+      c.fillStyle='#ffe449'
+      for(let n=0;n<10;n++)c.fillRect(19+8*cos(n*PI/5),y+18+8*sin(n*PI/5),2,2)
+      c.fillStyle='#ffffff';c.font='bold 22px sans-serif';c.fillText('S',12,y+52)
+    }else if(mark==='US'){
+      c.fillStyle='#164561';c.fillRect(5,y+5,310,10)
+      c.fillStyle='#efb645';c.fillRect(277,y+6,31,10)
+    }
+    c.fillStyle=mark==='US'?'#173956':'#161c21'
+    c.font='bold '+(mark==='US'?46:53)+'px monospace'
+    c.fillText(['BRQ 52K','TQF 39M','QEB 16A','VKQ 68L','QJL 49Z','SQH 62W','LQK 07D'][i],mark==='SE'?57:46,y+51)
   }
   c.save();c.translate(324,0);c.rotate(PI/2);c.translate(0,-183)
   c.fillStyle='#fafaf4';c.fillRect(0,0,512,180)
   c.fillStyle='#003e85';c.font='900 154px sans-serif';c.textAlign='center'
-  c.fillText('POLIS',256,146,487)
+  if(mark!=='symbol')c.fillText(mark==='SE'?'POLIS':'POLICE',256,146,487)
   c.restore()
   const t=new T.CanvasTexture(chart)
   t.colorSpace=T.SRGBColorSpace;t.anisotropy=4
-  return badges=new T.MeshLambertMaterial({map:t})
+  const material=new T.MeshLambertMaterial({map:t})
+  badges.set(mark,material)
+  return material
 }
-function badge(g,x,y,z,angle,w,h,row){
+function badge(g,x,y,z,angle,w,h,row,mark){
   const p=new T.PlaneGeometry(w,h),uv=p.attributes.uv
   for(let i=0;i<4;i++){
     const u=uv.getX(i),v=uv.getY(i)
     if(row===null)uv.setXY(i,(326+v*176)/512,1-(6+u*500)/512)
     else uv.setXY(i,(2+u*316)/512,1-(row*64+62-60*v)/512)
   }
-  const o=mesh(g,p,decals(),x,y,z)
+  const o=mesh(g,p,decals(mark),x,y,z)
   o.rotation.y=angle
   return o
 }
 const marks=new Map()
-export function plates(g,row,nose=2.21,rear=-2.208,h=.55){
-  const key=[row,nose,rear,h].join()
+export function plates(g,row,nose=2.21,rear=-2.208,h=.55,mark='SE'){
+  const key=[row,nose,rear,h,mark].join()
   if(!marks.has(key)){
     const parts=new T.Group()
-    badge(parts,nose,.435,0,PI/2,.521,.112,row)
-    badge(parts,rear,h,0,-PI/2,.521,.112,row)
+    const [w,d]=mark==='US'?[.312,.155]:[.521,.112]
+    badge(parts,nose,.435,0,PI/2,w,d,row,mark)
+    badge(parts,rear,h,0,-PI/2,w,d,row,mark)
     marks.set(key,cast(parts).children[0])
   }
   const copy=marks.get(key).clone()
@@ -170,8 +179,9 @@ export function fleetDetail(m,far){
   m.distantBody.visible=use
 }
 
-function patrol(g){
-  // Blue and fluorescent yellow bands wrap the door sills and back
+function patrol(g,mark){
+  const stripe=mark==='US'?0x183450:lemon
+  // The accent bands wrap the door sills and back
   // corners. Keep the tailgate, roof rails and light bar legible from chase.
   for(const side of [-1,1]){
     const a=side>0?0:PI
@@ -182,15 +192,15 @@ function patrol(g){
       box(g,black,x,.871,side*.922,.143,.029,.019)
       box(g,chrome,x,.879,side*.934,.107,.013,.012)
     }
-    badge(g,0,.68,side*.914,a,1.062,.364,null)
+    badge(g,0,.68,side*.914,a,1.062,.364,null,mark)
     for(const dir of [-1,1]){
       box(g,blue,.789*dir,.669,.915*side,.486,.375,.026)
-      box(g,lemon,.81*dir,.324,.902*side,.446,.238,.024)
-      box(g,lemon,1.39*dir,dir>0?.77:.81,.879*side,.656,.119,.039).rotation.z=dir>0?-.103:.02
+      box(g,stripe,.81*dir,.324,.902*side,.446,.238,.024)
+      box(g,stripe,1.39*dir,dir>0?.77:.81,.879*side,.656,.119,.039).rotation.z=dir>0?-.103:.02
       box(g,blue,1.892*dir,.49,.845*side,.245,.31,.045).rotation.y=side*dir*.186
     }
-    for(let i=-1;i<=1;i++)box(g,i?blue:lemon,i*.38,.323,side*.908,.376,.243,.027)
-    box(g,lemon,-1.884,.802,side*.844,.335,.16,.039).rotation.y=-side*.151
+    for(let i=-1;i<=1;i++)box(g,i?blue:stripe,i*.38,.323,side*.908,.376,.243,.027)
+    box(g,stripe,-1.884,.802,side*.844,.335,.16,.039).rotation.y=-side*.151
     box(g,blue,-2.163,.742,side*.292,.065,.201,.452)
     box(g,blue,-2.109,.486,side*.583,.081,.195,.386)
     for(let j=0;j<4;j++)box(g,j%2?lemon:blue,-2.19,.347,(j+.51)*.182*side,.043,.194,.179)
@@ -204,8 +214,8 @@ function patrol(g){
   }
   box(g,black,-.36,1.618,0,.231,.031,1.479)
   box(g,chrome,-.36,1.678,0,.199,.073,.42)
-  badge(g,-2.205,.773,0,-PI/2,.686,.227,null)
-  badge(g,1.525,.817,0,-PI/2,.79,.263,null).rotation.set(-1.4,PI/2,0,'YXZ')
+  badge(g,-2.205,.773,0,-PI/2,.686,.227,null,mark)
+  badge(g,1.525,.817,0,-PI/2,.79,.263,null,mark).rotation.set(-1.4,PI/2,0,'YXZ')
 }
 
 function wheel(g,x,z,r,width,motor=false){
@@ -427,10 +437,10 @@ const templates=new Map()
 // The original scripted departures keep their own models and drivers.
 export const streetFleet=['compact','estate','ev','petrol','estate','police','compact','ev']
 
-export function fleetMesh(kind,index=0){
+export function fleetMesh(kind,index=0,mark='SE'){
   if(kind==='forklift'||kind==='scooter'||kind==='motorcycle'||kind==='jetski'||kind==='speedboat')index=0
   const paintwork=[0x769899,0xd8d6cb,0x853331,0x345278,0xafbcc5,0x373f4a,0x6a7c61]
-  const row=Math.abs(index)%paintwork.length,key=kind+'-'+row
+  const row=Math.abs(index)%paintwork.length,key=kind+'-'+row+'-'+mark
   if(!templates.has(key)){
     const g=new T.Group(),paint=paintwork[row]
     const colour=kind==='police'?white:kind==='sport'?0xb81f31:kind==='truck'?0x1b645f:paint
@@ -442,7 +452,7 @@ export function fleetMesh(kind,index=0){
       case 'jetski':case 'speedboat':extra=hull(g,kind==='jetski',kind==='jetski'?0xeda62d:0x205087);break
       case 'truck':case 'van':
         commercial(g,kind==='truck',colour)
-        plates(g,row,kind==='truck'?2.767:2.411,kind==='truck'?-2.799:-2.422,.425)
+        plates(g,row,kind==='truck'?2.767:2.411,kind==='truck'?-2.799:-2.422,.425,mark)
         break
       default:
         streetCarLook(g,{mesh,box},colour,kind)
@@ -450,8 +460,8 @@ export function fleetMesh(kind,index=0){
         for(const m of g.children)if(m.position.x>.79&&m.position.x<.9&&Math.abs(m.position.z)>.84)
           m.position.z-=Math.sign(m.position.z)*.056
         undercarriage(g,box,!['sport','ev'].includes(kind))
-        if(kind==='police')patrol(g)
-        plates(g,row)
+        if(kind==='police')patrol(g,mark)
+        plates(g,row,2.21,-2.208,.55,mark)
     }
     cast(g,!extra&&kind!=='scooter'&&kind!=='motorcycle'?key:null)
     if(extra)g.add(extra)

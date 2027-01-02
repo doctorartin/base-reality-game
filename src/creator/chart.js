@@ -12,6 +12,7 @@ import {streetTiles} from './street-tiles.js'
 import {regionalScene,regionAt,regionalMatches,exactCoordinates} from './reference.js'
 import {crossingOf} from '../malmo/links.js'
 import {regionalLayer} from '../map-layers.js'
+import {indexLocalities} from './locality.js'
 import countries from '../atlas.gz'
 import neighbourhoods from '../city-maps.gz'
 import towns from '../places.gz'
@@ -21,12 +22,18 @@ import {pinRing} from './picker.js'
 import {bounds2} from './contours.js'
 import {cityNames,wrap,mDist,project,selectionKey,contains,delta,atCity,local,streetMouth} from './site.js'
 const inflate=b=>new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
-let earth,surveyed
+let earth,surveyed,borders
 // Share the existing licensed extracts with the walk map. Do not fetch
 // screenshots or include raster imagery in a creation kit.
 export const cityExtracts=()=>surveyed??=inflate(neighbourhoods).catch(e=>{surveyed=null;throw e})
+export function gazetteer(){
+  return borders??=Promise.all([inflate(countries),inflate(towns)]).then(([[regions],places])=>{
+    indexLocalities(regions,places)
+    return {regions,places}
+  }).catch(e=>{borders=null;throw e})
+}
 export async function globe(){
-  return earth??=Promise.all([inflate(countries),inflate(towns),cityExtracts()]).then(([[regions],places,extracts])=>({regions,places,extracts})).catch(e=>{earth=null;throw e})
+  return earth??=Promise.all([gazetteer(),cityExtracts()]).then(([hints,extracts])=>({...hints,extracts})).catch(e=>{earth=null;throw e})
 }
 const cityCache=new WeakMap()
 function clip(row){

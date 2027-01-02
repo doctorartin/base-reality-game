@@ -1,6 +1,8 @@
 import {marina} from './play/marina.js'
+import {streetMarks} from './play/markings.js'
 import {plates,fleetDetail} from './play/garage.js'
 import {cargoLift,restoreVehicle,steerBoat,driftBoat} from './play/handling.js'
+import {movingFixtures,resetStruck} from './creator/displacement.js'
 import {instantiate,packageBlocked,riderPose,vehicleFits} from './play/mobility.js'
 import {launchRoadster,flyRoadster,seriousImpact} from './tesla-stunt.js'
 import {vehicleMargin} from './playable.js'
@@ -90,7 +92,7 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
     offenceTime=.85
     outside.onTrafficOffence?.('collision',m,hit)
   }
-  const falling=[],bumped=[]
+  const falling=[],bumped=[],debris=movingFixtures()
   Object.assign(stats,{panes:0,rolls:0,airborne:0,shelters:0,steadies:0,tumbles:0})
   function breakPane(b,m){
     if(!glass.hit(b,m))return false
@@ -101,7 +103,7 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
   }
   const stops=[...new Set(boxes.map(b=>b.shelter).filter(Boolean))]
   const rollBus=busController(boxes,people,stairs,breakPane,busContact,passPerson,(m,p,forecast,probeOnly)=>
-    m.place?m.place.clearance(p.x,p.z)>1.59&&m.place.roomClear(p.x,p.z,null,1.59):
+    m.place?m.place.clearance(p.x,p.z)>1.59&&(m.place.citySolid?!m.place.citySolid(p.x,p.z,1.59,probeOnly?null:districtImpact(m,!forecast)):m.place.roomClear(p.x,p.z,null,1.59)):
     m.stock?outside.stockholm.street(p.x-S,p.z-S,1.59):
     !outside.malmo||outside.malmo.nav.safe(p.x,p.z,0,1.59,probeOnly?null:districtImpact(m,!forecast),true),busStrike)
   let support=0
@@ -207,10 +209,12 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
   // Only an actual, moving vehicle may change the street. Forecasts
   // ignore the same yielding objects but never move them or the player.
   function districtImpact(m,active){
-    if(m.bike||!outside.malmo?.items)return null
-    if(!active)return outside.malmo.items.light
+    if(m.bike)return null
+    const items=outside.malmo?.items
+    if(!active)return p=>p.a?.debris===p||!!items?.light(p)
     return p=>{
-      if(!outside.malmo.items.scatter(p,m.vx,m.vz))return false
+      const loose=p.a?.debris===p
+      if(!(loose?debris.strike(p,m.vx,m.vz):items?.scatter(p,m.vx,m.vz)))return false
       if(p.kind==='tree')stats.trees++
       else if(p.kind==='bicycle_parking')stats.bikes++
       else stats.signs++
@@ -223,9 +227,12 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
       (b.parts||b.kind==='bin'&&b.model)
   }
   function clearProp(m,b){
+    if(b.debris&&!m.bike&&abs(m.speed)>.001)return districtImpact(m,true)(b.debris)
     if(b.cargo){
-      if(m.bike&&b.id!=='cart'||m.forklift&&b.liftable||abs(m.speed)<.11||!b.push)return false
-      if(!b.push(m.vx*.86,m.vz*.86))return false
+      if(m.bike&&b.id!=='cart'||m.forklift&&b.liftable||abs(m.speed)<.001||!b.push)return false
+      if(!m.bike&&b.strikeCar){
+        if(!b.strikeCar(m.vx,m.vz))return false
+      }else if(!b.push(m.vx*.86,m.vz*.86))return false
       if(b.id==='cart'){
         const k=m.spec.mass/(m.spec.mass+.046)
         m.speed*=k;m.vx*=k;m.vz*=k
@@ -384,7 +391,7 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
       m.damage=markProp;m.lights=rearLights(m.mesh,false,m.kind)
       if(m.kind)m.lights.position.x=2.2-m.length*.5+(m.forklift||m.kind==='truck'||m.kind==='van'?.015:.039)
       if(m.forklift)m.lights.scale.z=.82
-      if(m.mesh.userData.driveModel&&!m.kind&&!m.tesla)m.plates=plates(m.mesh,Math.abs(fleet.indexOf(m))%7)
+      if(m.mesh.userData.driveModel&&!m.kind&&!m.tesla)m.plates=plates(m.mesh,Math.abs(fleet.indexOf(m))%7,2.21,-2.208,.55,streetMarks(m.place?.site))
     }
     m.mesh.rotation.order='YXZ'
   }
@@ -486,6 +493,11 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
     }
     bikesHit.length=0
     for(const p of bumped){p.bump=0;p.vehicleHit=null}
+    debris.reset()
+    if(outside.stockholm){
+      resetStruck(outside.stockholm.nav.fixtures||[])
+      resetStruck(outside.stockholm.objects||[])
+    }
     falling.length=bumped.length=0
     for(const k in stats)stats[k]=0
     marks.reset()
@@ -738,9 +750,10 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
       if(!cargo.allowed(m,x,z,a))return loadContact?.obstacle||true
     }
     if((m.place||m.stock||outside.malmo)&&vehicleMargin(m,x,z,c,s)<.02)return true
+    const impact=active&&abs(m.speed)>.001?districtImpact(m,true):null
     if(m.place){
-      if(packageBlocked(m,x,z,c,s))return true
-    }else if(m.stock?outside.stockholm.blockedCar(m,x,z,c,s):outside.malmo?.nav.car(m,x,z,c,s,active&&abs(m.speed)>.001?districtImpact(m,true):null,true))return true
+      if(packageBlocked(m,x,z,c,s,impact))return true
+    }else if(m.stock?outside.stockholm.blockedCar(m,x,z,c,s,impact):outside.malmo?.nav.car(m,x,z,c,s,impact,true))return true
     if(overlaps(m,next,stairs,c,s))return stairs
     if(!active&&inWater(x,z))return true
     for(const b of boxes){
@@ -1633,6 +1646,7 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
       place(m)
     }
     for(const m of bikesHit)if(!m.flight)m.mesh.rotation.x=(m.docked?m.home.lean:m.roll+m.spin*bank(m))+m.fall*.92*sin(PI*m.hitTime/.58)
+    if(debris.count)debris.step(h)
     for(let i=falling.length-1;i>=0;i--){
       const b=falling[i];b.time+=h
       const span=b.span||.43
@@ -1943,7 +1957,7 @@ export function ride(outside, player, notify, crash=()=>false, camera, observeCo
       if(p.armed)p.armed.spark.visible=false
       displace({x:player.x,z:player.z,vx:roll.x*10,vz:roll.z*10},p,side)
     },
-    idle(dt){if(mode!=='foot')return;if(shell.count||marks.count||marks.cloud.count||marks.sparks.count||impactView||glass.active||bikesHit.length||falling.length||bumped.length||stops.some(s=>s.down&&s.time<.47)||fleet.some(m=>m.tumble||m.airTime||m.rest||m.vx||m.vz||m.yawRate))update(dt,0,0);else roadUsers.update(dt,v,selected)},
+    idle(dt){if(mode!=='foot')return;if(shell.count||marks.count||marks.cloud.count||marks.sparks.count||impactView||glass.active||bikesHit.length||debris.count||falling.length||bumped.length||stops.some(s=>s.down&&s.time<.47)||fleet.some(m=>m.tumble||m.airTime||m.rest||m.vx||m.vz||m.yawRate))update(dt,0,0);else roadUsers.update(dt,v,selected)},
     visibility(show,pressure=0,aim=false){
       const range=pressure>=2?39:58
       for(const m of fleet){

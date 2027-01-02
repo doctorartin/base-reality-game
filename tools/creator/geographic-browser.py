@@ -250,7 +250,8 @@ def ghost_walk(s):
         assert s.at('#buildMode').is_hidden() and 'Review & publish' in s.at('#buildBadge').text_content()
         if not inside:
             assert s.at('#street').text_content()=='Unbuilt area'
-            assert s.at('#city').text_content()=='Help build it'
+            assert s.at('#city').text_content()=='' and s.at('#city').is_hidden()
+            assert s.at('#place .area-warning').is_visible()
             s.e("document.getElementById('streetCrossing').getAnimations().forEach(a=>{a.pause();a.currentTime=530})")
             s.shot('preview-walk-out',False)
             s.e("document.getElementById('streetCrossing').getAnimations().forEach(a=>a.play())")

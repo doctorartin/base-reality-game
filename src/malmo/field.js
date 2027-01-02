@@ -4,6 +4,7 @@
 // No tile server, account, geo lookup, multiplayer or new build rights.
 import * as T from 'three'
 import packed from './region-field.gz'
+import {market} from './ground-cuts.js'
 import {Batch,bounds,quad} from '../stockholm/geometry.js'
 import {inside,along} from '../stockholm/streets.js'
 import {es,scale} from './places.js'
@@ -98,6 +99,9 @@ function buildingFaces(ring,cuts){
   if(faces.some(face=>face.length>1))throw Error('Check the building perimeter before connecting this place.')
   return faces
 }
+// The market's cobbles replace the matching portion of the underlying
+// field. Keep the road/walk overlays and all mounted package cuts intact.
+const marketBox=bounds(market)
 function surface(batch,c,atlas,step,extent,cuts){
   const [i,j,clear=1,base,walk,road,homes=[], ,refs=[]]=c.raw
   const x=i*step,z=j*step
@@ -106,7 +110,12 @@ function surface(batch,c,atlas,step,extent,cuts){
     if(!cuts.length)return batch.surface(p,...args)
     for(const face of subtract(p,cuts))batch.surface(face,...args)
   }
-  const earth=p=>floor(p,-.054,colour.earth,A.pavement,6.4,5.3)
+  const square=!apart([x,z,x+step,z+step],marketBox)
+  function earth(p){
+    if(!square)return floor(p,-.054,colour.earth,A.pavement,6.4,5.3)
+    for(const patch of clipContours(p,market,true))floor(patch,-.054,colour.earth,A.pavement,6.4,5.3)
+    for(const patch of clipContours(p,market))floor(patch,-.024,0xc7bdac,A.cobble,2.497,2.497)
+  }
   if(base===1)earth([full(x,z,step)])
   else for(const p of base||[])earth(rings(p))
   for(const p of walk||[])floor(rings(p),-.013,colour.walk,A.pavement,5.6,4.2)
@@ -120,8 +129,8 @@ function surface(batch,c,atlas,step,extent,cuts){
     const size=sqrt((r-l)*(b-t)),h=size<9?3.5:size<19?6.6:9.5+3*(id%4)
     const color=shades[id%shades.length]
     for(const [part] of buildingFaces(ring,cuts)){
-      batch.extrude(part,-.08,h+.08,color,A.plaster,9,0x959995)
-      batch.extrude(part,-.06,.4,0x989992,A.dressed,4,0,false)
+      batch.extrude(part,.34,h-.34,color,A.plaster,9,0x959995)
+      batch.extrude(part,-.08,.42,0x989992,A.dressed,4,0,false)
       colliders.push([part,h])
     }
   }

@@ -4,6 +4,7 @@
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {alignWeapon} from '../people.js'
+import {officerWord} from './markings.js'
 import {dressOfficer} from '../polis.js'
 
 const {sin,cos,PI,abs,max,min}=Math,tau=2*PI,sides=[-1,1]
@@ -145,7 +146,8 @@ function attach(parent,part,name,x=0,y=0,z=0){
   if(part.isMesh)part.receiveShadow=!part.material.isMeshBasicMaterial
   return part
 }
-function flag({face},map,w){
+function flag({face,mark},map,w){
+  if(mark&&mark!=='SE')return
   function stripe(c,x,y,a,b,h){
     const p=(u,v)=>map(u*w,v*w,h)
     face(c,p(x,y),p(a,y),p(a,b),p(x,b))
@@ -154,12 +156,13 @@ function flag({face},map,w){
   stripe(0xffce36,-.5,-.0625,.5,.0625,.001)
   stripe(0xffce36,-.1875,-.3125,-.0625,.3125,.0012)
 }
-function polis({face},map,w,c=navy){
+function polis({face,mark},map,w,c=navy){
   // Condensed block letters on either a door, the bonnet or a barrier.
   const stroke=(x,y,a,b)=>{
     const p=(u,v)=>map(w*(u-15)/30,w*(v-4)/30)
     face(c,p(x,y),p(a,y),p(a,b),p(x,b))
   }
+  if(mark&&mark!=='SE')return officerWord(mark,(x,y,w,h)=>stroke(x,y,x+w,y+h),30)
   for(const s of [[0,0,1.8,8],[1.8,6.4,5.6,8],[4,3.3,5.6,6.4],[1.8,3,4,4.6],
     [7,0,8.8,8],[8.8,0,11.3,1.6],[8.8,6.4,11.3,8],[11.3,0,13,8],
     [14.5,0,16.3,8],[16.3,0,19.5,1.6],[21,0,22.8,8],
@@ -703,8 +706,9 @@ function helmet(b,far){
     box(web,0,.136,-.146,.096,.057,.032)
   }
 }
-function gunner(){
+function gunner(mark){
   const torso=kit(.491),head=kit(.427),skin=0xb88b72
+  torso.mark=head.mark=mark
   jacket(torso,true,skin)
   torso.cut(camo,[[-.215,.185,.126],[-.065,.194,.135],[.03,.185,.122]],10)
   for(const s of sides){
@@ -757,12 +761,12 @@ function trousers(b,s,part,far){
     if(!far)for(let i=0;i<3;i++)box(steel,0,.011+i*.01,.103-.011*i,.072,.005,.009)
   }
 }
-function fieldUniform(p){
+function fieldUniform(p,mark){
   const material=splinter()
   function tailor(joint,key,draw,hand){
     const mesh=joint.children.find(m=>m.isMesh)
     function fit(far){
-      const shape=batch(key+Number(far),b=>draw(b,far),.491)
+      const shape=batch(key+Number(far)+(mark==='SE'?'':'-neutral'),b=>{b.mark=mark;draw(b,far)},.491)
       if(!hand)return shape
       // Keep the original palm and finger indices first, including the
       // exact offsets owned by handShape's live grip interpolation.
@@ -780,14 +784,17 @@ function fieldUniform(p){
     joint.detail=far=>{mesh.geometry=far?low:high;mesh.material=material}
     joint.detail(false)
   }
-  p.g.name='Swedish field uniform'
+  p.g.name=mark==='SE'?'Swedish field uniform':'Field uniform'
   tailor(p.trunk,'jacket'+p.skin,(b,far)=>jacket(b,far,p.skin))
   for(const l of p.limbs){
     tailor(l.arm,'sleeve'+l.s,(b,far)=>sleeve(b,l.s,far))
     tailor(l.elbow,'cuff',forearm,l)
     for(const part of ['hip','knee','foot'])tailor(l[part],part+l.s,(b,far)=>trousers(b,l.s,part,far))
   }
-  const hi=batch('helmet',b=>helmet(b,false),.417),lo=batch('helmet far',b=>helmet(b,true),.417)
+  const hatShape=far=>batch('helmet'+(far?' far':'')+(mark==='SE'?'':'-neutral'),b=>{
+    b.mark=mark;helmet(b,far)
+  },.417)
+  const hi=hatShape(false),lo=hatShape(true)
   const hat=attach(p.head,new T.Mesh(hi,material),'Field helmet'),detail=p.head.detail
   p.head.detail=far=>{detail(far);hat.geometry=far?lo:hi}
   // The simplified pedestrian silhouette is baked before uniform fitting.
@@ -849,9 +856,9 @@ function flare(parent,x,y,z,size){
 
 // Call aim after pose / fieldPose on an active responder. Reuse the game's
 // existing two-hand solution, without giving a pedestrian the player state.
-export function uniform(p,military=false){
-  if(military)fieldUniform(p)
-  else dressOfficer(p,p.identity.face===7)
+export function uniform(p,military=false,mark='SE'){
+  if(military)fieldUniform(p,mark)
+  else dressOfficer(p,p.identity.face===7,mark)
   const gun=attach(p.trunk,new T.Mesh(batch(military?'carbine':'sidearm',b=>serviceArm(b,military)),splinter()),
     military?'Service carbine':'Police sidearm')
   gun.scale.setScalar(.92)
@@ -874,13 +881,17 @@ const models={
   tank:[7.6,3.55,2.7,tankBody],truck:[6.85,2.5,3.68,truckBody],
   patrol:[4.85,1.94,1.77,patrolBody],barrier:[.72,3.3,1.24,barrier],
 }
-export function responseVehicle(kind){
+export function responseVehicle(kind,mark='SE'){
   const [length,width,height,draw]=models[kind]
   const tank=kind==='tank',truck=kind==='truck',mesh=new T.Group()
   mesh.name=kind
   const mat=tank||truck?splinter().clone():
     new T.MeshPhongMaterial({vertexColors:true,side:T.DoubleSide,shininess:27,specular:0x363f44})
-  const body=(parent,key,make,...pos)=>attach(parent,new T.Mesh(batch(key,make),mat),key,...pos)
+  const variant=mark==='SE'?'':tank||truck?'-neutral':'-'+mark
+  const body=(parent,key,make,...pos)=>attach(parent,new T.Mesh(batch(key+variant,b=>{
+    b.mark=mark
+    make(b)
+  }),mat),key,...pos)
   body(mesh,kind+' body',draw)
   if(!cache.has('contact'))cache.set('contact',shade())
   attach(mesh,new T.Mesh(cache.get('contact'),contact),'Ground contact').scale.set(length*1.14,1,width*1.31)
@@ -894,8 +905,8 @@ export function responseVehicle(kind){
     const fx=flare(barrel,tank?4.574:1.258,0,0,tank?3.5:1.45)
     muzzle=fx.muzzle;spark=fx.spark
     if(truck){
-      if(!cache.has('gunner'))cache.set('gunner',gunner())
-      crew=attach(turret,new T.Mesh(cache.get('gunner'),mat),'Gunner',-.377,-.479,0)
+      if(!cache.has('gunner'+variant))cache.set('gunner'+variant,gunner(mark))
+      crew=attach(turret,new T.Mesh(cache.get('gunner'+variant),mat),'Gunner',-.377,-.479,0)
       crew.rotation.set(0,PI/2,0,'YXZ')
     }
   }

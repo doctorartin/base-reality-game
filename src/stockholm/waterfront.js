@@ -4,7 +4,7 @@ import {subway} from './plattan.js'
 import {Batch,from,tau,oval,loops,length} from './geometry.js'
 import {M} from './surfaces.js'
 import {ridge} from './landmarks.js'
-import {elevation,flag,lantern,cafe,cream,granite,sill,coal,iron,copper,gold,brass} from './streetscape.js'
+import {elevation,localProp,flag,lantern,cafe,cream,granite,sill,coal,iron,copper,gold,brass} from './streetscape.js'
 import {liftTop,spans,deck,shaft} from './skywalk.js'
 const {cos,sin,PI}=Math
 // The long section is an exposed footbridge. Offset intersections of the
@@ -117,7 +117,7 @@ function lift(b,d,nav){
   flag(b,x,37.49,z,6.49,-.69,3.28)
   for(const k of [-1,1]){
     const [u,v]=p.at(k*5.25,-3.85)
-    lantern(d,u,v)
+    lantern(d,u,v,4.18,nav)
   }
   const f=elevation(b,-473.33,2007.02,1.365)
   f.block(0,9.52,-2.49,45.67,19.04,5.65,0xe5c995,M.stone)
@@ -143,7 +143,7 @@ function galleries(b,d,nav){
   for(const k of [-1,1]){
     for(const i of [1,3])q.column(k*i*2.791,17.872,2.97,.545,10.25,sill)
     const [X,Z]=m.at(k*14,8.341)
-    lantern(d,X,Z,5.3)
+    lantern(d,X,Z,5.3,nav)
   }
   for(let i=0;i<9;i++)q.block(0,(9-i)*.077,3.1+i*.552,21.23,(9-i)*.154,.57,granite,M.granite)
   m.sign(0,28.69,2.691,17.5,1.785,'NATIONALMUSEUM','#e2c7a6','#413728')
@@ -347,8 +347,9 @@ function slussen(b,d,nav,data){
   terrace.sign(-7.91,3.54,.166,11.34,.677,'M Ä L A R T E R R A S S E N','#4b473d','#f6e5bb')
   for(const j of [0,1,2,3,4]){
     const [x,z]=terrace.at(-20+4.23*j,4.16)
+    const seat=localProp(d,nav,'table',x,z)
     cafe(d,x,z,0,-.212,j%2?0x873829:0x44503b)
-    nav.box(x,z,2.85,1.32,-.212,0,1.24)
+    seat(2.46,1.22,2.3,-.212)
   }
   // Munkbrokajen stepped stone seats, looking back across the lock.
   const quay=elevation(d,-184,1240,.678)

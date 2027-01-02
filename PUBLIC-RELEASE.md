@@ -1,15 +1,15 @@
-# Base Reality V69
+# Base Reality V70
 
 [Play Base Reality](https://playbasereality.com/) · [Production source ZIP](https://playbasereality.com/source.zip) · [Release record](PUBLIC-RELEASE.json) · [Contribute](CONTRIBUTING.md)
 
-Released 2 January 2027. This is the reviewed source snapshot of the public game. The V69 release number comes from the hosting service. The package version in `package.json` has a different purpose.
+Released 2 January 2027. This is the reviewed source snapshot of the public game. The V70 release number comes from the hosting service. The package version in `package.json` has a different purpose.
 
 | Record | Value |
 | --- | --- |
-| Deployed source commit | `fa70a3da67b384b15b61e85c60b6d29cbc91015b` |
-| V69 source ZIP SHA-256 | `c53949d90372f1682481702d74fffdd7166ca75d3b44d70c7c2d00848485cf6d` |
-| Unpacked source | 861 files under `malmo-junction/` |
-| Production game.js SHA-256 | `41bbe47dd246d316b577400aa3315a90a5a9db406a83d7f51309de4a6ecccd15` |
+| Deployed source commit | `f52650b0190a0253c32c5e422878caacd01ba413` |
+| V70 source ZIP SHA-256 | `d6867151304e7f6b882e569b56027e64de12d04fc2d9500d9fcc47fb42066067` |
+| Unpacked source | 876 files under `malmo-junction/` |
+| Production game.js SHA-256 | `5e06498bc517ebd0b892e0c994c0ed09ad65f5fe2486f6763b7506a06e054103` |
 
 ## Changes since the V42 snapshot
 
@@ -36,10 +36,11 @@ Released 2 January 2027. This is the reviewed source snapshot of the public game
 - **V67** shows published coverage at wider zoom levels, distinguishes private and public crossings and keeps review controls within the mobile screen. Kits emphasize exploration and verified file delivery. An optional small-area return pass can relay real stages and a checked file to the issuing browser. [Builder guide](docs/builder-concierge.md)
 - **V68** keeps the three horizontal steps. Confirm the ZIP, send it with the start prompt and follow your assistant’s link to the matching private preview. New geographic kits support a single private return for the entire selection by default, including expansions. The checked file can return directly up to 256 KiB. Larger valid files use manual upload. The game shows signed AI estimates when supplied. Until the file is checked and saved, the preview stays locked. The information page holds recovery, privacy choices and feedback. Neither a ZIP nor a progress report reserves land.
 - **V69** lets builders add a specific neighbouring unit and undo it. New kits ask assistants to acknowledge the start and send every percentage they share. The AI step shows recent signed activity. A successful return pairs the final report with the checked file and gives the builder one link to their private preview. A nearby hammer is optional. Older ZIPs retain their original privacy settings.
+- **V70** adds landmark and local design research to new kits. Möllevångstorget has a new model of Arbetets ära, market stalls with usable fruit and street trees with branches and foliage. Vehicles can displace loose fixtures. The game also improves street surfaces, stairs, lifts, roofs and passage through clear openings. The button under the minimap now follows AI progress, opens private previews and offers the local street or interior when available.
 
 ## What matches the release
 
-The game, assets, build inputs, server code, package contracts, migrations and tests match the V69 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
+The game, assets, build inputs, server code, package contracts, migrations and tests match the V70 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
 
 For a clean comparison, open the repository at the desired commit, run the [local checks](CONTRIBUTING.md#local-checks) and compare the compiled client with the hash above. The worker can differ because it embeds the source download and local builds have no production account bindings or hosted assets. GitHub changes do not deploy the game.
 

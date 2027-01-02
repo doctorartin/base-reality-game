@@ -5,9 +5,11 @@ import {approachCars} from '../malmo/region-boundary.js'
 import {xz} from '../malmo/places.js'
 import {cityRuns} from '../malmo/flow.js'
 import {curbParking} from '../street-parking.js'
+import {propContact} from '../creator/displacement.js'
 import {touches} from '../creator/contract.js'
 import {vehicleSizes} from './catalog.js'
 import {watercraft} from './coast.js'
+import {streetMarks} from './markings.js'
 import {fleetMesh} from './garage.js'
 
 const {cos,sin,abs,min,max,atan2,PI,hypot}=Math
@@ -28,7 +30,7 @@ export function instantiate(kind,point,spec,fleet){
   const wheel=spec.bike
   const seat=kind==='motorcycle'?.871:wheel?.85:.91
   const swatch=[...String(id)].reduce((k,v)=>(k*17+v.charCodeAt(0))%7,0)
-  const mesh=spec.bus||kind==='bicycle'?new T.Group():fleetMesh(kind,swatch)
+  const mesh=spec.bus||kind==='bicycle'?new T.Group():fleetMesh(kind,swatch,streetMarks(point.place?.site))
   mesh.name=id;mesh.position.set(x,0,z);mesh.rotation.set(0,angle,0)
   const m={...point,...spec,mesh,kind,seat,wall:{x,z,h:spec.height},time:0}
   if(spec.bus||kind==='bicycle'){
@@ -44,9 +46,9 @@ export function instantiate(kind,point,spec,fleet){
 
 // Keep awkward wheelbases, short two-wheelers and buses in the approved
 // package shape. Reuse its signed edge and checked walkable geometry.
-export function packageBlocked(m,x,z,c,s){
+export function packageBlocked(m,x,z,c,s,impact){
   const asset=m.place
-  if(!m.kind)return asset.carBlocked(x,z,c,s)
+  if(!m.kind)return asset.carBlocked(x,z,c,s,impact)
   const [u,v]=asset.here(x,z),C=cos(asset.angle),S=sin(asset.angle)
   const a=c*C+s*S,b=s*C-c*S
   const cols=Math.ceil(m.length/.65),rows=Math.ceil(m.width/.57)
@@ -54,7 +56,7 @@ export function packageBlocked(m,x,z,c,s){
   for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){
     const dx=m.length*((i+.5)/cols-.5),dz=m.width*((j+.5)/rows-.5)
     const U=u+a*dx+b*dz,V=v-b*dx+a*dz
-    if(asset.citySolid?asset.citySolid(...asset.world(U,V),r):asset.blocks.some(g=>touches(g,U,V,r)))return true
+    if(asset.citySolid?asset.citySolid(...asset.world(U,V),r,impact):asset.blocks.some(g=>touches(g,U,V,r)&&!propContact(g,impact)))return true
   }
   return false
 }

@@ -86,15 +86,31 @@ export function flag(b,x,y,z,h,a=0,w=2.7){
     for(const [v,V] of [[0,4],[4,6],[6,10]])
       b.face(at(u,v),at(u,V),at(U,V),at(U,v),u===.3125||v===4?0xffc827:0x0b6397)
 }
-export function lantern(b,x,z,h=4.18){
+export function lantern(b,x,z,h=4.18,nav=null,w=.32){
+  const attach=nav&&localProp(b,nav,'lamp',x,z)
   b.post(x,0,z,.33,.198,iron,8,.135)
   b.post(x,.33,z,h-.52,.107,iron,8,.05)
   b.post(x,h-.19,z,.155,.091,iron,6,.209)
   b.post(x,h-.05,z,.545,.2,0xffe6a3,6,.314)
   b.post(x,h+.48,z,.26,.379,iron,6,.089)
   b.post(x,h+.74,z,.168,.074,brass,5,.018)
+  if(attach)attach(w,w,h+.91)
 }
 export function grass(b,x,z,w,d,a=0){
   const C=cos(a),D=sin(a)
   b.surface([oval(0,0,w/2,d/2,24,2.9).map(([m,n])=>[x+m*C+n*D,z-m*D+n*C])],-.004,0xf4ebbc,M.lawn,6)
+}
+
+// All coordinates of a public-space batch are local to the Stockholm
+// origin. Trunks and canopies share a single break-away record.
+import {removable} from '../creator/displacement.js'
+export function localProp(b,nav,kind,x,z){
+  const mark=b.mark()
+  return (w,d,h,a=0,base=0)=>{
+    const q=nav.box(x,z,w,d,a,base,h)
+    if(!q)return
+    removable(q,{x,z,kind,parts:mark()})
+    ;(nav.fixtures??=[]).push(q)
+    return q
+  }
 }

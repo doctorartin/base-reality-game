@@ -92,6 +92,17 @@ try{
     for(const text of ['Library','excluded'])layer.writeMessage(4,(_,val)=>val.writeStringField(1,text))
     layer.writeVarintField(5,4096)
   })
+  p.writeMessage(3,(_,layer)=>{
+    layer.writeVarintField(15,2);layer.writeStringField(1,'poi')
+    for(const [type,name] of [[0,1],[0,1],[2,3],[4,5]])layer.writeMessage(2,(_,f)=>{
+      f.writePackedVarint(2,[0,type,1,name,2,6])
+      f.writeVarintField(3,1);f.writePackedVarint(4,[9,type===4?10:4096,4096])
+    })
+    for(const k of ['subclass','name','private'])layer.writeStringField(3,k)
+    for(const text of ['artwork','The fountain','dentist','excluded shop','statue','outside','private field'])
+      layer.writeMessage(4,(_,val)=>val.writeStringField(1,text))
+    layer.writeVarintField(5,4096)
+  })
   const tile=p.finish(),x=4.5*360/16384-180,y=Math.atan(Math.sinh(Math.PI*(1-2*8192.5/16384)))*180/Math.PI
   const sample=siteFor(atlas,{kind:'area',lon:x,lat:y,size:36})
   globalThis.fetch=async(path,opts)=>{
@@ -105,6 +116,8 @@ try{
   assert.equal(parsed.vectors.length,1)
   assert.equal(parsed.sparse,true)
   assert.equal(parsed.vectors[0].tags.name,'Library')
+  assert.deepEqual(parsed.publicFeatures,[{kind:'artwork',name:'The fountain',lonLat:[+x.toFixed(7),+y.toFixed(7)]}])
+  console.log('PASS public art lead from the existing vector request, deduplicated, bounded and stripped of other fields')
   assert(!JSON.stringify(parsed).includes('excluded'))
   for(const reply of [()=>Response.json({error:'invalid'}),()=>new Response(tile,{status:503}),()=>new Response(new Uint8Array([4])),
     ()=>new Response(null,{status:204}),()=>{throw Error('network')}]){

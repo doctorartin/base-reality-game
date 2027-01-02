@@ -92,6 +92,7 @@ function seat(p,nav,depth=.522){
     seat:a,h:.91,district:true,districtProp:p,compact:!!p.stool,contactDepth:depth/2-forward+.29,canStand:nav.safe}
 }
 export function drawItem(b,p,near=true){
+  if(p.paintItem)return p.paintItem(b,p,near)
   const {kind,x,z,a,i}=p
   switch(kind){
     case 'tree':return tree(b,p,near)
@@ -319,5 +320,12 @@ export function populate(data,nav,roads,mats){
     }
   }
   for(const loc of data.builtSeats||[])seats.push(seat(loc,nav))
+  // Append hand-placed fixtures last. Their colliders were registered
+  // before procedural planting, but they must not reseed the entire city.
+  for(const p of data.streetProps||[]){
+    p.i=props.length
+    props.push(p)
+    if(p.prepare)p.prepare(mats)
+  }
   return {props,seats}
 }

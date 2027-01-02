@@ -11,7 +11,7 @@ import {finishStreet} from './streetscape.js'
 import {attach,attachSteps,mountEntrance} from './scene.js'
 import {world} from '../shared.js'
 import {extractReference,regionAt} from './reference.js'
-import {cityExtracts} from './chart.js'
+import {cityExtracts,gazetteer} from './chart.js'
 import {installWalkers} from './living.js'
 import {creatorRooms} from './occupancy.js'
 import {bindStreetInteriors} from './buildings.js'
@@ -51,7 +51,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
         if(res.draft&&(res.draft.cityRoot||res.place.batch))
           res=await privateCity(res,await pack('registry'),id=>drafts('get',id))
         if(res.pkg.street&&!regionAt(res.site.mark)){
-          const data=await cityExtracts().catch(()=>null)
+          const [data]=await Promise.all([cityExtracts().catch(()=>null),gazetteer().catch(()=>null)])
           if(data)res.surround=extractReference(res.site,data,res.pkg.street.version===3?475:174)
         }
         return res
@@ -175,11 +175,15 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
   // collider is registered until generation finishes. Recheck the victim
   // against the current player and occupied car at the point of commit.
   let pending
-  function prepareScene(res,defer){
+  function* prepareScene(res,defer){
     const area=primary?.area?.regional?null:primary?.area
     if(area&&!area.atlases.parts)area.atlases.parts=Array.from(area.parts.values())
     const preview=area&&{defer,atlases:area.atlases,adjacent:[...area.parts.values()].filter(p=>p.site!==res.site).map(p=>p.site)}
-    return attachSteps(res.site,res.pkg,outside.scene,res.place,outside.sky.material.map,res.surround,preview)
+    const prep=res.site.regional&&outside.malmo?.paving?.replace?.prepare
+    const staged=prep?yield* prep(res.site.regional):null
+    const asset=yield* attachSteps(res.site,res.pkg,outside.scene,res.place,outside.sky.material.map,res.surround,preview)
+    if(staged)asset.installGround=staged
+    return asset
   }
   function mount(res,defer=false,prepared){
     const task=pending?.target===res?pending.task:null
@@ -720,7 +724,8 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
     sequence=undefined
     invalidate()
   }
-  return {source,refresh,invalidate,tick,nearestBuilt,roomKey,entrances,previewPlan,mounted,ready,promote,
+  function resetStreets(){for(const m of installed.values())m.street?.reset()}
+  return {source,resetStreets,refresh,invalidate,tick,nearestBuilt,roomKey,entrances,previewPlan,mounted,ready,promote,
     get roomRevision(){return roomRevision},
     get current(){return current},
     get primary(){return primary},

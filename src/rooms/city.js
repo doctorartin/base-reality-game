@@ -1,7 +1,8 @@
 // Read playable addresses from the same registry as the map and builder.
 // Space is measured in world coordinates after applying each city's own
 // transform. Rendering and navigation retain their original polygon objects.
-import {xz,es,edge,bearing} from '../malmo/places.js'
+import {travelEdge} from '../malmo/region-boundary.js'
+import {xz,es,bearing} from '../malmo/places.js'
 import {towerLanding,towerSection} from '../malmo/torso-profile.js'
 import {inside,edgeDistance,level,collider} from '../stockholm/streets.js'
 import {S} from '../stockholm/places.js'
@@ -95,8 +96,8 @@ export function malmoBuilding(m,q,doors=q.entries||[],outside,part=0,parts=wings
   const base=max(.086,q.base),floors=max(1,min(wing.floors,floor((top-base)/2.39)))
   // Points within a known-safe disc cannot touch the city limit. Only
   // test the full outline near its boundary or beyond the cached disc.
-  const [u,v]=xz(q.x,q.z),margin=edge(u,v)
-  const clear=(x,z,y,r,top=y+1.74)=>(margin>=r+Math.hypot(x-u,z-v)||edge(x,z)>=r)&&
+  const [u,v]=xz(q.x,q.z),margin=travelEdge(u,v)
+  const clear=(x,z,y,r,top=y+1.74)=>(margin>=r+Math.hypot(x-u,z-v)||travelEdge(x,z)>=r)&&
     (y>1||abs(m.nav.ground?.(x,z)??0)<.24)&&!m.nav.solid(x,z,top,y+.13,r,q)&&
     !(adjacent&&adjacent(x,z,y,r))
   const survey=()=>doors.length?m.access?.landing({...doors[0],district:q},m):null
@@ -219,7 +220,12 @@ export function buildings(outside){
   function around(x,z,asset){
     const list=[]
     for(const row of cells.get(key(cell(x),cell(z)))||[]){
-      if(row.owner&&asset!==row.owner||asset&&!row.owner&&asset.site.kind==='area')continue
+      // The selected polygon may change between the approach, hinge and
+      // first indoor step. Only share doors in the same mounted world.
+      if(row.owner&&row.owner!==asset){
+        if(row.owner.regional?asset?.site?.kind==='area'&&!asset.regional:
+          !asset?.clearance||asset.clearance!==row.owner.clearance)continue
+      }else if(!row.owner&&asset?.site?.kind==='area'&&!asset.regional)continue
       if(x<row.l-31||x>row.r+31||z<row.t-31||z>row.bottom+31)continue
       // A late catalog or a newly resident tile can fill an empty
       // address. Never retain a provisional doorless result indefinitely.

@@ -177,18 +177,20 @@ function leavePerch(p,dx,dz,ctx){
 
 // The ordinary safe vault and the bridge dive have first refusal. A
 // blocked exit can still leave a real, reachable cap to balance on.
-function fence(p,ux,uz,d,ctx){
-  for(const b of ctx.boxes){
+function fence(p,ux,uz,d,ctx,boxes=ctx.boxes){
+  for(const b of boxes){
     if(!(b.rail||b.kind==='fence'||b.kind==='railing')||loose(b)||!within(b,p.x,p.z,d+.48))continue
     const level=b.rail&&!b.stockProp&&b.h===1.02 ? .977 : b.h
     if(!level||level-p.level>3.001)continue
-    const shape=b.stockProp?rectangle(b.x,b.z,hypot(b.w,b.d),.12,b.faceYaw):rectangle(b.x,b.z,b.w,b.d,0)
+    const shape=b.railShape||(b.stockProp?rectangle(b.x,b.z,hypot(b.w,b.d),.12,b.faceYaw):rectangle(b.x,b.z,b.w,b.d,0))
     const edge=castWall(shape,p,ux,uz,false)
     if(!edge||edge.d>d+.42||ux*edge.nx+uz*edge.nz>-.62)continue
     const depth=abs((b.x-edge.x)*edge.nx+(b.z-edge.z)*edge.nz)
     if(depth>.31)continue
-    return perch(p,{...at(edge,-depth),nx:-edge.nx,nz:-edge.nz,level},
-      {prop:b,clear:(x,z,y,r,head)=>!ctx.nav?.solid(x,z,head,y+.12,r,b.districtProp)},ctx)
+    const target=perch(p,{...at(edge,-depth),nx:-edge.nx,nz:-edge.nz,level},
+      {prop:b,clear:(x,z,y,r,head)=>(!b.railClear||b.railClear(x,z,y,r,head))&&
+        !ctx.nav?.solid(x,z,head,y+.12,r,b.railBlock?b:b.districtProp)},ctx)
+    if(target)return target
   }
 }
 
@@ -198,12 +200,27 @@ export function runningLedge(p,dx,dz,ctx){
   const d=hypot(dx,dz)
   if(!d)return
   const ux=dx/d,uz=dz/d,room=homes.inside
-  if(ctx.fenceOnly)return fence(p,ux,uz,d,ctx)
+  if(ctx.fenceOnly){
+    const hit=fence(p,ux,uz,d,ctx)||ctx.fences?.size&&fence(p,ux,uz,d,ctx,ctx.fences)
+    if(hit)return hit
+    const item=nav?.test(...es(p.x+dx,p.z+dz),p.level+1.77,p.level+.08,.45)
+    if(item?.prop?.kind==='fence'){
+      const {prop:q}=item,[x,z]=xz(q.x,q.z)
+      return fence(p,ux,uz,d,ctx,[{x,z,w:q.w,d:q.w,h:q.h,rail:true,districtProp:q,
+        railShape:{ring:item.poly[0].map(a=>xz(...a)),holes:[]}}])
+    }
+    return
+  }
   if(room&&room.plan.locate(p.x,p.z,p.level).zone!=='roof')return
   const hooked=high?.building&&!high.balcony&&high.tread&&high.returnLine
   const base=high?.mantle||room&&roof(room.b,room)||high?.balcony&&balcony(high.building,high.balcony,.23)||hooked&&{
     shape:high.building,building:high.building,resume:high,rail:0,clear:high.building.clear,
     floor:(u,v)=>high.tread(u,v,p.level,.4)}
+  if(room?.b.route&&base&&p.level>=room.b.top-.21){
+    const rim=room.b.route.railEdge(p,ux,uz,d+.54)
+    if(rim)return perch(p,rim,{...base,rail:0},ctx)
+    if(room.b.route.tread(p.x+dx,p.z+dz,p.level,.29,false)!=null)return
+  }
   if((room||high)&&!base){
     const rim=high?.railEdge?.(p,ux,uz,d+.54)||!high?.district&&surface?.rail?.(p,ux,uz,d+.54)
     if(rim)return perch(p,rim,{rail:0,clear:()=>true},ctx)
@@ -271,7 +288,11 @@ export function runningLedge(p,dx,dz,ctx){
   }
   if(!base)return
   const hit=castWall(base.shape,p,ux,uz,true)
-  if(!hit||hit.d>d+.55||hit.nx*ux+hit.nz*uz<.62)return
+  if(!hit)return
+  // At an oblique approach the shoulder reaches the rail before the
+  // centre ray. Use perpendicular reach and retain a short arm span.
+  const toward=hit.nx*ux+hit.nz*uz
+  if(toward<.45||hit.d>1.02+d||hit.d*toward>d+.55)return
   const deck=base.balcony
   if(deck&&hit.nx*deck.nx+hit.nz*deck.nz<-.5)return
   const q=at(hit,.52),under=base.under

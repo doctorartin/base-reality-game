@@ -1,4 +1,5 @@
 import {DynamicDrawUsage} from 'three'
+import {groundCuts,market} from './ground-cuts.js'
 import {A} from './materials.js'
 import region from './region-route.json' with {type:'json'}
 import {staircase} from './sodertull.js'
@@ -106,8 +107,10 @@ export function kerbSigns(mats){
 // Bounds include the longest triangle in a bin so even the longest quay
 // or canal still reaches its far end. Nothing changes in the map or nav.
 function groundPass(district,data,mats){
-  const decks=new Batch(mats)
+  const decks=new Batch(mats),styles=[]
+  const start=(name,...style)=>styles.push({name,style,start:decks.buffer(-1).p.length/3})
   for(const [layer,y,color,tile,w,d] of groundStyles.slice().sort((a,b)=>b[1]-a[1])){
+    start(layer,color,tile,w,d)
     for(const [i,p] of data.ground[layer].entries()){
       const level=layer==='water'?data.levels?.[i]:null
       decks.surface(p,level??y,color,tile,w,d)
@@ -115,7 +118,9 @@ function groundPass(district,data,mats){
   }
   // Same atlas and draw as the city. These polygons stop at actual
   // asphalt edges, mapped sidewalks, other land uses and all footprints.
+  start('verge',0xded7c8,A.pavement,4.5,3.8)
   for(const p of region.verge.walk)decks.surface(p,.006,0xded7c8,A.pavement,4.5,3.8)
+  start('edge',0xa9a197,A.dressed,2.4)
   for(const p of region.verge.edge)decks.surface(p,.006,0xa9a197,A.dressed,2.4)
   const n=district.children.length
   decks.finish(district,'Street surface',false,true)
@@ -136,18 +141,27 @@ function groundPass(district,data,mats){
   }
   for(const row of cells.values())row.ids=new idx.constructor(row.ids)
   let u=Infinity,v=Infinity
-  return (x,z)=>{
-    if((x-u)**2+(z-v)**2<32**2)return
+  function update(x,z,force=false){
+    if(!force&&(x-u)**2+(z-v)**2<32**2)return
     u=x;v=z
     let offset=0
-    for(const cell of cells.values())if(max(0,cell.l-x,x-cell.r)**2+max(0,cell.t-z,z-cell.b)**2<589**2){
-      idx.set(cell.ids,offset);offset+=cell.ids.length
+    for(const cell of cells.values()){
+      const visible=max(0,cell.l-x,x-cell.r)**2+max(0,cell.t-z,z-cell.b)**2<589**2
+      if(cell.edge)cell.edge.visible=visible
+      if(visible){
+        const ids=cell.trimmed||cell.ids
+        idx.set(ids,offset);offset+=ids.length
+      }
     }
     g.setDrawRange(0,offset)
     index.clearUpdateRanges()
     if(offset)index.addUpdateRange(0,offset)
     index.needsUpdate=true
   }
+  update.replace=groundCuts(slab,cells,mats,styles,()=>{if(Number.isFinite(u))update(u,v,true)},
+    [0xc7bdac,A.cobble,2.497,2.497])
+  update.replace(market)
+  return update
 }
 
 // Draw a single row where several survey nodes describe one crossing.

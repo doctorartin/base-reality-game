@@ -61,7 +61,7 @@ function nationalLibrary(b,d,nav){
     const [u,v]=p.at(k*27,-10.93)
     ridge(b,u,v,a,33,18.86,11.31,4.21,copper)
     const [m,n]=p.at(k*10,5.99)
-    lantern(d,m,n)
+    lantern(d,m,n,4.18,nav)
   }
   nav.box(...p.at(0,2.15),23.62,6.25,a,0,1.797)
   const [u,v]=p.at(0,-11)
@@ -102,7 +102,7 @@ function theatre(b,d,nav){
     d.post(m,4.17,n,.43,.42,brass,8,.74)
     d.post(m,4.6,n,.796,.611,0x7d7054,10,.189)
     const [u,v]=p.at(s*16.71,4.71)
-    lantern(d,u,v,3.46)
+    lantern(d,u,v,3.46,nav)
     const [k,l]=p.at(s*16.57,-1.5)
     b.post(k,22.44,l,2.06,2.1,sill,8,2.01)
     b.post(k,24.5,l,3.09,2.27,copper,8,.193)
@@ -131,7 +131,7 @@ function karlaplan(b,d,nav,group,mats){
     for(let i=0;i<6;i++)d.link(pt(i/6),pt((i+1)/6),.036,0xe3f6ff,3)
     if(j%2===0){
       const X=x+cos(a)*24.13,Z=z+sin(a)*24.13
-      lantern(d,X,Z,3.69);nav.box(X,Z,.33,.33)
+      lantern(d,X,Z,3.69,nav,.33)
     }
   }
   for(let i=0;i<620;i++){

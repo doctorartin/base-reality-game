@@ -176,6 +176,7 @@ export function navigation(data,observe){
       if(!grid.has(k))grid.set(k,[])
       grid.get(k).push(obj)
     }
+    return obj
   }
   const box=(x,z,w,d,a=0,lo=-.2,h=2)=>register([quad(x,z,w,d,a)],lo,h)
   for(const q of data.buildings){
@@ -186,11 +187,11 @@ export function navigation(data,observe){
   for(const r of data.water)register(r,-4,.64)
   register([fountain],-.5,.72)
   register([oval(1.3,0,2.1,2.1,12)],0,37.5)
-  function solid(x,z,top,bottom,r,omit=null){
+  function solid(x,z,top,bottom,r,omit=null,impact=null){
     const bin=grid.get(key(cell(x),cell(z)))
     if(!bin)return false
     for(const o of bin){
-      if(o.poly===omit||o.h<=bottom||o.lo>=top||x<o.x-r||z<o.z-r||x>o.X+r||z>o.Z+r)continue
+      if(o.broken||o.poly===omit||o.h<=bottom||o.lo>=top||x<o.x-r||z<o.z-r||x>o.X+r||z>o.Z+r)continue
       const rings=o.poly
       // Indoor routes sweep several positions through the same cell.
       // Reuse Malmö's scan bands for long shores and keep street queries
@@ -200,14 +201,14 @@ export function navigation(data,observe){
       }else if(!inside(rings[0],x,z)&&!near(rings[0],x,z,r))continue
       let yard=false
       for(let j=1;j<rings.length;j++)if(inside(rings[j],x,z)&&!near(rings[j],x,z,r)){yard=true;break}
-      if(!yard)return true
+      if(!yard&&!(o.debris&&impact?.(o.debris)))return true
     }
     return false
   }
-  function clear(x,z,y=0,r=.29){
+  function clear(x,z,y=0,r=.29,impact=null){
     if(edgeDistance(x,z)<r||y>28&&!onWalk(x,z,r))return false
     const h=level(x,z,y)
-    if(abs(h-y)>.32 || solid(x,z,h+1.79,h+.12,r))return false
+    if(abs(h-y)>.32 || solid(x,z,h+1.79,h+.12,r,null,impact))return false
     if(x>=-116&&x<=-30&&z>=-24&&z<=34){
       if(y<low+.33 && h<low+.33 && !inside(pit,x,z)&&!inside(cut,x,z))return false
       if(h===0&&near(cut,x,z,r)&&!(x<=-114.9&&z>4+r&&z<23.5-r)&&!(x>=-41.2&&z>20+r&&z<26.5-r))return false

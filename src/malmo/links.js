@@ -4,6 +4,7 @@ import {xz,es} from './places.js'
 import {frameFor} from './world-grid.js'
 import {regionalFootprint} from './coverage.js'
 import {selectionKey} from '../creator/site.js'
+import {propContact} from '../creator/displacement.js'
 import {nearbySolids} from '../creator/streetscape.js'
 import {touches} from '../creator/contract.js'
 import {travelEdge} from './region-boundary.js'
@@ -55,6 +56,24 @@ export function clearArrival(asset,player,car){
   return true
 }
 
+// A canonical edge can pass through a city landmark. Keep the shared
+// model and its matching contact when both units leave the apron clear.
+// Any replacement, obstruction, spawn or active lane wins. This does
+// not grant either package land or write access across the seam.
+export function replacesLandmark(asset,p){
+  const {pkg,blocks,here,site}=asset
+  if(pkg?.objects?.some(o=>o.mesh===p.landmark))return true
+  const [x,z]=here(...xz(p.x,p.z))
+  const radius=Math.hypot(p.w,p.d)*.5+.15
+  if(blocks.some(b=>!b.broken&&(b.base??0)<=p.h&&touches(b,x,z,radius)))return true
+  for(const start of [site.spawn,asset.startX==null?null:here(asset.startX,asset.startZ)])
+    if(start&&Math.hypot(start[0]-x,start[1]-z)<radius+.72)return true
+  return !!pkg?.street?.lanes?.some(([a,b,c,d,w])=>{
+    const u=c-a,v=d-b,t=Math.max(0,Math.min(1,((x-a)*u+(z-b)*v)/(u*u+v*v||1)))
+    return Math.hypot(x-a-u*t,z-b-v*t)<radius+w*.5
+  })
+}
+
 // Register exactly the visible authored solids. The travelling car stays
 // in the Malmö frame. A car picked up *inside* the same building area must
 // be able to leave it through the same street without changing controllers.
@@ -69,21 +88,32 @@ export function joinStreet(asset,malmo){
     const [u,v]=here(...xz(e,s))
     for(const block of nearbySolids(asset,u,v,radius)){
       if(except?.asset===asset&&except?.house!=null&&block.houseIndex===except.house)continue
-      if(block.broken||block.h<base||block.base>top)continue
-      if(touches(block,u,v,radius))return solid
+      if(block===except?.railBlock||block.broken||block.h<base||block.base>top)continue
+      if(touches(block,u,v,radius)&&!propContact(block,except))return solid
     }
   }
-  const unplug=field.link(site.regional,probe)
+  const detach=field.link(site.regional,probe)
+  let restore,recoverGround
+  try{
+    restore=malmo.items?.replace?.(site.regional,p=>replacesLandmark(asset,p))
+    recoverGround=asset.installGround?asset.installGround():malmo.paving?.replace?.(site.regional)
+    asset.installGround=null
+  }catch(err){restore?.();detach();throw err}
+  let mounted=true
+  function unplug(){
+    if(!mounted)return
+    detach();recoverGround?.();restore?.();mounted=false
+  }
   const clearance=(x,z)=>travelEdge(x,z)
-  function room(x,z,house=null,radius=.315){
-    return clearance(x,z)>=radius&&!nav.test(...es(x,z),1.75,.12,radius,house==null?null:{asset,house})
+  function room(x,z,house=null,radius=.315,impact=null,y=0,top=y+1.75){
+    return clearance(x,z)>=radius&&!nav.test(...es(x,z),top,y+.12,radius,house==null?impact:{asset,house})
   }
   asset.clearance=clearance
   asset.roomClear=room
   asset.clear=(x,z)=>room(x,z)
-  asset.citySolid=(x,z,radius)=>!room(x,z,null,radius)
+  asset.citySolid=(x,z,radius,impact)=>!room(x,z,null,radius,impact)
   const car={length:4.54,height:1.6,width:1.93}
-  asset.carBlocked=(x,z,c,s)=>nav.car(car,x,z,c,s,null,true)
+  asset.carBlocked=(x,z,c,s,impact)=>nav.car(car,x,z,c,s,impact,true)
   asset.regional=true
   return unplug
 }

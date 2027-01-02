@@ -80,6 +80,7 @@ export function propPlay({p,outside,gesture,seat,vehicle,streetFX,props,balance,
  function actions(focus){
   if(focus.p)return propChoice(focus,wall(focus)?'wall':'chalk',false)
   const b=focus.object,k=b.kind==='sign'?'sign':type(b)
+  if(b.produce)return choice(focus,action('fruit','Pick fruit'))
   if(b.kind==='shelter')return choice(focus,action('sit','Sit'))
   if(b.fold)return choice(focus,action('canopy',b.folded?'Open umbrella':'Fold umbrella'))
   if(b.mount)return choice(focus,action('bike','Ride bike'))
@@ -130,6 +131,22 @@ export function propPlay({p,outside,gesture,seat,vehicle,streetFX,props,balance,
   const respond=()=>streetFX.respond(point,normal,single,b)
   const begin=(motion,effect,opts={})=>{
    if(!gesture.start(motion,aim,obstacles,effect,opts))notify('Move closer to the clear side',1000)
+  }
+  if(b.produce){
+   if(!single)return
+   if((b.restock||0)>performance.now())return notify('Fresh fruit in a moment',1050)
+   const {yaw,w,d}=b.produce,c=cos(yaw),s=sin(yaw)
+   const dx=p.x-b.x,dz=p.z-b.z
+   const u=T.MathUtils.clamp(dx*c-dz*s,.14-w/2,w/2-.14)
+   const v=T.MathUtils.clamp(dx*s+dz*c,.09-d/2,d/2-.09)
+   aim.x=b.x+c*u+s*v;aim.z=b.z-s*u+c*v;aim.y=1.14
+   return begin('apple',()=>{
+    if(b.broken||b.districtProp?.broken)return
+    const gained=heal(b)
+    if(gained===0)return notify('Already at full health',1050)
+    b.restock=performance.now()+8000
+    notify('Fresh fruit'+(gained?' · +'+gained+' health':''),1300)
+   },{distance:.61,reach:1.12})
   }
   if(b.fold)return begin('wipe',()=>b.fold(!b.folded),{distance:.59,reach:1.04})
   if(b.kind==='shelter'&&!single)return

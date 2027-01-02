@@ -1,14 +1,15 @@
 // Keep furniture in the streamed street batches. Each fixture owns only
 // index spans while resident. No extra meshes or colliders in the idle city.
 import * as T from 'three'
-import {Batch} from '../stockholm/geometry.js'
+import {Batch,quad} from '../stockholm/geometry.js'
+import {clipContours,bounds2,apart} from '../creator/contours.js'
 import {drawItem} from './furniture.js'
 import {es,xz,bearing} from './places.js'
 import {carveGeometry} from '../rooms/solid-cut.js'
 import {spanGeometry,propRadius} from '../prop-cuts.js'
 
 const {min,max,sin,cos,hypot}=Math
-const light=new Set(['bicycle_parking','bench','tree','waste_basket','lamp','crossing','parking','flagpole','post_box','planter'])
+const light=new Set(['bicycle_parking','bench','tree','waste_basket','lamp','crossing','parking','flagpole','post_box','planter','awning','table','chair','chalkboard','flowerbox','produce','bus_stop','fence'])
 const posts=new Set(['lamp','crossing','parking','flagpole'])
 const clear=g=>{
   g.removeFromParent()
@@ -54,7 +55,7 @@ export function batchItems(b,tile,near){
   // Furniture shares the draw, never the building cut or damage target.
   const buildings=new Map(cursor)
   for(const p of tile.props){
-    if(p.covered||p.broken||(!near&&p.kind!=='tree'))continue
+    if(p.covered||p.broken||(!near&&!p.far&&p.kind!=='tree'))continue
     drawItem(b,p,near)
     for(const [k,v] of b.bins){
       const offset=cursor.get(k)||0,end=v.idx.length
@@ -94,6 +95,13 @@ export function fittings(group,mats,nav,props,seats,stream){
     b=benches.get(p)||{x,z,w:p.w,d:p.d,h:p.h,kind:p.kind,districtProp:p}
     if(p.kind==='bicycle_parking')b.mount=()=>take(p,b)
     if(p.kind==='tree')b.tree=true
+    if(p.kind==='produce')b.produce={yaw:p.a+bearing,w:p.w,d:p.d}
+    if(p.canopy)b.fold=value=>{
+      if(p.broken||p.covered)return
+      b.folded=p.folded=value
+      discard(p);dirty.add(p);byProp.get(p).dirty=true
+      stream.invalidate();api.shadow=true
+    }
     if(p.kind==='waste_basket')b.kind='bin'
     if(posts.has(p.kind))b.post=true
     b.knock=(vx,vz)=>scatter(p,vx,vz)
@@ -136,10 +144,16 @@ export function fittings(group,mats,nav,props,seats,stream){
     for(const {prop:p} of nav.fixtures(x,z)){
       if(!p||p.covered||p.broken||hypot(p.x-x,p.z-z)>3.52)continue
       const k=p.kind
-      if(k!=='tree'&&!posts.has(k)&&k!=='bench'&&!(k==='bicycle_parking'&&p.loaned!==7))continue
+      if(!p.canopy&&k!=='produce'&&k!=='tree'&&!posts.has(k)&&k!=='bench'&&!(k==='bicycle_parking'&&p.loaned!==7))continue
       const b=target(p)
       if(!nav.sight(player,b,min(1.2,p.h*.8),p))continue
-      consider(b,b.x,min(1,p.h*.7),b.z,0)
+      if(b.produce){
+        const {yaw,w,d}=b.produce,c=cos(yaw),s=sin(yaw)
+        const dx=player.x-b.x,dz=player.z-b.z
+        const u=max(.15-w/2,min(w/2-.15,dx*c-dz*s))
+        const v=max(.08-d/2,min(d/2-.08,dx*s+dz*c))
+        consider(b,b.x+c*u+s*v,1.107,b.z-s*u+c*v,-.36)
+      }else consider(b,b.x,min(1,p.h*.7),b.z,0)
     }
   }
   function take(p,b){
@@ -254,13 +268,37 @@ export function fittings(group,mats,nav,props,seats,stream){
     for(const p of dirty){
       delete p.cuts
       p.broken=false;p.loaned=0
-      if(targets.has(p))targets.get(p).broken=false
+      p.folded=false
+      if(targets.has(p))Object.assign(targets.get(p),{broken:false,folded:false,restock:0})
       byProp.get(p).dirty=true
       discard(p)
     }
     if(dirty.size){stream.invalidate();api.shadow=true}
     dirty.clear()
   }
-  const api={bins,local,focus,scatter,trace,strike,pulse,reset,update,light:p=>light.has(p.kind)}
+  // Suppress the fallback and its contact together while a regional
+  // package is mounted. Two adjacent mounts may share the same object.
+  const background=props.filter(p=>p.regional).map(p=>{
+    const ring=quad(p.x,p.z,p.w,p.d,p.a)
+    return {p,ring,box:bounds2(ring)}
+  })
+  function replace(cut,conflict){
+    const box=bounds2(cut)
+    const touched=background.filter(q=>!apart(q.box,box)&&clipContours([q.ring],cut).length&&
+      (!q.p.landmark||!conflict||conflict(q.p)))
+    function change(delta){
+      let changed=false
+      for(const {p} of touched){
+        p.mounts=(p.mounts||0)+delta
+        const hidden=!!(p.mounts||p.excluded)
+        if(hidden===!!p.covered)continue
+        p.covered=hidden;byProp.get(p).dirty=true;changed=true
+      }
+      if(changed){stream.invalidate();api.shadow=true}
+    }
+    change(1)
+    return ()=>change(-1)
+  }
+  const api={bins,local,focus,scatter,trace,strike,pulse,reset,update,replace,light:p=>light.has(p.kind)}
   return api
 }

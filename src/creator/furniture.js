@@ -10,12 +10,18 @@ import {tree} from '../malmo/lund.js'
 import {paneState} from '../glass.js'
 import {installed,cityProps,streetBox,touches} from './contract.js'
 import {local} from './site.js'
+import {locality} from './locality.js'
+import {removable} from './displacement.js'
+import {elevation} from '../malmo/detail.js'
+import {busStop,streetLamp,signal,produceTable} from './street-details.js'
 const {abs,cos,sin,PI}=Math
 
 // The stop and seat are the same Malmö models. Do not invent a real
 // route, stop name or departures for a shelter placed by a builder.
-function draw(b,kind,i){
-  if(kind==='shelter')return stopFurniture(b,{x:0,z:0,a:0,L:3.8,name:'BUS',letter:'B'})
+function draw(b,kind,i,site){
+  if(kind==='signal')return signal(b,locality(site).streets)
+  if(kind==='produce')return produceTable(b,elevation(b,[-1.09,0],[1.09,0]),2.18,0,i)
+  if(kind==='shelter')return stopFurniture(b,busStop(site))
   if(kind==='fence'){
     for(const x of [-1.23,1.23])b.post(x,0,0,1.08,.063,0x293d3c,6)
     for(const y of [.15,.965])b.box(0,y,0,2.5,.061,.079,0x465854,0,A.cast)
@@ -36,13 +42,8 @@ function draw(b,kind,i){
   }
   if(kind==='bench')return bench(b,0,0,0,i%3===0?0x876142:0x366351)
   if(kind==='tree')return tree(b,{x:0,z:0,h:5.46+(i%4)*.39,i:i+5,garden:true},true)
-  if(kind==='lamp'){
-    b.post(0,.006,0,.64,.124,0x525552,7,.098)
-    b.post(0,.65,0,4.165,.081,0x777e80,7,.047)
-    b.link([0,4.71,0],[0,4.9,.78],.048,0x72777b,6)
-    b.box(0,4.87,.78,.3,.128,.669,0x55595b)
-    b.box(0,4.792,.78,.246,.054,.538,0xebe9d8)
-  }else if(kind==='bollard'){
+  if(kind==='lamp')return streetLamp(b,locality(site).streets)
+  if(kind==='bollard'){
     b.post(0,0,0,.44,.137,0x354344,12,.11)
     b.post(0,.44,0,.047,.114,0xe7e1d7,12)
     b.post(0,.487,0,.066,.135,0x293637,12,.124)
@@ -61,6 +62,17 @@ function draw(b,kind,i){
     for(const y of [.12,1.18,2.14])b.box(0,y,0,1.56,.032,.054,0x819297)
   }
 }
+function bindRail(b,a,blocks,site,group,world){
+  b.rail=true
+  b.railShape={ring:a.ring.map(([x,z])=>world(x,z)),holes:[]}
+  // Only this collider can be omitted from a vault's clearance sweep.
+  b.railBlock=a
+  b.railClear=(x,z,y,r,head)=>{
+    if(!group.visible||!group.parent||a.broken)return false
+    const [u,v]=local(site.game,[x,z])
+    return !blocks.some(q=>q!==a&&!(q.h<y+.12||q.base>head)&&touches(q,u,v,r))
+  }
+}
 export const livingTree=(o,pkg)=>o.mesh==='br/tree@1'&&pkg.street.version===3
 export function furniture(pkg,site,group,blocks,mats,world){
   const built=new Batch(mats),items=[],root=new T.Group()
@@ -73,7 +85,7 @@ export function furniture(pkg,site,group,blocks,mats,world){
     const b={creatorId:o.id,kind,x,z,w:w*abs(cos(yaw))+d*abs(sin(yaw)),d:d*abs(cos(yaw))+w*abs(sin(yaw)),h:a.h}
     Object.defineProperty(b,'broken',{enumerable:true,get:()=>!!a.broken,set:v=>{a.broken=v}})
     if(kind==='bench'||kind==='shelter')b.seat=yaw
-    if(kind==='fence'){b.rail=true;b.faceYaw=yaw}
+    if(kind==='fence')bindRail(b,a,blocks,site,group,world)
     if(kind==='umbrella')b.fold=folded=>{
       // Stay in the shared vertex batch. Do not allocate a mesh per toggle.
       for(const q of b.parts){
@@ -89,9 +101,11 @@ export function furniture(pkg,site,group,blocks,mats,world){
       b.releaseMask?.();b.releaseMask=null
     }
     if(kind==='tree')b.tree=true
+    if(kind==='signal')b.post=true
+    if(kind==='produce')b.produce={yaw,w,d}
     if(kind==='sign')Object.assign(b,{faceYaw:yaw,signY:1.66,inkWidth:.665,inkHeight:.56,inkOffset:.078})
     const parts=[],single=new Batch(mats)
-    draw(single,kind,index++)
+    draw(single,kind,index++,site)
     for(const [key,buf] of single.bins){
       if(!buf.idx.length)continue
       const dest=built.buffer(key),offset=dest.p.length/3,src=new Float32Array(buf.p.length)
@@ -103,7 +117,7 @@ export function furniture(pkg,site,group,blocks,mats,world){
       }
       for(const field of ['c','uv','tile'])for(const val of buf[field])dest[field].push(val)
       for(const k of buf.idx)dest.idx.push(k+offset)
-      if(key!=='leaf')parts.push({src,offset,key,indices:buf.idx})
+      parts.push({src,offset,key,indices:buf.idx})
     }
     if(kind==='glass')b.pane=parts
     else b.parts=parts
@@ -121,6 +135,7 @@ export function furniture(pkg,site,group,blocks,mats,world){
       }
       return true
     }
+    removable(a,{parts,kind,x,z})
     items.push(b);blocks.push(a)
   }
   if(!items.length)return items
@@ -137,9 +152,37 @@ export function furniture(pkg,site,group,blocks,mats,world){
   }
   return items
 }
+// Reconstruct the selected object's mask lazily just like a native
+// street target. Indexed and primitive custom details both expand to
+// contiguous triangles in the local batch.
+export function customTarget(site,group,blocks,world,a,kind,o,box,part){
+  const [x,z]=world(a.x,a.z),yaw=group.rotation.y+o.turn*PI/180
+  const b={x,z,h:a.h,w:a.w,d:a.d,creatorId:o.id,kind,get broken(){return !!a.broken},
+    reachable(p){
+      if(!group.visible||Math.abs(p.level||0)>.44||a.broken)return false
+      const [u,v]=local(site.game,[p.x,p.z])
+      const n=Math.ceil(Math.hypot(a.x-u,a.z-v)/.15)
+      for(let i=0;i<n;i++)if(blocks.some(block=>block!==a&&touches(block,u+(a.x-u)*i/n,v+(a.z-v)*i/n,.25)))return false
+      return true
+    },
+    maskParts(){
+      const data=part.attr.array,start=part.offset*3
+      const src=new Float32Array(part.length),indices=[]
+      for(let j=0;j<part.length;j+=3){
+        const [e,s]=world(data[start+j],data[start+j+2])
+        src[j]=e;src[j+1]=data[start+j+1];src[j+2]=s;indices.push(j/3)
+      }
+      return [{src,indices}]
+    }}
+  if(kind==='produce')b.produce={yaw,w:box.width,d:box.depth}
+  if(kind==='tree')b.tree=true
+  if(kind==='rail')bindRail(b,a,blocks,site,group,world)
+  return b
+}
 export function resetFurniture(items){
   for(const b of items){
     if(b.pane&&b.broken)paneState(b,false)
     if(b.folded)b.fold(false)
+    if(b.produce)b.restock=0
   }
 }

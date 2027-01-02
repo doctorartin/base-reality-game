@@ -11,17 +11,56 @@ import {SHOPS,GOODS} from './catalog.js'
 import {spacing} from './counter-plan.js'
 
 const cube=new T.BoxGeometry(1,1,1),finish=new T.MeshLambertMaterial()
-const nameplate=(text,ink,paper,w,h)=>{
-  const canvas=document.createElement('canvas'),c=canvas.getContext('2d')
-  canvas.width=512;canvas.height=96
+// No invented trading names on unverified streets. The neutral icons
+// are drawn here so they don't depend on mobile emoji or font coverage.
+function pictogram(c,kind){
+  c.save();c.translate(256,48)
+  c.strokeStyle=c.fillStyle;c.lineWidth=7;c.lineCap='round';c.lineJoin='round'
+  const line=(...points)=>{
+    c.beginPath()
+    for(const p of points)c.lineTo(...p)
+    c.stroke()
+  }
+  if(kind==='cafe'){
+    line([-39,-10],[-31,19],[-23,25],[14,25],[22,-10],[-39,-10])
+    line([22,-7],[36,-7],[36,3],[18,12])
+    for(const x of [-18,0])line([x,-34],[x+3,-29],[x,-23])
+  }else if(kind==='equipment'){
+    line([-33,27],[15,-21]);line([3,-32],[25,-10])
+    line([-12,-25],[30,25],[22,32],[5,13])
+  }else if(kind==='sports'){
+    line([-42,25],[-12,-27],[6,4],[20,-16],[44,25],[-42,25])
+    line([-26,-2],[-18,1],[-9,-5],[0,-1])
+  }else{
+    line([-27,-28],[27,-28],[27,4],[18,18],[0,31],[-18,18],[-27,4],[-27,-28])
+    line([0,-14],[0,11]);line([-12,-2],[12,-2])
+  }
+  c.restore()
+}
+function letter(canvas,text,ink,paper,kind){
+  const c=canvas.getContext('2d')
   c.fillStyle=paper;c.fillRect(0,0,512,96)
   c.fillStyle=ink;c.fillRect(3,3,506,2);c.fillRect(3,91,506,2)
   c.font='700 '+(text.length>13?47:54)+'px system-ui, sans-serif'
   c.textAlign='center';c.textBaseline='middle'
-  c.fillText(text,256,49,480)
+  if(text)c.fillText(text,256,49,480)
+  else pictogram(c,kind)
+}
+function nameplate(text,ink,paper,w,h,kind){
+  const canvas=document.createElement('canvas')
+  canvas.width=512;canvas.height=96
+  letter(canvas,text,ink,paper,kind)
   const map=new T.CanvasTexture(canvas)
   map.colorSpace=T.SRGBColorSpace;map.anisotropy=4
-  return new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map,toneMapped:false}))
+  const mesh=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map,toneMapped:false}))
+  // Reletter the shared surface only when a different locale needs it.
+  if(kind)mesh.titleFor=title=>{
+    if(title===text)return
+    text=title
+    letter(canvas,text,ink,paper,kind)
+    map.needsUpdate=true
+  }
+  return mesh
 }
 function block(where,x,y,z,w,h,d,color,angle=0){
   const g=new T.Mesh(cube,new T.MeshLambertMaterial({color}))
@@ -93,11 +132,11 @@ function fittings(plan){
       add(x-width/2+.17+k*.315,y+.024+h/2,-.932,.096,.06,.018,k%2?dark:ivory)
     }
   }
-  const header=nameplate(style.label.toUpperCase(),'#fff5dc',style.color,Math.min(w-.09,2.5),.44)
+  const header=nameplate(plan.title.toUpperCase(),'#fff5dc',style.color,Math.min(w-.09,2.5),.44,kind)
   header.position.set(0,2.107,-1.175);group.add(header)
   const items=plan.items.map(({id,offset:x})=>{
     const mesh=display(id);mesh.position.set(x,.941,.078);group.add(mesh)
-    const plate=nameplate(GOODS[id].label+'   $'+GOODS[id].price,'#192f2c','#f5eace',spacing-.086,.196)
+    const plate=nameplate('$'+GOODS[id].price,'#192f2c','#f5eace',spacing-.086,.196)
     plate.position.set(x,.703,.422);group.add(plate)
     add(x,.915,.067,spacing-.085,.037,.58,0x282e2d)
     return {mesh,plate}
@@ -137,8 +176,8 @@ function fittings(plan){
     const hat=cap()
     hat.position.set(0,.122,-.006);face.head.add(hat);sling(face)
   }
-  face.g.name=style.label+' · staff'
-  return {group,items,face}
+  face.g.name=kind+' · staff'
+  return {group,items,face,header}
 }
 export function storefront(scene,player,guard){
   const counters=new Map(),plates=new Map()
@@ -151,6 +190,7 @@ export function storefront(scene,player,guard){
     if(!plan)return
     if(!counters.has(plan.kind))counters.set(plan.kind,fittings(plan))
     shown=counters.get(plan.kind)
+    shown.header.titleFor(plan.title.toUpperCase())
     const {x,z,level}=plan.anchor
     shown.group.position.set(x,level,z);shown.group.rotation.y=plan.angle
     scene.add(shown.group)
@@ -159,12 +199,16 @@ export function storefront(scene,player,guard){
   }
   function tick(dt,plan,fronts){
     for(const mesh of plates.values())mesh.visible=false
-    for(const {door,kind} of fronts){
-      if(!plates.has(kind)){
-        const sign=nameplate(SHOPS[kind].label.toUpperCase(),'#fff8df',SHOPS[kind].color,1.64,.302)
-        scene.add(sign);plates.set(kind,sign)
+    for(const {door,kind,title} of fronts){
+      let key=kind,i=0
+      while(plates.get(key)?.visible)key=kind+(++i)
+      const text=title.toUpperCase()
+      if(!plates.has(key)){
+        const sign=nameplate(text,'#fff8df',SHOPS[kind].color,1.64,.302,kind)
+        scene.add(sign);plates.set(key,sign)
       }
-      const mesh=plates.get(kind)
+      const mesh=plates.get(key)
+      mesh.titleFor(text)
       mesh.visible=true
       mesh.position.set(door.x+door.nx*.24,(door.height||2.45)+.29,door.z+door.nz*.24)
       mesh.rotation.y=Math.atan2(door.nx,door.nz)

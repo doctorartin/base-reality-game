@@ -28,13 +28,15 @@ export function watchReturns({focused,report,collect,changed}){
       for(const id of checked.keys())if(!kits.some(k=>k.id===id))checked.delete(id)
       // Select the foreground kit first. Rotate older requests without
       // issuing a burst when a browser has several unfinished projects.
-      const last=r=>checked.get(r.id)?.time||0
+      // Expiry uses wall time. Throttling and order use a monotonic
+      // clock so correcting a phone clock cannot stall the next receipt.
+      const last=r=>checked.get(r.id)?.tick||0
       kits.sort((a,b)=>Number(b.id===focus)-Number(a.id===focus)||last(a)-last(b))
       let budget=3
       for(const row of kits){
         if(document.hidden)break
         const now=Date.now(),state=checked.get(row.id)
-        const elapsed=now-last(row),active=row.id===focus
+        const tick=performance.now(),elapsed=tick-last(row),active=row.id===focus
         const current=state?.mark===row.returnMark
         const cutoff=row.returnEnd+300000
         if(cutoff<now&&current&&state?.time>=row.returnEnd&&!state.resume)continue
@@ -44,7 +46,7 @@ export function watchReturns({focused,report,collect,changed}){
           continue
         }
         if(budget--<=0){again=5000;break}
-        checked.set(row.id,{time:now,mark:row.returnMark})
+        checked.set(row.id,{time:now,tick,mark:row.returnMark})
         const old=[row.returnTime,row.returnStage,row.reporting,row.signal].join('/')
         const notify=(step,from,to)=>report(row,step,from,to)
         try{

@@ -97,6 +97,14 @@ export function cargo({outside,player:p,pavements,safe,visible,notify,seat,onHit
     if(m.parent!==scene)scene.add(m)
     const ball=b.id==='football'
     m.position.set(b.x,b.level+(b.rise||0)+(ball?.135:0),b.z)
+    if(b.scatter){
+      const t=min(1,b.age/.92),f=b.scatter
+      m.position.x+=f.dx*t*(2-t);m.position.z+=f.dz*t*(2-t)
+      m.position.y+=t*(1-t)*f.lift
+      m.rotation.set(t*2.78*f.sign,b.yaw+t*1.1,t*1.49,'YXZ')
+      m.scale.setScalar(min(1,(1-t)*6))
+      return
+    }
     m.rotation.set(ball?b.roll:0,b.yaw,ball?b.spin:0,'YXZ')
   }
   function sync(force=false){
@@ -151,6 +159,10 @@ export function cargo({outside,player:p,pavements,safe,visible,notify,seat,onHit
     moving.add(b)
     return true
   }
+  function cleared(b){
+    moving.delete(b);b.scatter=null;b.broken=b.destroyed=true
+    b.mesh.visible=false;b.mesh.scale.setScalar(1);dirty=true
+  }
   function place({id,x,z,level=0,yaw=0,key}){
     if(!Object.hasOwn(PROPS,id)||![x,z,level,yaw].every(Number.isFinite))return ()=>{}
     const source=key||[id,x,z,level].join(':')
@@ -171,6 +183,23 @@ export function cargo({outside,player:p,pavements,safe,visible,notify,seat,onHit
         this.x=x;this.z=z;this.rise=0
         if(y>.01)launch(this,0,0,0,y)
         reindex(this);pose(this)
+        return true
+      },
+      strikeCar(vx,vz){
+        if(this===ridden)return this.push(vx,vz)
+        const v=hypot(vx,vz)
+        if(id==='vending'||!this.mesh||stopped(this)||!Number.isFinite(v)||v<.001)return false
+        // Keep the normal push/throw pool bounded. Clear a previous
+        // impact if an entire terrace is swept in one frame.
+        if(!moving.has(this)&&moving.size>=maxActive){
+          const taken=[...moving].find(q=>q.scatter)
+          if(taken)cleared(taken)
+          else{fx.scatter(this,this.material);cleared(this);return true}
+        }
+        const sign=sin(this.x*53+this.z*37)<0?-1:1,span=min(5.5,2+v*.194)/v
+        this.age=0;this.vx=this.vz=0;this.broken=true
+        this.scatter={sign,dx:(.69*vx+sign*.72*vz)*span,dz:(.69*vz-sign*.72*vx)*span,lift:min(6.5,2.9+v*.213)}
+        moving.add(this)
         return true
       },
       push(vx,vz){
@@ -472,6 +501,11 @@ export function cargo({outside,player:p,pavements,safe,visible,notify,seat,onHit
     return true
   }
   function integrate(b,dt){
+    if(b.scatter){
+      b.age+=dt
+      if(b.age>=.92)cleared(b)
+      return
+    }
     const ball=b.id==='football'
     const steps=max(1,ceil(dt*hypot(b.vx,b.vz)/.115)),step=dt/steps
     b.age+=dt
@@ -561,6 +595,7 @@ export function cargo({outside,player:p,pavements,safe,visible,notify,seat,onHit
     moving.clear()
     for(const b of placed.values()){
       restore(b);b.cuts=null
+      if(b.scatter){b.scatter=null;b.mesh?.scale.setScalar(1)}
       Object.assign(b,b.home,{taken:false,destroyed:false,lifted:false,riding:false,broken:false,roll:0,spin:0,wobble:0})
       bounds(b);stop(b);pose(b)
     }

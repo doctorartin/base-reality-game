@@ -375,7 +375,7 @@ def gestures(p):
       delete visualViewport.offsetTop;delete visualViewport.height
       window.placeHud()
       el('actionHint').hidden=false
-      el('trueInterior').hidden=el('speed').hidden=el('leaveCar').hidden=true
+      el('buildProgress').hidden=el('speed').hidden=el('leaveCar').hidden=true
       el('lookStick').classList.remove('floating')
       el('aimCue').classList.remove('shown')
       el('touchGuides').dataset.mode='walk'
@@ -466,7 +466,7 @@ def layout(browser):
       for(const id of ['moveStick','lookStick'])el(id).classList.add('shown')
     }""")
     failures=[]
-    for w,height,top,bottom in [(390,594,0,0),(360,500,0,0),(320,456,0,0),(412,840,0,0),(390,820,38,217),(740,360,0,0),(844,390,0,0),(695,320,0,0),(690,420,12,100)]:
+    for w,height,top,bottom in [(390,594,0,0),(360,500,0,0),(320,456,0,0),(412,840,0,0),(390,820,38,217),(740,360,0,0),(740,375,0,0),(844,390,0,0),(695,320,0,0),(690,420,12,100)]:
         p.set_viewport_size(dict(width=w,height=height))
         for mode in ['walk','aim','door','steer','drag']:
             boxes=p.evaluate("""([mode,top,bottom])=>{
@@ -476,14 +476,19 @@ def layout(browser):
               const drive=mode==='steer'
               for(const id of ['actionHint','primaryHint','alternateHint'])el(id).hidden=drive
               el('aimCue').classList.toggle('shown',mode==='aim')
-              el('trueInterior').hidden=mode!=='door'
+              const ctx=mode==='door'||mode==='steer'
+              el('buildMode').dataset.state=ctx?'here':'building'
+              el('buildMode').querySelector('span').textContent=ctx?'Build here':'Building 48%'
+              el('buildProgress').hidden=!ctx
+              el('buildProgress').dataset.state='building'
+              el('buildProgress').querySelector('span').textContent='48%'
               el('leaveCar').hidden=el('speed').hidden=!drive
               el('touchGuides').dataset.mode=drive?'split':'walk'
               el('lookStick').classList.toggle('floating',mode==='drag')
               el('lookStick').style.setProperty('--contact-x',innerWidth-62+'px')
               el('lookStick').style.setProperty('--contact-y',innerHeight-top-bottom-155+'px')
               const boxes={}
-              for(const id of ['moveStick','lookStick','primaryHint','alternateHint','trueInterior','leaveCar','speed','hint','buildMode',...(mode==='aim'?['aimCue']:[])]){
+              for(const id of ['moveStick','lookStick','primaryHint','alternateHint','buildProgress','leaveCar','speed','hint','buildMode',...(mode==='aim'?['aimCue']:[])]){
                 const e=el(id)
                 if(e.hidden)continue
                 const r=e.getBoundingClientRect()
@@ -502,7 +507,7 @@ def layout(browser):
     p.close()
     h.log('Overlaps',len(failures),failures[:9])
     assert not failures
-    h.log('PASS 45 mobile HUD arrangements including reduced visual viewport, landscape, driving and floating stick')
+    h.log('PASS 50 mobile HUD arrangements including reduced visual viewport, landscape, driving and floating stick')
 if __name__=='__main__':
     with h.sync_playwright() as pw:
         h.pw=pw

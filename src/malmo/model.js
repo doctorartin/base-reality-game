@@ -35,8 +35,10 @@ function dispose(g){
 function plainHouse(b,q,rings=q.poly,base=q.base,h=q.h,finish=true){
   const color=finish?[0xd6d2c7,0xbdbfbc,0xc9cbc5,0xe3ded3,0xbac2c2,0xc6beb1][abs(q.id)%6]:0xd2d5ce
   for(const ring of rings){
-    b.extrude(ring,base,h-base,color,finish?A.plaster:-1,10,color,false)
-    if(finish&&h-base>3)b.extrude(ring,base,.38,0x928d88,A.dressed,4,0,false)
+    // The stone plinth replaces the lower plaster, sharing one edge.
+    const band=finish&&h-base>3?.38:0
+    b.extrude(ring,base+band,h-base-band,color,finish?A.plaster:-1,10,color,false)
+    if(band)b.extrude(ring,base,band,0x928d88,A.dressed,4,0,false)
   }
   b.surface(rings,h,0x948e89)
 }
@@ -93,9 +95,11 @@ function land(group,mats,t,packet){
 // same close version from either end. No location-specific detail radius.
 function tiles(group,mats,data,props,region,plain){
   const cells=new Map()
-  function bin({x,z,l=x,t=z,r=x,d=z}){
-    const id=floor(x/55)+floor(z/55)*256
-    if(!cells.has(id))cells.set(id,{l,t,r,d,plain,houses:[],props:[],near:null,shell:null,floor:0})
+  // A few hero props need a finer scale than the 55 m building tiles.
+  // Keep both levels batched and reuse the normal streaming budget.
+  function bin({x,z,l=x,t=z,r=x,d=z},detailKey,range=88){
+    const id=detailKey??(floor(x/55)+floor(z/55)*256)
+    if(!cells.has(id))cells.set(id,{l,t,r,d,range,plain,houses:[],props:[],near:null,shell:null,floor:0})
     const t0=cells.get(id)
     t0.l=min(t0.l,l);t0.t=min(t0.t,t);t0.r=max(t0.r,r);t0.d=max(t0.d,d)
     return t0
@@ -105,7 +109,7 @@ function tiles(group,mats,data,props,region,plain){
     cell.houses.push(q)
     cell.floor=max(cell.floor,q.h)
   }
-  for(const q of props)bin({x:q.x,z:q.z}).props.push(q)
+  for(const q of props)bin({x:q.x,z:q.z},q.detailKey,q.detailRange).props.push(q)
   const list=[...cells.values()],pending=[]
   let lastX=Infinity,lastZ=Infinity
   function range(x,z){
@@ -119,7 +123,7 @@ function tiles(group,mats,data,props,region,plain){
         if(tile.shell)tile.shell.visible=false
         continue
       }
-      const close=d<88||(d<104&&tile.near)
+      const close=d<tile.range||(d<tile.range+min(16,tile.range*.28)&&tile.near?.visible)
       if(tile.shell)tile.shell.visible=!(close&&tile.near)
       // Don't hide the detailed tile until its cheaper replacement
       // exists. On rapid turns a pending replacement may take a frame.
@@ -275,7 +279,11 @@ export async function district(outside,atlas=null){
     }
     for(const t of [...stream.list,...region.cells]){
       for(const q of [...t.houses,...t.props]){
+        // Cross-boundary art follows explicit collision checks at mount.
+        if(q.landmark)continue
         const hide=test(q)
+        if(q.regional)q.excluded=hide
+        if(q.mounts)continue
         if(hide!==!!q.covered){q.covered=hide;t.dirty=true}
       }
     }
@@ -290,5 +298,5 @@ export async function district(outside,atlas=null){
     for(const seat of seats)if(!seat.districtProp?.covered&&!seat.districtProp?.broken&&abs(x-seat.x)<6&&abs(z-seat.z)<6)benchList.push(seat)
     return benchList.length?boxes.concat(benchList):boxes
   }
-  return {group,nav,roads,access,items,stream,region,field,update,cover,core:legacyPass(outside),mats,data,props,seats,street,nearby}
+  return {group,nav,roads,access,items,stream,region,field,paving,update,cover,core:legacyPass(outside),mats,data,props,seats,street,nearby}
 }

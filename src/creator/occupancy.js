@@ -19,17 +19,15 @@ export function creatorRooms(asset){
   return rooms
 }
 
-// Existing shaped roof routes have their own checked collision, approaches,
-// inclined spans and guards. Keep that whole route and its previous lobby.
-function routed(street,h){
-  return h.terrace&&(h.connect||street.decks?.some(d=>d.from===h.id)||
-    street.houses.some(q=>q.connect===h.id)||street.roofDetails?.some(d=>d.on===h.id))
-}
-
 // Match the existing boxes in malmo/facades.js roof(). A terrace or a
 // skinned envelope suppresses those boxes in living.js frontages().
 function equipment(asset,h,q){
   const plant=[]
+  if(h.terrace)for(const f of asset.pkg.street.roofDetails||[]){
+    if(f.on!==h.id||f.kind==='path')continue
+    const [x,z]=asset.world(f.x,f.z)
+    plant.push({x,z,w:f.w*asset.group.scale.x,d:f.d*asset.group.scale.z,angle:asset.angle+f.turn*Math.PI/180})
+  }
   if(h.skin||h.terrace||q.floors<3)return plant
   for(let j=0;j<Math.min(3,q.front.length);j++){
     const u=q.x+j*3.1,v=q.z-j*2.7
@@ -49,20 +47,19 @@ export function creatorBuildings(place){
   const toWorld=ring=>ring.map(([x,z])=>world(x,z))
   for(const [i,h] of street.houses.entries()){
     const openings=h.doors||(h.entry?[h.entry]:[]),o=h.occupancy
-    if(routed(street,h))continue
     const doors=[],authored=[]
-    const clear=(x,z,y,r)=>asset.roomClear(x,z,i,r)===true
+    const clear=(x,z,y=0,r=.315,top=y+1.75)=>asset.roomClear(x,z,i,r,null,y,top)===true
     const accessible=d=>clear(d.x+d.nx*.72,d.z+d.nz*.72)&&clear(d.x-d.nx*.83,d.z-d.nz*.83)
     for(const [k,p] of openings.entries()){
       const d=slots.get(localDoorSlot(site,i,k))
       if(!d?.district||d.district.covered)continue
       if(o?.rooms?.some(r=>r.entrance===k)){authored.push(d);continue}
-      // Exterior approach was checked by the importer. Also require clear
-      // footing just inside. The native floor planner decides final fit.
+      // The world clearance is installed after local assets attach. Check
+      // the projection here and test the actual street in assignPortals.
       const {x,z,nx,nz}=threshold(h.ring,p)
       const inside=t=>edgeDistance(h.ring,x-t*nx,z-t*nz)>.32&&
         !(h.holes||[]).some(r=>edgeDistance(r,x-t*nx,z-t*nz)>-.32)
-      if(inside(.4)&&inside(.94)&&accessible(d))doors.push(d)
+      if(inside(.4)&&inside(.94))doors.push(d)
       else authored.push(d) // protect the old entrance when a new route wouldn't fit
     }
     // A validated V2/V3 shell can be intact and have no registered door.
@@ -81,10 +78,14 @@ export function creatorBuildings(place){
     let key=h.id?'wing-'+h.id:featureKey('ring',h.ring)
     if(seen.has(key))key+='.'+i
     seen.add(key)
+    // Keep the authored deck solver and its exact gate tests. The stair
+    // core shares the surface, it doesn't stamp new rails across a ramp.
+    const route=roof&&h.terrace?doors[0]?.placeRoof?.():null
+    if(route){route.routeAsset=asset;route.sourceHouse=i}
     const construction=constructionFor(h)
     buildings.push({id:'creator.'+scope+'.'+key,label:q.name||asset.pkg.name,kind:h.style||h.skin||h.wall,
       ring:toWorld(h.ring),holes:holes.map(toWorld),base:q.base,top:q.h,floors:q.floors,
-      roof,generic,...hipRoof(q,world,asset.here),plant:roof?equipment(asset,h,q):[],lift,damage:true,doorDamage:o?.damage!==false,doors,authored,
+      roof,generic,route,...hipRoof(q,world,asset.here),plant:roof?equipment(asset,h,q):[],lift,damage:true,doorDamage:o?.damage!==false,doors,authored,
       construction,windowRow:construction.windows.length?(edge,k)=>windowRow(h,edge,k):null,
       houseIndex:i,asset,shell:asset.group,clear,accessible,active:()=>!!asset.group.parent})
   }

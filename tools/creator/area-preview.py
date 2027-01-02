@@ -43,7 +43,7 @@ def check_play(s,name):
  h.until(s,"!location.search.includes('check=')")
  assert s.at('#street').text_content()==name
  assert s.at('#buildBadge').inner_text()=='Review & publish'
- assert not s.at('#buildMode:visible,#trueInterior:visible,#edgeOffer:visible,#here:visible,#creatorMap[open]').count()
+ assert not s.at('#buildMode:visible,#buildProgress:visible,#edgeOffer:visible,#here:visible,#creatorMap[open]').count()
 
 def return_to_game(s):
  s.click('#globe')

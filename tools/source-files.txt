@@ -96,6 +96,7 @@ src/creator/build-saves.js
 src/creator/builder-evidence.js
 src/creator/builder-info.js
 src/creator/buildings.js
+src/creator/canopy.js
 src/creator/centre-outline.js
 src/creator/chart.js
 src/creator/check-codes.js
@@ -124,10 +125,12 @@ src/creator/delivery-kit.js
 src/creator/delivery-protocol.js
 src/creator/delivery.js
 src/creator/directions.js
+src/creator/displacement.js
 src/creator/evidence.js
 src/creator/examples.js
 src/creator/extract.js
 src/creator/feedback-privacy.js
+src/creator/fixtures.js
 src/creator/frontage.js
 src/creator/furniture.js
 src/creator/geo-context.js
@@ -141,6 +144,7 @@ src/creator/geo-terrain.js
 src/creator/geo-travel.js
 src/creator/geographic-features.gz
 src/creator/geographic-guides.gz
+src/creator/ground-cover.js
 src/creator/helsinki.js
 src/creator/horizon.js
 src/creator/house.js
@@ -150,12 +154,16 @@ src/creator/kit.js
 src/creator/legacy-kit.js
 src/creator/library.js
 src/creator/living.js
+src/creator/local-brief.js
+src/creator/locality.js
+src/creator/mesh-finishes.js
 src/creator/native-plan.js
 src/creator/occupancy.js
 src/creator/picker.js
 src/creator/player-marker.js
 src/creator/preview-map.js
 src/creator/project-pages.js
+src/creator/public-art.js
 src/creator/quality.js
 src/creator/quay.js
 src/creator/reference.js
@@ -167,6 +175,7 @@ src/creator/scene.js
 src/creator/site.js
 src/creator/store.js
 src/creator/stream-validation.js
+src/creator/street-details.js
 src/creator/street-network.js
 src/creator/street-plan.js
 src/creator/street-scene.js
@@ -294,6 +303,7 @@ src/malmo/galleria.js
 src/malmo/gertrud.js
 src/malmo/glashallen.js
 src/malmo/glashus.js
+src/malmo/ground-cuts.js
 src/malmo/gustav.js
 src/malmo/hall-glass.js
 src/malmo/hallplats.js
@@ -314,6 +324,7 @@ src/malmo/konsert.js
 src/malmo/konsthall.js
 src/malmo/kung.js
 src/malmo/kvarnplan.js
+src/malmo/labour.js
 src/malmo/lettering.js
 src/malmo/life.js
 src/malmo/lilla.js
@@ -451,6 +462,7 @@ src/play/handling.js
 src/play/line-range.js
 src/play/map-play.js
 src/play/marina.js
+src/play/markings.js
 src/play/mobility.js
 src/play/placement.js
 src/play/progress.js
@@ -660,11 +672,13 @@ tools/creator/geographic-drive.js
 tools/creator/geographic-features.mjs
 tools/creator/geographic-guides.py
 tools/creator/geographic-upgrade.py
+tools/creator/ground-test.mjs
 tools/creator/helsinki.py
 tools/creator/inspect-draft.py
 tools/creator/interim-browser.py
 tools/creator/interim-test.mjs
 tools/creator/journey-browser.py
+tools/creator/locality-test.mjs
 tools/creator/mounted.py
 tools/creator/occupancy-test.mjs
 tools/creator/parity-probe.js
@@ -675,6 +689,7 @@ tools/creator/region-browser.py
 tools/creator/region-selection-test.mjs
 tools/creator/regional-probe.js
 tools/creator/saves-test.py
+tools/creator/street-contacts-test.mjs
 tools/creator/street-perf.py
 tools/creator/street-quality-test.mjs
 tools/creator/street-test.mjs

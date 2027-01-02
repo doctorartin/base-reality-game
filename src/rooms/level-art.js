@@ -422,7 +422,7 @@ export function levelArt(b,p,root){
     const faces=slabs(p,k,loops,g,m.stone)
     let gate=null,cover=null
     if(p.roof&&k===p.last){
-      parapet(loops,solid)
+      if(!b.route)parapet(loops,solid)
       cover=hatchCover(p.hatch,p.hatch.y-b.top,solid,g,m.solid)
     }else{
       const fixtures=batch()

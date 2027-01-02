@@ -4,6 +4,7 @@ import {gunzipSync} from 'node:zlib'
 import {readFileSync as file} from 'node:fs'
 import {spawnSync} from 'node:child_process'
 import {activityCell,cellPoint,recentBuild,recentWindow} from '../../src/creator/build-activity.js'
+import {exactBuild,hudBuild,buildStatus} from '../../src/creator/build-path.js'
 import {addSender} from '../../src/creator/delivery-kit.js'
 import {conciergeKit} from '../../src/creator/concierge.js'
 import {setup} from './env.mjs'
@@ -501,6 +502,34 @@ for(const [point,marker] of [
   }
   for(const v of [null,[],[1.5,5],[0,-1],[0,180000],['3',1],[360000,90000]])assert.equal(cellPoint(v),null)
   const local={returnStage:'started',returnTime:now,returnEnd:now+recentWindow*2}
+  // The in-game shortcut follows a single authenticated return. The map
+  // can be closed, the clock advanced and a newer ZIP saved in another tab.
+  const issued={id:'original',build:'a',kit:true,navigation:'same',returnStage:'ready'}
+  const newKit={...issued,build:'b',id:'newer',navigation:'annewKit'}
+  const working={...issued,...local,report:{percent:48}}
+  const delivered={id:'draft',build:'a',navigation:'same',status:'matched',mapPin:'atlas'}
+  const summary=(...rows)=>({rows,choices:rows,newest:rows[0]})
+  assert.equal(buildStatus(issued,now).label,'Resume build')
+  assert.deepEqual(buildStatus({...issued,...local},now),{state:'building',label:'Building'})
+  assert.equal(buildStatus(working,now).label,'Building 48%')
+  assert.equal(buildStatus(working,now+recentWindow).label,'Last 48%')
+  assert.equal(buildStatus(working,now,true).label,'Check return')
+  for(const [patch,label] of [[{report:{percent:0}},'Building 0%'],[{report:{percent:100}},'Awaiting file'],
+    [{returnStage:'received'},'Checking file'],[{returnStage:'saved'},'Saved ZIP'],[{reporting:false},'Reports off'],
+    [{returnStage:'expired'},'Pass expired'],[{returnStage:'revoked'},'Return off'],[{returnBlocked:true},'Area taken']]){
+    assert.equal(buildStatus({...working,...patch},now).label,label)
+  }
+  assert.equal(hudBuild(summary(newKit,working),null,now),working)
+  assert.equal(hudBuild(summary(newKit,working),issued,now+recentWindow),working)
+  assert.equal(hudBuild(summary(newKit,delivered),issued,now),delivered)
+  assert.equal(buildStatus(delivered,now).state,'ready')
+  for(const k of ['shared','missingPart','trial','stale','offline','error','conflict','pending','progress','legacy','playable']){
+    assert.notEqual(buildStatus({...delivered,[k]:true},now).state,'ready')
+  }
+  for(const patch of [{build:'b'},{navigation:'newKit'},{revisionOf:'old'},{edit:true},{shared:true},{error:true}]){
+    assert.equal(exactBuild([newKit,{...delivered,...patch}],issued),undefined)
+  }
+  console.log('PASS HUD start, latest percentage, stall, failure, muted, expiry, no premature preview, exact committed target')
   assert.ok(recentBuild(local,now))
   assert.ok(!recentBuild(local,now+recentWindow))
   for(const patch of [{returnEnd:now},{returnTime:now+60000},{reporting:false},{shared:true},{stale:true},

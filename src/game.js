@@ -6,13 +6,14 @@ import {playerFeedback} from './player-feedback.js'
 import {observePlay} from './play-observer.js'
 import {captureScene} from './replay/scene.js'
 import {world as communityState} from './shared.js'
+import {streetMarks} from './play/markings.js'
 import {cityResponse} from './play/response.js'
 import {playMap} from './play/map-play.js'
 import {discovery} from './play/discovery.js'
 import {stores} from './play/stores.js'
 import {progression} from './play/progress.js'
 import {challenges} from './play/challenges.js'
-import {bindStudio,openStudio,identify,afterStart,openedPreview,failedToPreview,studioOpen,canBuildInterior,regionalBuild,navigationCheck} from './creator/studio.js'
+import {bindStudio,openStudio,identify,afterStart,openedPreview,failedToPreview,studioOpen,canBuildInterior,regionalBuild,buildSubject,navigationCheck} from './creator/studio.js'
 import {sharedMap} from './creator/runtime.js'
 import {localBuild,crossings} from './malmo/links.js'
 import {draftViews,inspectionTools} from './creator/views.js'
@@ -660,7 +661,7 @@ async function start() {
     return views.get(frame)
   }
   const objects=propPlay({p:player,outside,gesture,seat,vehicle,streetFX,props,balance,reactions,notify,updateStats,
-    boxes:pavements,safe:safeStep,heal(){if(hp){hp=Math.min(100,hp+8);hud()}}})
+    boxes:pavements,safe:safeStep,heal(){const before=hp;if(hp){hp=Math.min(100,hp+8);hud()}return hp-before}})
   function perform(kind,point,effect,opts){
     if(gesture.start(kind,point,inside?boxes:pavements,effect,opts)){release();return true}
     notify('Step closer for a clear approach',1100)
@@ -714,7 +715,7 @@ async function start() {
     const feet=custom!=null?0:stockActive?stockholmFloor(x,z,0):malmo?.nav.ground(x,z)??
       Math.max(stairs(x,z),onBlock(x,z)?groundMesh.height(x,z,.24):0)
     if(!Number.isFinite(feet)||Math.abs(feet)>.65)return null
-    if(!(custom??(stockActive?north.safe(x,z,feet):malmo?.nav.safe(x,z,feet,.35)??onBlock(x,z))))return null
+    if(!(custom??(stockActive?north.safe(x,z,feet):malmo?.nav.safe(x,z,feet,.35,null,true)??onBlock(x,z))))return null
     if(!stockActive&&!created.remote&&onBlock(x,z)&&groundMesh.solid(x,z,feet,.26,false,top-feet+1.62))return null
     if(outside.people.some(q=>q.g.visible&&Math.abs(q.level-feet)<1&&Math.hypot(q.x-x,q.z-z)<.64))return null
     if(outside.fleet.some(q=>q!==own&&!q.retired&&q.mesh?.visible&&Math.hypot(q.x-x,q.z-z)<1.6))return null
@@ -989,16 +990,7 @@ async function start() {
   let interaction=null, aim=null, pointed=false
   const hints=actionHints(el)
   const openAction=action('open','Open door')
-  const interiorButton=el('trueInterior')
   let interiorDoor=null,linkedGeneric=null
-  interiorButton.addEventListener('click',()=>{
-    if(!interiorDoor||paused()||!canBuildInterior(interiorDoor))return
-    if(inside&&linkedGeneric===interiorDoor&&!trip){
-      release()
-      return openStudio({door:interiorDoor})
-    }
-    if(interiorDoor===doorway)openRoom(false)
-  })
   const propUse=op=>['sit','polish','spin','fruit','clean','locate','canopy'].includes(op.id)
   function access(m){
     if(m.kind==='patrol')return action('board','Take police car',-1)
@@ -1561,8 +1553,8 @@ async function start() {
     if(ride&&ride===currentRide()&&!exitButton.hidden)leaveVehicle()
   })
   guardNavigation(el('globe'),input)
-  guardNavigation(el('buildMode'),input)
-  guardNavigation(interiorButton,input,()=>interiorDoor)
+  guardNavigation(el('buildMode'),input,()=>interiorDoor||buildSubject(false))
+  guardNavigation(el('buildProgress'),input,()=>buildSubject(true))
   // Embedded WebKit can invoke selection or the system callout on
   // gameplay. Leave map navigation, editable fields and dialogs alone.
   for(const name of ['selectstart','dragstart','gesturestart','gesturechange','contextmenu']){
@@ -1870,6 +1862,7 @@ async function start() {
     }
   })
   const dispatch=cityResponse({outside,player,camera,vehicle,notify,hud:el('wanted'),
+    markings:()=>streetMarks(created.current?.site),
     barriers:[outside.boxes,pavements,exteriorBarriers],
     ready:()=>hp>0&&!opening&&!escapeTest&&!inspection,
     ground:(x,z)=>stockActive?stockholmFloor(x,z,0):malmo?.nav.ground(x,z)??0,
@@ -1939,7 +1932,7 @@ async function start() {
     gear.reset();gearTarget=null
     homes.reset();hatchGear.reset();homeAction=walkLine=null
     leaveRoof();objects.reset();artActions.reset();streetFX.reset();glass.reset()
-    created.primary?.asset?.street?.reset()
+    created.resetStreets()
     visit.restart()
     release()
     inside = false
@@ -2209,14 +2202,23 @@ async function start() {
   const onUnbuiltStreet=()=>!draftId&&onRegionalGround()
   // Private travel may point home. It must never unlock the public Build flow.
   const locateBuilt=()=>hp&&!homes.inside&&onRegionalGround()?created.nearestBuilt():null
-  const openPlayerMap = build => {
+  const openPlayerMap = (build,progress=false) => {
     if (!hp || paused() || input.pinching) return
     if(draftId)return openStudio()
-    if(inside)return
+    if(build&&!progress&&interiorDoor){
+      if(!canBuildInterior(interiorDoor))return
+      if(inside&&linkedGeneric===interiorDoor&&!trip){
+        release()
+        return openStudio({door:interiorDoor})
+      }
+      if(interiorDoor===doorway)return openRoom(false)
+      return
+    }
+    if(inside&&!(progress&&interiorDoor&&!trip))return
     if(rail?.active)return notify('Leave the train to open Map',1350)
     release()
     if(!classic)visit.add('atlas_opened')
-    if(build&&onUnbuiltStreet()&&!created.pendingStreet){
+    if(build&&!progress&&onUnbuiltStreet()&&!created.pendingStreet){
       const street=malmoES(player.x,player.z)
       navigationCheck('street.tap')
       const clear=(x,z)=>malmo.nav.safe(x,z,0,.29,null,true)&&malmo.nav.ground(x,z)==null
@@ -2239,6 +2241,7 @@ async function start() {
   }
   el('globe').onclick=()=>openPlayerMap(false)
   el('buildMode').onclick=()=>openPlayerMap(true)
+  el('buildProgress').onclick=()=>openPlayerMap(true,true)
   el('buildMode').hidden=classic||!!draftId
   if(draftId){
     const mapButton=el('globe'),help=el('guideMap').querySelector('span')
@@ -2456,7 +2459,13 @@ async function start() {
     if(enter&&!created.roomKey(slot)&&!layouts.has(slot)){
       const portal=rail?.hall(editing)
       if(portal){portal.open();sound.play('click');return}
-      const opening=homes.door(editing)
+      const opening=homes.resolve(editing)
+      if(opening?.other){
+        const {x,z}=opening.other
+        const side=(x-editing.x)*editing.nz-(z-editing.z)*editing.nx
+        const direction=Math.abs(side)<1?'around the building':side>0?'to your right':'to your left'
+        return notify('Blocked doorway · Try the entrance '+direction+' ('+Math.ceil(Math.hypot(x-player.x,z-player.z))+' m)',3200)
+      }
       if(opening)return opening.a.panels.toggle(opening.p,player)
     }
     if(!enter&&!classic&&canBuildInterior(editing))return openStudio({door:editing})
@@ -2602,7 +2611,7 @@ async function start() {
     return vault.climb(target,end=>{high=end.high||null;player.rooftop=!!high})
   }
   function runAtLedge(dx,dz,boxes,force,fenceOnly=false){
-    const target=runningLedge(player,dx,dz,{homes,high,force,fenceOnly,asset:created.current,boxes,street:lineFloor,
+    const target=runningLedge(player,dx,dz,{homes,high,force,fenceOnly,asset:created.current,boxes,fences:outside.creatorFences,street:lineFloor,
       nav:!stockActive&&!created.remote?malmo?.nav:null,
       surface:!stockActive&&onBlock(player.x,player.z)?groundMesh:null,
       blocked:(x,z)=>!safeStep(x,z)})
@@ -2967,12 +2976,12 @@ async function start() {
     }
     const force=Math.hypot(right,forward)
     if(walking&&!stairsWalk&&!stairFlight&&force>.4&&!gear.occupied){
-      if(!player.crouch&&homes.nearby&&vault.climb(sillStep(player,dx,dz,homes,collisions,lineFloor))||
+      if(homes.nearby&&vault.climb(sillStep(player,dx,dz,homes,collisions,lineFloor))||
         (!player.crouch||homes.inside)&&carStep(dx,dz,collisions)){
         vault.move(dt);return
       }
     }
-    if(walking&&!player.crouch&&(!stairsWalk||homes.inside)&&force>(homes.inside ? .79 : .4)&&!gear.occupied&&runAtLedge(dx,dz,collisions)){vault.move(dt);return}
+    if(walking&&!player.crouch&&(!stairsWalk||homes.inside)&&force>.4&&!gear.occupied&&runAtLedge(dx,dz,collisions)){vault.move(dt);return}
     if(!homes.inside&&!player.crouch&&!stockActive&&!inside&&!seat.active&&!player.swimming&&!stairsWalk&&lowerStep.start(dx,dz,false,collisions,safeStep)){lowerStep.move(dt);return}
     if(!homes.inside&&!player.crouch&&!stockActive&&walking&&!stairsWalk&&force>.36){
       const dive=force>.79&&bridgeDive(player,dx,dz,collisions)
@@ -2981,7 +2990,7 @@ async function start() {
       const landing=(x,z,h)=>safeStep(x,z)&&!collisions.some(b=>!b.broken&&
         (!b.h||b.vehicle||b.channel||b.h>h+.12)&&intersects({x,z,w:.52,d:.52},b))
       if(vault.climb(groundMesh.ledge(player,dx,dz,landing))){vault.move(dt);return}
-      if(force>.79&&!gear.occupied&&runAtLedge(dx,dz,collisions,force,true)){vault.move(dt);return}
+      if(force>.4&&!gear.occupied&&runAtLedge(dx,dz,collisions,force,true)){vault.move(dt);return}
     }
     if(!gear.occupied&&!homes.inside&&seat.update(dt,dx,dz,inside?boxes:stockActive?collisions:malmo?.nearby(x,z,pavements)||pavements,
       inside?[]:stockActive?outside.people.filter(p=>Math.abs(player.level-(p.level||0))<.75):outside.people,
@@ -3457,7 +3466,7 @@ async function start() {
       room.route(!!sitePlan,routeFocus)
     }else if(!direct&&!pipe&&high&&available&&!lens&&(!pickup||hook.top||Math.hypot(high.x-x,high.z-z)>1.12)&&hook.focus()){
       routeFocus='hook'
-    }else if(high&&!high.mantle&&!high.museum&&!high.drain&&!high.balcony&&!high.returnLine&&Math.abs(player.level-high.level)<.65&&!hook.top&&!hook.moving&&!falling&&!lens&&!pickup&&!balance.picking&&Math.hypot(high.x-x,high.z-z)<1.12&&(!balance.equipped||pitch>.56)){
+    }else if(high&&!high.routeAsset&&!high.mantle&&!high.museum&&!high.drain&&!high.balcony&&!high.returnLine&&Math.abs(player.level-high.level)<.65&&!hook.top&&!hook.moving&&!falling&&!lens&&!pickup&&!balance.picking&&Math.hypot(high.x-x,high.z-z)<1.12&&(!balance.equipped||pitch>.56)){
       routeFocus='return'
     }
 
@@ -3560,18 +3569,12 @@ async function start() {
     const outsideCoverage=onRegionalGround()
     const pendingStreet=outsideCoverage&&created.pendingStreet
     const regional=outsideCoverage&&!pendingStreet
-    regionalBuild(!draftId&&regional)
     showRegion(regional,pendingStreet,x,z,dt)
     const buildDoor=!outsideCoverage&&!classic&&doorway&&interaction?.target===doorway&&
       (homeAction?.anchor===doorway||interaction.primary===openAction)&&
       canBuildInterior(doorway)
-    if(buildDoor||linkedGeneric){
-      const label=buildDoor&&created.roomKey(doorway.slot)?'View build':'Build true interior'
-      if(el('interiorLabel').textContent!==label)el('interiorLabel').textContent=label
-    }
-    interiorDoor=inside&&!trip&&hp?linkedGeneric:buildDoor?doorway:null
-    const showButton=!!interiorDoor
-    if(interiorButton.hidden===!!showButton)interiorButton.hidden=!showButton
+    interiorDoor=classic||draftId?null:inside&&!trip&&hp?linkedGeneric:buildDoor?doorway:null
+    regionalBuild(!draftId&&regional,interiorDoor?(created.roomKey(interiorDoor.slot)?'view':'interior'):'')
     const actionRail=el('actionHint')
     const roomy=!!homeAction?.picker||!!(hall?.live.hatch&&homeAction?.target===hall.live.hatch)
     if((actionRail.dataset.room==='yes')!==roomy)actionRail.dataset.room=roomy?'yes':'no'
@@ -3600,8 +3603,10 @@ async function start() {
     el('hint').hidden=!hint
     el('globe').hidden = inside&&!draftId
     showLimit(x,z)
-    const edge=nearbyExpansion(x,z)
-    const offer = !regional && !draftId && ground && (!doorway||unbuilt) && !inside && hp && !seat.active && !player.swimming && !chasing && (edge||(!installed&&atQuayEdge(x, z)))
+    // The offline archive keeps its existing map. In the continuous
+    // world the button beneath the minimap owns contextual building.
+    const edge=classic&&nearbyExpansion(x,z)
+    const offer = classic && !regional && !draftId && ground && (!doorway||unbuilt) && !inside && hp && !seat.active && !player.swimming && !chasing && (edge||(!installed&&atQuayEdge(x, z)))
     if(offer){
       const title=el('edgeOffer').firstElementChild, name=edge?.label||'Börshuset Quay A'
       const action=el('edgeBuild')
@@ -3611,7 +3616,7 @@ async function start() {
     }
     el('edgeOffer').hidden = !offer
     if(useDistricts&&unbuilt)el('here').textContent='Build this part of the map'
-    el('here').hidden = regional || !!draftId || !!doorway || vehicle.active || offer || !unbuilt || inside || !hp
+    el('here').hidden = !classic || regional || !!draftId || !!doorway || vehicle.active || offer || !unbuilt || inside || !hp
     const atBuild=!!installed && !inside && inQuay(x,z)
     const surface=!inside&&installedStreet(x,z)
     const sharedHere=created.current?.place
@@ -3634,7 +3639,7 @@ async function start() {
       title.classList.add('arrive')
       author.textContent = pendingStreet?'':sharedHere?sharedHere.by:stockActive?'':surface?(contributor?.handle?'@'+contributor.handle:surface.by?'@'+surface.by:''):atBuild ? (installed.contributorDisplayName?'@'+installed.contributorDisplayName:'') : inside || unbuilt || !onBlock(x,z) ? '' : credit(inJunction(x, z) ? junction : station)
     }
-    const caption = pendingStreet?(pendingStreet.failed?'Detail unavailable · Road open':'Loading area · Road open'):regional?'Help build it':sharedHere?.draft?'Private preview':sharedHere?'Shared place'+(sharedHere.detail==='approximate'?' · Approximate layout':''):stockActive?'Stockholm':contributor?(contributor.status==='verified'?'Verified area':'Community · Unverified'):surface?(surface.bundled?'Snapperupsgatan':surface.catalog?'Street fixture':surface.world?surface.city:surface.shellScope||surface.cityReach?'Local area':'Surface test'):atBuild ? 'Quay A · Test' : inside ? 'Private preview' : unbuilt ? map.nearest : !onBlock(x,z)&&!stationGround(x,z)?'Malmö':'Malmö Central'
+    const caption = pendingStreet?(pendingStreet.failed?'Detail unavailable · Road open':'Loading area · Road open'):regional?'':sharedHere?.draft?'Private preview':sharedHere?'Shared place'+(sharedHere.detail==='approximate'?' · Approximate layout':''):stockActive?'Stockholm':contributor?(contributor.status==='verified'?'Verified area':'Community · Unverified'):surface?(surface.bundled?'Snapperupsgatan':surface.catalog?'Street fixture':surface.world?surface.city:surface.shellScope||surface.cityReach?'Local area':'Surface test'):atBuild ? 'Quay A · Test' : inside ? 'Private preview' : unbuilt ? map.nearest : !onBlock(x,z)&&!stationGround(x,z)?'Malmö':'Malmö Central'
     if (el('city').textContent !== caption) el('city').textContent = caption
   }
   let last = performance.now(),
@@ -3709,7 +3714,11 @@ async function start() {
     const detachBins=props?.leaves?.attach?.(cans)
     if(detachBins)for(const bin of cans)bin.searchable=true
     const targets=outside.creatorProps??=new Set()
-    for(const b of asset.street.props)targets.add(b)
+    const fences=outside.creatorFences??=new Set()
+    for(const b of asset.street.props){
+      targets.add(b)
+      if(b.rail)fences.add(b)
+    }
     return ()=>{
       detachStores()
       games.unload(asset)
@@ -3718,7 +3727,7 @@ async function start() {
       detachVehicles()
       detachBins?.()
       for(const b of asset.street.props){
-        targets.delete(b)
+        targets.delete(b);fences.delete(b)
         b.releaseMask?.()
         objects.release(b)
       }
@@ -3933,6 +3942,10 @@ async function start() {
     created.tick(dt,inside)
     if(inside||vehicle.active||gear.moving||player.swimming||!hp)player.crouch=0
     const previousBuilding=homes.inside
+    if((high?.routeAsset||previousBuilding?.b.route)&&!vault.active&&!falling&&!trip&&!gear.moving&&!inside&&hp){
+      high=homes.roofChange(high)
+      player.rooftop=!!high||roof.perched
+    }
     homes.update(dt,!!(!gear.moving&&!inside&&hp&&!trip&&!roof.active&&!high&&!vault.active&&!player.swimming&&!vehicle.active&&!drains.moving),created.current,
       !!vehicle.active,created.roomRevision+layouts.size+(malmo?.access.catalog.size||0))
     hatchGear.update(homes.inside,high&&high===sitePlan?high:null)
@@ -4452,7 +4465,7 @@ start().catch((e) => {
 // exposed search field or activated a control on the next sheet.
 // Action rows already dispatch on pointerup, including second-thumb taps.
 // Calling click() here would repeat Fire (or the next action on that row).
-const fastTouchButton = 'button:not(#trialStatus):not(#streetTrial button):not(#openStats):not(#actionHint button):not(#leaveCar):not(#globe):not(#buildMode):not(#trueInterior):not(#buildBadge):not(#creatorMap button):not(#previewMap button):not(#buildPanel button):not(#help):not(#guide button):not(#knockout button):not(#feedbackDialog button):not(#builderInfo button):not(#traceInvite button)'
+const fastTouchButton = 'button:not(#trialStatus):not(#streetTrial button):not(#openStats):not(#actionHint button):not(#leaveCar):not(#globe):not(#buildMode):not(#buildProgress):not(#buildBadge):not(#creatorMap button):not(#previewMap button):not(#buildPanel button):not(#help):not(#guide button):not(#knockout button):not(#feedbackDialog button):not(#builderInfo button):not(#traceInvite button)'
 if(!replayStage)bindFastTouch()
 function bindFastTouch(){
   const presses = new Map()

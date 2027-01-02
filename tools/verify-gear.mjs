@@ -590,6 +590,18 @@ function fixture(){
     }
     remove()
   }
+  for(const id of ['chair','table','bench','barrier','bin','sign','vending']){
+    const {b,remove}=place(id)
+    const start=b.mesh.position.clone()
+    assert.equal(b.strikeCar(10,0),id!=='vending')
+    tick(6)
+    if(id==='vending')assert(!b.broken&&b.mesh.position.equals(start))
+    else{
+      assert(b.broken&&b.mesh.position.y>start.y+.2&&b.mesh.position.distanceTo(start)>.38,id+' must visibly travel and stop blocking')
+      tick(65);assert(!b.mesh||!b.mesh.visible)
+    }
+    remove()
+  }
   const classic={x:0,z:1,kind:'bin',w:.55,d:.55,model:new T.Group()}
   assert(act('tipBin',{container:classic}));tick(17);assert(classic.z>1.4)
   gear.reset();assert.equal(classic.z,1)

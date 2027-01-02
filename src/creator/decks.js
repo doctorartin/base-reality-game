@@ -182,7 +182,7 @@ export function routes(b,site,def,world,angle){
         if(abs(height-level)<=reach)return row
       }
     }
-    function tread(x,z,level,reach){
+    function tread(x,z,level,reach,commit=true){
       const [u,v]=local(site.game,[x,z])
       const row=sample(u,v,level,reach,current)
       if(!row){
@@ -195,12 +195,13 @@ export function routes(b,site,def,world,angle){
       if(!boundary.every(([a,b])=>sample(u+a,v+b,y,.13,row))){
         reason='edge clearance';return null
       }
-      current=row;reason=null
+      if(commit)current=row
+      reason=null
       return y
     }
     return {x,z,level,yaw:angle+door.angle+Math.PI,pitch:.29,district:true,platform:true,
       tread,supports:(x,z)=>{const [u,v]=local(site.game,[x,z]);return touches(current,u,v)&&!obstruction(current,u,v)},
       railEdge:(p,ux,uz,d)=>rails.hit(p,ux,uz,d,current),
-      section:()=>current.id,reason:()=>reason}
+      house:()=>current.house,section:()=>current.id,reason:()=>reason}
   }
 }

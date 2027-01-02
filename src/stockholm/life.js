@@ -33,20 +33,20 @@ const parking=[
 export function trafficSpace(city){
   const {nav}=city
   function tram(x,z,r){return !!city.tram?.blocks(x,z,r)}
-  function street(x,z,r=.32){
+  function street(x,z,r=.32,impact){
     const y=roadY(x,z)
-    return nav.clear(x,z,y,r)&&Math.abs(level(x,z)-y)<.04&&!tram(x,z,r)
+    return nav.clear(x,z,y,r,impact)&&Math.abs(level(x,z)-y)<.04&&!tram(x,z,r)
   }
-  function blockedCar(m,x,z,c,s){
+  function blockedCar(m,x,z,c,s,impact){
     // Trim the footprint into five overlapping discs. Stay on the street
     // level, never roll off the lip of the sunken square or into water.
     const r=m.kind?Math.max(.31,m.width*.5):m.bike?.31:1
     for(let i=-2;i<=2;i++){
       const d=(m.length/2-r)*i*.5
-      if(!street(x+c*d-S,z-s*d-S,r))return true
+      if(!street(x+c*d-S,z-s*d-S,r,impact))return true
       if(m.height>1.8){
         const u=x+c*d-S,v=z-s*d-S,h=roadY(u,v)
-        if(nav.solid(u,v,h+m.height,h+1.79,r))return true
+        if(nav.solid(u,v,h+m.height,h+1.79,r,null,impact))return true
       }
     }
     return false

@@ -1,5 +1,6 @@
 // Public kit data only. Selection coordinates belong in the download, never
 // in analytics. Reference names (including the editable title) are data.
+import {localBrief} from './local-brief.js'
 import {cityNames} from './site.js'
 import {kitNames,pinPlan} from './brief.js'
 import {buildUrl,gameOrigin,privateTestOrigin} from './delivery-protocol.js'
@@ -31,6 +32,7 @@ export function conciergeKit(files,{name,plan,editing=false,navigation,pass,orig
         evidence:map.lookup||null,explore:!editing&&work.street?.version===3}
     })}
   files['manifest.json']=JSON.stringify(manifest)
+  files['LOCALITY.md']=localBrief(!!room||first.kind==='interior')
   files['start.mjs']=start
   files['PROGRESS.md']=progress(delivery.progress,enabled)
   files['COMMUNICATION.md']=communication(delivery.progress,enabled)
@@ -50,7 +52,7 @@ export function conciergeKit(files,{name,plan,editing=false,navigation,pass,orig
     ...(enabled&&home===privateTestOrigin?['**Access-controlled test site.** The ZIP cannot grant site access. If the service requires a separate sign-in or denies a request, stop network attempts and give the checked attachment with its import link. Never request site credentials or change the destination.']:[]),
     '## Build and return',
     '1. With file and code tools (for example GPT-6.3 Astra or Claude Opus 5.6), work autonomously. Once asked to build, continue without requiring further instructions, an account or local tips. Use PROGRESS.md for weighted estimates, regular check-ins and revisions. No invented percentages or deadlines.',
-    '2. Follow BUILD.md and TESTING.md. '+(room?'Build true interior for the selected door only.':'Match the map and approaches. Use native interactions where appropriate. No activity required.')+' '+(plan?'Run `node city.mjs finish`.':'Check with `node finish.mjs`.')+' Test and fix before the final step.',
+    '2. Before modelling, follow LOCALITY.md. Look up recognizable landmarks and local design using permitted public sources when available. Follow BUILD.md and TESTING.md. '+(room?'Build true interior for the selected door only.':'Match the map and approaches. Use native interactions where appropriate. No activity required.')+' '+(plan?'Run `node city.mjs finish`.':'Check with `node finish.mjs`.')+' Test and fix before the final step.',
     ...(enabled?['3. '+finalReturn,'If you already ran the offline final check, use `python3 deliver.py deliver` to send those exact bytes instead. A request for a progress report alone does not authorize a transfer. Stop on a denial. Never claim success for a report, file check or failed delivery.']:[]),
     (enabled?'Manual fallback only. ':'3. ')+'Use `node start.mjs finish` for an offline final check. If automatic return is unavailable, disabled, declined, too large or unconfirmed, provide `'+output+'` as a downloadable attachment. Say why and tell the builder to open the matching import link and choose that file. No local path or pasted JSON. Only the builder can publish.'
   ].join('\n\n')
@@ -116,7 +118,17 @@ if(process.argv[2]==='--report-start'&&process.argv.length===3){
     }
   }else console.log('Live reports disabled. No start sent.')
 }else if(process.argv[2]==='finish'&&(process.argv.length===3||returning)){
-  run(process.execPath,city?['city.mjs','finish']:['finish.mjs'],{stdio:returning?['ignore','ignore','inherit']:'inherit'})
+  const validation=city?['city.mjs','finish']:['finish.mjs']
+  // The offline review prints design advice and writes the review files.
+  // Revalidate on return without mixing that advice into a receipt or
+  // forwarding arbitrary child output. Fail closed before any transfer.
+  if(returning){
+    const check=spawnSync(process.execPath,validation,{stdio:'ignore'})
+    if(check.status!==0){
+      console.error('No file sent. Run node start.mjs finish for the local validation details and correct the file before retrying.')
+      process.exit(1)
+    }
+  }else run(process.execPath,validation,{stdio:'inherit'})
   const checked=file(city?c.output:'place.br.json'),object=JSON.parse(checked)
   if(!city)save(m.output,checked)
   const result=file(m.output)
