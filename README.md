@@ -1,10 +1,10 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V70 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V71 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V70 · Explore a place in detail
+## Production V71 · Build landmarks at their real height
 
 Mint marks public coverage. Zoom in to see its edges. A yellow outline marks your selection. A dashed **Preview** outline marks a private draft. In connected areas you can drive across the outline and review the draft from either side.
 
@@ -113,6 +113,12 @@ Open **ⓘ** beside the place name for **How building works**, feedback and priv
 A draft stays private until you choose to publish. After exploring, **Review & publish** lets you check the rights and choose **Publish anonymously** or **Sign in to get credit**. Anonymous edits require the same browser and its saved key. See the [builder guide](CONTRIBUTING.md) for recovery, older releases and publication.
 
 The installed game resolves named materials, native building plans, residents, vehicles and actions. New street kits support formed panels, mapped building contours, linked terraces and native interactive furnishings. A kit includes reviewed read-only source and verified offline client bytes from the same release. The building assistant can use `python3 preflight.py`, `node finish.mjs` and `python3 view-draft.py --navigation` in the extracted ZIP with Playwright, Chromium and WebGL 2. Compare the rendered result to permitted sources and check movement and actions. Report missing evidence separately. The creator does not need these tools on their phone.
+
+## Tall landmarks
+
+Keep a landmark at its real scale. Outdoor geometry can reach 10,000 m above local ground. For example, the Eiffel Tower can include its 330 m tip. This measures the model from its base. It does not turn sea-level altitude into a second local height.
+
+If an older kit stops at 70 m, keep the work, the ZIP and the original selection. Use the current offline checker in a working copy and run `node start.mjs finish`. Return the checked file through the original private pass if available, or choose **Upload .br.json manually**. Open the resulting preview and review the landmark before publishing.
 
 ## Local detail and movement
 

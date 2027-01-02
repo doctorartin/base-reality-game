@@ -285,34 +285,50 @@ await claim(v,'silence')
 assert.equal((await claim(v,'check')).report,null)
 await say(value(),403)
 await post(v,'started',403)
-const accepted=await post(v,'deliver')
+// A new exterior checker can receive work begun before an upgrade. A
+// newly issued pass would require the new basis, an existing pass must
+// keep exactly the original one. This also covers the signed height path.
+const older=state.atlas.kit
+state.atlas.kit={basis:{...basis,schema:'e'.repeat(64)}}
+const high=structuredClone(pkg)
+high.street.panels=[{id:'spire',pattern:'vertical',material:'metal',grid:[3,22],tint:'#745336',
+  net:[[[-3,7,-2],[3,7,-2]],[[-.5,330,0],[.5,330,0]]]}]
+const highBytes=JSON.stringify(high)
+await post(v,'deliver',409,{...high,basis:state.atlas.kit.basis})
+const over=structuredClone(high)
+over.street.panels[0].net[1][0][1]=10001
+await post(v,'deliver',422,over)
+assert.equal((await claim(v,'take')).packet,null)
+const accepted=await post(v,'deliver',200,highBytes)
+state.atlas.kit=older
 assert.equal(accepted.version,2)
 assert.equal(accepted.status,'accepted')
 assert.equal(accepted.published,false)
 assert.equal(accepted.requiresOriginalBrowser,true)
-assert.equal(accepted.checksum,await fingerprint(expected))
+assert.equal(accepted.checksum,await fingerprint(highBytes))
 assert.equal(accepted.previewUrl,buildUrl(origin,nav,await fileStamp(nav,accepted.checksum)))
 const url=new URL(accepted.previewUrl),route=readBuildUrl(url.hash)
 assert.equal(url.search,'?create=area')
 assert.equal(url.origin,'https://playbasereality.com')
 for(const part of [pkg.name,pin,accepted.checksum,v.scope,v.reader,v.writer,v.payload.writer,v.sender])assert.ok(!url.href.includes(part))
 assert.equal(route.navigation,nav)
-assert.ok(await acceptsBuild(route,pkg,expected))
-assert.ok(!await acceptsBuild(route,pkg,expected+' '))
+assert.ok(await acceptsBuild(route,high,highBytes))
+assert.ok(!await acceptsBuild(route,high,highBytes+' '))
 assert.ok(!readBuildUrl(url.hash+'/more'))
 assert.ok(!readBuildUrl('#br-preview-'+nav))
 assert.ok(!readBuildUrl(url.hash.replace('preview','import')))
 await claim({...v,reader:nav},'take',403)
 await claim({...v,reader:route.stamp},'take',403)
-assert.equal(new TextDecoder().decode(await unseal(await claim(v,'take'),{scope:v.scope,key})),expected)
+assert.equal(new TextDecoder().decode(await unseal(await claim(v,'take'),{scope:v.scope,key})),highBytes)
 await claim(v,'collected')
 assert.equal((await claim(v,'take')).packet,null)
-assert.deepEqual(await post(v,'deliver'),accepted,'lost receipt after collection must still return same link')
-await post(v,'deliver',409,expected+' ')
+assert.deepEqual(await post(v,'deliver',200,highBytes),accepted,'lost receipt after collection must still return same link')
+await post(v,'deliver',409,highBytes+' ')
+console.log('PASS signed private return across checker upgrade, exact 330 m packet, stale binding and excessive height rejected')
 // Exercise the actual exported Python helper as well as Web Crypto.
 // Only disposable keys on stdin, no live requests, secrets or file output
 // in the test log. A renewal must replace only the binary signing file.
-async function exportedSender(){
+async function exportedSender(expected){
   const {code,...ack}=accepted
   const destination=url.origin
   const pass={version:2,scope:v.scope,origin:destination,navigation:nav,token:v.writer,
@@ -394,7 +410,7 @@ print(json.dumps(proofs))
   }
   console.log('PASS real bundled sender, original and replacement keys, file checks and receipt validation')
 }
-await exportedSender()
+await exportedSender(highBytes)
 await claim(v,'revoke')
 await post(v,'deliver',403)
 assert.deepEqual(await catalog(),[])

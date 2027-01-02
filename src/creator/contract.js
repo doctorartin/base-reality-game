@@ -31,6 +31,12 @@ export function laneFinish(pkg,i){
 // placements are tiny handles; indexed art can still use a full MiB.
 export const maxBytes=1048576
 export const legacyBytes=98304
+// Metres above the local ground. Vertical extent doesn't buy more geometry,
+// another parcel, extra floors inside a room, or a larger collision footprint.
+export const maxExteriorHeight=10000
+// Storeys actually drive interior generation. Use panels or meshes for a
+// spire, lattice, antenna or mountain rather than manufacturing empty floors.
+export const maxStoreys=320
 export const streetLimits={
   area:{frontages:24,objects:180,parts:8200,triangles:168000,interactive:32,architecture:96000,furniture:20000,actors:4,vehicles:1,definitions:64,context:28000},
   extension:{frontages:12,objects:112,parts:4600,triangles:117000,interactive:23,architecture:70000,furniture:15000,actors:3,vehicles:1,definitions:48,context:0}
@@ -273,11 +279,11 @@ function indexed(m,n){
   let w=0,d=0,h=0,base=Infinity
   const used=new Set()
   for(const v of m.vertices){
-    check(sequence(v)&&v.length===5&&num(v[1],0,28)&&Math.abs(v[3])<=128&&Math.abs(v[4])<=128,n+' expects finite [x,y,z,u,v] per vertex.')
+    check(sequence(v)&&v.length===5&&num(v[1],0,maxExteriorHeight)&&Math.abs(v[3])<=128&&Math.abs(v[4])<=128,n+' expects finite [x,y,z,u,v] with y from 0 to '+maxExteriorHeight+' m.')
     w=Math.max(w,Math.abs(v[0])*2);d=Math.max(d,Math.abs(v[2])*2)
     h=Math.max(h,v[1]);base=Math.min(base,v[1])
   }
-  check(base<.025&&num(w,.18,22)&&num(d,.18,22)&&h>=.25,n+' must touch ground and fit 22 × 22 × 28 m.')
+  check(base<.025&&num(w,.18,22)&&num(d,.18,22)&&h>=.25,n+' must touch ground and fit a 22 × 22 m footprint with at least 0.25 m height.')
   for(const [i,f] of m.faces.entries()){
     const fault=n+'.faces['+i+']'
     check(Array.isArray(f)&&f.length===5&&finishes.includes(f[3])&&typeof f[4]==='string'&&colors.test(f[4]),fault+' needs [i,j,k,finish,#rrggbb].')
@@ -306,13 +312,13 @@ function meshInfo(meshes,advanced,max=22){
       const a=n+'.parts['+j+']'
       spec(p,['shape','center','size','color'],[],a)
       check(['box','drum','orb','gable'].includes(p.shape)&&typeof p.color==='string'&&colors.test(p.color),a+' needs a supported shape and #rrggbb color.')
-      check(sequence(p.center)&&p.center.length===3&&sequence(p.size)&&p.size.length===3&&p.size.every(n=>num(n,.035,32)),a+' needs finite XYZ center and solid XYZ size (0.035–32 m).')
+      check(sequence(p.center)&&p.center.length===3&&sequence(p.size)&&p.size.length===3&&p.size.every((n,k)=>num(n,.035,k===1?maxExteriorHeight:32)),a+' needs finite XYZ center and solid XYZ size (minimum 0.035 m, maximum height '+maxExteriorHeight+' m).')
       const [x,y,z]=p.center,[sx,sy,sz]=p.size
       w=Math.max(w,Math.abs(x)*2+sx);d=Math.max(d,Math.abs(z)*2+sz);h=Math.max(h,y+sy/2)
       base=Math.min(base,y-sy/2)
       tris+=({box:12,drum:48,orb:144,gable:8})[p.shape]
     }
-    check(base>=-.003&&base<.025&&num(w,.18,22)&&num(d,.18,22)&&num(h,.25,28),n+' must rest at y=0 inside a 22 × 22 × 28 m maximum envelope.')
+    check(base>=-.003&&base<.025&&num(w,.18,22)&&num(d,.18,22)&&num(h,.25,maxExteriorHeight),n+' must rest at y=0 inside a 22 × 22 m footprint, 0.25–'+maxExteriorHeight+' m tall.')
     lookup.set(m.id,[w,d,h,tris,m.parts.length])
   }
   return lookup
@@ -509,7 +515,8 @@ export function streetBox(o){
 export function houseBox({ring,levels=1,height,rise=0,holes},index){
   const xs=ring.map(p=>p[0]),zs=ring.map(p=>p[1])
   const l=Math.min(...xs),t=Math.min(...zs),r=Math.max(...xs),b=Math.max(...zs)
-  return {id:'house '+(index+1),x:(l+r)/2,z:(t+b)/2,w:r-l,d:b-t,h:height?height+rise:7.8+3*(levels-1),ring,...(holes?{holes}:{})}
+  return {id:'house '+(index+1),x:(l+r)/2,z:(t+b)/2,w:r-l,d:b-t,
+    h:height?height+rise:levels>18?3.65+3.15*(levels-1)+rise:7.8+3*(levels-1),ring,...(holes?{holes}:{})}
 }
 // Edge numbers follow the submitted ring in either winding. The same
 // outward normal defines the visible door and checked walkable approach.
@@ -728,7 +735,7 @@ export function checkSupplement(features){
     const valid=p=>sequence(p)&&p.length===2&&Math.max(...p.map(Math.abs))<=560
     check(Array.isArray(row.ring)&&num(row.ring.length,3,96)&&row.ring.every(valid),n+' needs 3–96 points within 560 m of the pin.')
     dimensions(row.ring,n,false,false,true)
-    if(own(row,'height'))check(row.kind==='roof'&&num(row.height,2.4,155),n+' needs a roof mass between 2.4 and 155 m.')
+    if(own(row,'height'))check(row.kind==='roof'&&num(row.height,2.4,maxExteriorHeight),n+' needs a roof mass between 2.4 and '+maxExteriorHeight+' m.')
     if(own(row,'finish'))check(row.kind==='roof'?['stone','bond','office','cast','curtain','brick','stucco','concrete'].includes(row.finish):
       row.kind==='street'&&paving.includes(row.finish),n+' needs an installed surface.')
     points+=row.ring.length+checkCourts(row,n,valid)
@@ -759,7 +766,7 @@ export function checkBackdrop(context,h,modern=false,v3=false){
     dimensions(q,n)
   }
   if(own(context,'heights'))check(Array.isArray(context.heights)&&context.heights.length===roofs.length&&
-    context.heights.every(v=>v===null||num(v,2.4,68)),'Use one height hint in metres (2.4–68) or null per outside ring.')
+    context.heights.every(v=>v===null||num(v,2.4,maxExteriorHeight)),'Use one height hint in metres (2.4–'+maxExteriorHeight+') or null per outside ring.')
 }
 // Public, deterministic support model. The same planes generate the roof
 // mesh, check the landing and carry the player. There is no inferred link
@@ -977,7 +984,7 @@ function checkDecks(def,site,point,boxes,entries){
     check(Array.isArray(row.ring)&&num(row.ring.length,3,48)&&row.ring.every(p=>point(p,.12)&&(!site.joins.length||p[1]<-8.45)),n+' must stay inside the lot and off the join.')
     check(fits(site,row.ring,.12),n+' crosses the selected street outline.')
     dimensions(row.ring,n,true);points+=row.ring.length+checkCourts(row,n,point)
-    check(terraceFinishes.includes(row.finish)&&num(row.level,3.5,68),n+' needs an installed finish and a level of 3.5–68 m.')
+    check(terraceFinishes.includes(row.finish)&&num(row.level,3.5,maxExteriorHeight),n+' needs an installed finish and a level of 3.5–'+maxExteriorHeight+' m.')
     if(own(row,'grade'))check(sequence(row.grade)&&row.grade.length===2&&Math.hypot(...row.grade)<=.18,n+' slope must be [rise per metre east, rise per metre south], at most 18%.')
   }
   check(points<=240,'Keep attached deck edges including holes to 240 vertices.')
@@ -989,7 +996,7 @@ function checkDecks(def,site,point,boxes,entries){
         seen.add(s.id)
       }
     }else{
-      check(s.floor>=3.5&&s.top<=68,s.id+' grade leaves the 3.5–68 m height range.')
+      check(s.floor>=3.5&&s.top<=maxExteriorHeight,s.id+' grade leaves the 3.5–'+maxExteriorHeight+' m height range.')
       check(!site.reserve.some(b=>conflict(s,rect(b),.12)),s.id+' extends over protected geometry.')
       for(const b of boxes){
         if(!conflict(s,b))continue
@@ -1112,8 +1119,8 @@ function checkPanels(def,site,point,boxes){
     let low=Infinity,top=0,l=Infinity,r=-Infinity,t=l,b=r
     const pad=Math.hypot((p.width||.066)/2,(p.depth||.092)/2)+.04
     for(const row of p.net)for(const v of row){
-      check(sequence(v)&&v.length===3&&point([v[0],v[2]],pad)&&num(v[1],.12,70)&&(!site.joins.length||v[2]<-8.45-pad),
-        n+' each [east,height,south] control must be inside the lot with frame clearance, between 0.12 and 70 m high and clear of joins.')
+      check(sequence(v)&&v.length===3&&point([v[0],v[2]],pad)&&num(v[1],.12,maxExteriorHeight)&&(!site.joins.length||v[2]<-8.45-pad),
+        n+' each [east,height,south] control must be inside the lot with frame clearance, between 0.12 and '+maxExteriorHeight+' m high and clear of joins.')
       l=Math.min(l,v[0]);r=Math.max(r,v[0]);t=Math.min(t,v[2]);b=Math.max(b,v[2])
       low=Math.min(low,v[1]);top=Math.max(top,v[1])
     }
@@ -1250,7 +1257,7 @@ function checkStreet(def,site,box,modern,entries,v3){
           slot+' needs up to 24 plain characters and contrasting #rrggbb colours. Use at most four signs per street.')
         check(sequence(f.at)&&f.at.length===2&&Number.isInteger(f.at[0])&&num(f.at[0],0,ring.length-1)&&
           num(f.at[1],0,1)&&num(f.size,.24,1.24)&&num(f.width,f.size,Math.min(f.size*14,9.5))&&
-          num(home.height,3.2,68)&&num(f.bottom,2.85,home.height-f.size-.08),
+          num(home.height,3.2,maxExteriorHeight)&&num(f.bottom,2.85,home.height-f.size-.08),
           slot+' needs a wall [edge,fraction], sign dimensions, explicit building height and 2.85 m clear below it.')
         const {x,z,nx,nz,length}=threshold(ring,f.at)
         check(Math.min(f.at[1],1-f.at[1])*length>f.width/2+.065&&[-1,1].every(k=>
@@ -1266,12 +1273,12 @@ function checkStreet(def,site,box,modern,entries,v3){
       triangles+=holes*22;parts+=holes*4
     }
     const levels=own(home,'levels')?home.levels:1
-    check(Number.isInteger(levels)&&num(levels,1,modern?18:5),n+' needs 1–'+(modern?18:5)+' storeys.')
+    check(Number.isInteger(levels)&&num(levels,1,modern?maxStoreys:5),n+' needs 1–'+(modern?maxStoreys:5)+' storeys.')
     const a=houseBox(home,i)
     if(modern){
       check(!extension||a.z+a.d/2< -8.45,n+' intrudes on the street connection.')
       check(!own(home,'style')||styles.includes(home.style),n+' needs an installed architectural style.')
-      check(!own(home,'height')||num(home.height,levels*2.55,Math.min(68,levels*6.2)),n+' needs a believable eave height for its storeys.')
+      check(!own(home,'height')||num(home.height,levels*2.55,Math.min(maxExteriorHeight,levels*6.2)),n+' needs 2.55–6.2 m per storey. Use panels or meshes for unoccupied spires or towers.')
       check(!own(home,'name')||words(home.name,33),n+' needs a plain local name.')
       check(!own(home,'seed')||Number.isSafeInteger(home.seed)&&num(home.seed,1,2147483646),n+' needs a positive 31-bit seed.')
       check(!own(home,'tint')||typeof home.tint==='string'&&colors.test(home.tint),n+' needs #rrggbb tint.')
@@ -1435,7 +1442,7 @@ function inspect(pkg,site,allowRepair,trial,inspectEdge){
       ;[w,d]=[w*c+d*s,w*s+d*c]
     }
     else if(o.turn%180)[w,d]=[d,w]
-    check(h<=(isRoom?2.45:small?3.5:28)&&(!small||Math.max(w,d)<=3.2),id+' is too large for this space.')
+    check(h<=(isRoom?2.45:small?3.5:maxExteriorHeight)&&(!small||Math.max(w,d)<=3.2),id+' is too large for this space.')
     const a=native?streetBox(o):{id,x:o.x,z:o.z,w,d,h}
     check(a.x-w/2>=l+.11&&a.x+w/2<=r-.11&&a.z-d/2>=t+.11&&a.z+d/2<=b-.11&&fits(site,a.ring||quad(a),.11),id+' crosses the approved footprint at ['+o.x+', '+o.z+'].')
     const obstacle=box.find(other=>conflict(a,other,.08))||site.reserve.map(rect).find(other=>conflict(a,other,.12))

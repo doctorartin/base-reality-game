@@ -77,7 +77,7 @@ export class Driver {
       // it arrives as 1 or 48 events. Keep precise pitch and scoped aim.
       const orbit = this.left?.stick && this.speed && !this.scoped && !this.inspecting
       this.yaw += (x - r.x) * split.yaw * this.sensitivity * (orbit ? 1 : gain)
-      this.pitch = clamp(this.pitch + (r.y - y) * split.pitch * gain, this.scoped?.074-Math.PI/2:-.55,this.scoped?.074+Math.PI/2:.31)
+      this.pitch = clamp(this.pitch + (r.y - y) * split.pitch * gain, this.scoped?.074-Math.PI/2:-.55,this.scoped?.074+Math.PI/2:(this.lookCeiling??.31))
       this.takeView()
       r.x = x
       r.y = y

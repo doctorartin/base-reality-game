@@ -5,7 +5,7 @@ import {local,project} from './site.js'
 import {roundMetric} from './reference.js'
 import {edges,relation,joinedWalls,intersect} from './block-geometry.js'
 import {clipContours,rectLoop,featureKey,signed,bounds2,apart} from './contours.js'
-import {edgeDistance,houseBox,laneBox,conflict,installed,streetBox,threshold,touches} from './contract.js'
+import {edgeDistance,houseBox,laneBox,conflict,installed,streetBox,threshold,touches,maxStoreys,maxExteriorHeight} from './contract.js'
 const {abs,hypot,max,min}=Math
 
 function clean(ring){
@@ -160,11 +160,11 @@ export function plannedHouses(site,map,paths,coverage){
       const {w,d}=houseBox({ring},0)
       const large=ring.length>12||max(w,d)>39||area>700||holes?.length||over.length
       const height=row.tags?.render_height
-      const levels=Number.isFinite(height)?max(1,min(18,Math.round(height/3.25))):large?3:1
+      const levels=Number.isFinite(height)?max(1,min(maxStoreys,Math.round(height/3.25))):large?3:1
       const shell={id:name,ring,levels,wall:'brick',roof:levels>2||large?'flat':'clay',seed:197+i}
       if(holes)shell.holes=holes
-      if(Number.isFinite(height)&&height>=levels*2.55&&height<=min(68,levels*6.2))shell.height=height
-      if(large){
+      if(Number.isFinite(height)&&height>=levels*2.55&&height<=min(maxExteriorHeight,levels*6.2))shell.height=height
+      if(large||levels>18){
         shell.height??=levels*3.65
         shell.skin='office'
         info.inferred='Large continuous envelope. Replace height, usage, finish, openings and roof from evidence.'

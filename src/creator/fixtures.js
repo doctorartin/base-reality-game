@@ -12,7 +12,7 @@ export function fixtureKind(o,width,depth,height){
   const label=o.mesh+' '+o.id
   const span=Math.max(width,depth),short=Math.min(width,depth)
   if(o.fixture==='fixed'||substantial.test(label))return 'fixed'
-  // Mature trees and long mast arms can reach the street mesh size cap.
+  // Only street-sized trees and poles participate in the knockdown system.
   // The actual trunk/foot comes from the lower section of the submitted mesh.
   if((o.fixture==='tree'||organic.test(label))&&span<=22&&height<=28)return 'tree'
   if((o.fixture==='post'||pole.test(label))&&short<=2.4&&span<=12&&height<=28)return 'post'

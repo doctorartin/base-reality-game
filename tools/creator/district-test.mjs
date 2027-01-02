@@ -10,25 +10,34 @@ import {survey} from './district-sample.mjs'
 import {makeKit,engines,viewerSnapshot} from '../../src/creator/kit.js'
 import {checkPackage} from '../../src/creator/contract.js'
 import worker from '../../dist/server/index.js'
-import {PerspectiveCamera,Vector3} from 'three'
+import {PerspectiveCamera,Vector3,Scene} from 'three'
 import {draftViews} from '../../src/creator/views.js'
 
 // A standalone street uses a small sky dome. Connected areas keep the
 // installed city's draw range, including after an overhead inspection.
-for(const [city,far,radius] of [['Malmö',2190,2170],['Stockholm',720,706],['standalone',130,129]]){
+for(const [city,far,radius,peak=0] of [['Malmö',2190,2170],['Stockholm',720,706],['standalone',130,129],
+  ['tower',130,129,330],['peak',130,129,8848.86]]){
   const camera=new PerspectiveCamera(65,1.6,.078,far)
-  const asset={place:{draft:true},pkg:{},site:{bounds:[-18,-36,18,0],joins:[{x:0,dx:0,dz:-1}]},
+  const asset={peak,place:{draft:true},pkg:{},site:{bounds:[-18,-36,18,0],joins:[{x:0,dx:0,dz:-1}]},
     world:(x,z)=>[x,z],here:()=>[0,-3.3],angle:0,startYaw:0}
-  const outside={scene:{},sky:{position:new Vector3()}}
+  const outside={scene:new Scene(),sky:{position:new Vector3(),scale:new Vector3().setScalar(radius/129)}}
   const player={g:{visible:true}}
-  const renderer={domElement:{toDataURL:()=>''},info:{render:{calls:1,triangles:0}}}
+  const renderer={domElement:{toDataURL:()=>''},info:{render:{calls:1,triangles:0}},
+    getContext:()=>({drawingBufferWidth:1040,drawingBufferHeight:650})}
   const drawPeople=Object.assign((r,s,c)=>{
     assert.equal(s,outside.scene)
     assert(c.far>=far&&c.far>radius,city+' screenshot must include the active city sky')
+    assert(c.far>peak&&outside.sky.scale.x*129>peak)
     assert(outside.sky.position.equals(c.position))
   },{prepare(){}})
   const view=draftViews(asset,{player,camera,renderer,drawPeople,outside})
-  for(const key of ['eye','reverse','overhead','seam','adjoining','eye'])view.capture(key)
+  for(const key of ['eye','reverse','overhead','seam','adjoining','eye']){
+    const frame=view.capture(key)
+    assert.deepEqual(frame.inventory.buffer,[1040,650])
+    if(key==='overhead')assert(frame.eye>peak)
+    assert.equal(outside.sky.scale.x,radius/129)
+    assert.equal(camera.far,far)
+  }
 }
 console.log('PASS fixed views keep the installed city range and sky on both sides of a street join')
 

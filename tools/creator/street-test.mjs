@@ -18,6 +18,10 @@ import {pinRing} from '../../src/creator/picker.js'
 import {checkPackage,maxBytes,laneFinish} from '../../src/creator/contract.js'
 import {template} from '../../src/creator/examples.js'
 import {streetStudy} from './fixtures.mjs'
+import {drawSkyline,skylineLook} from '../../src/creator/views.js'
+import {DirectDriver} from '../../src/direct.js'
+import {orbit} from '../../src/motion.js'
+import {PerspectiveCamera,Vector3,FogExp2} from 'three'
 
 const cwd=mkdtempSync(join(tmpdir(),'br-bunkeflo-'))
 try{
@@ -140,6 +144,85 @@ try{
   writeFileSync(join(cwd,'kit36.zip'),small)
   run('python3',['-m','zipfile','-e','kit36.zip','small'],{cwd})
   const compact=read('small/work.json')
+  // Full-height structures on real kit coordinates. Neither the portable
+  // checker nor the runtime may shorten a valid tower. A high peak must
+  // never weaken the claim boundary or give a room more collision space.
+  {
+    const assets=read('small/assets.json').street
+    assert.equal(assets.maxExteriorHeight,10000)
+    // Use a real right-thumb sweep and the chase boom, without scoped aim.
+    // Check the narrowest walking vertical field of view in both orientations.
+    for(const tall of [false,true]){
+      const touch=new DirectDriver()
+      if(tall)touch.lookCeiling=.074+skylineLook
+      touch.press(7,310,510,390)
+      touch.move(7,310,128)
+      if(!tall){assert.equal(touch.pitch,.31);continue}
+      for(const wide of [false,true]){
+        const view=orbit({x:0,z:45},0,.074-touch.pitch,false,[],wide,0,true)
+        assert(view.pitch+Math.PI/6>Math.atan2(330-view.y,view.z))
+      }
+    }
+    for(const peak of [330,828,8848.86,10000]){
+      const cam=new PerspectiveCamera(57,.6,.045,130)
+      const outside={scene:{fog:new FogExp2(0xffffff,.0078)},sky:{scale:new Vector3(1,1,1)}}
+      const tip=new Vector3(0,peak,-112)
+      cam.position.set(0,1.65,0)
+      cam.lookAt(tip);cam.updateMatrixWorld()
+      const projection=cam.projectionMatrix.clone()
+      assert(tip.clone().project(cam).z>1)
+      const rendered=(_,scene,camera)=>{
+        const ndc=tip.clone().project(camera)
+        assert(Math.abs(ndc.x)<1&&Math.abs(ndc.y)<1&&Math.abs(ndc.z)<1)
+        assert(camera.position.distanceTo(tip)<outside.sky.scale.x*129)
+        assert(scene.fog.density*peak<.6)
+      }
+      drawSkyline(rendered,null,outside,cam,peak)
+      assert.throws(()=>drawSkyline(()=>{throw Error('test interruption')},null,outside,cam,peak),/interruption/)
+      assert.equal(cam.far,130)
+      assert(projection.equals(cam.projectionMatrix))
+      assert.deepEqual(outside.sky.scale.toArray(),[1,1,1])
+      assert.equal(outside.scene.fog.density,.0078)
+    }
+    const street=structuredClone(compact)
+    const tower={id:'lattice',pattern:'diamond',material:'metal',grid:[4,24],tint:'#79614c',
+      net:[[[-6,4,-3],[6,4,-3]],[[-.5,330,-2],[.5,330,-2]]]}
+    const office={id:'tower',ring:[[-14,-15],[-3,-15],[-3,-5],[-14,-5]],roof:'flat',wall:'brick',skin:'office',
+      height:828,levels:163,entry:[2,.5]}
+    street.street={version:3,ground:'pavement',lanes:[],houses:[office],panels:[tower]}
+    street.meshes=[
+      {id:'peak',vertices:[[-3,0,1,0,0],[3,0,1,1,0],[0,8848.86,-1,.5,1]],faces:[[0,1,2,'stone','#767a7e']]},
+      {id:'mast',parts:[{shape:'drum',size:[1,330,1],center:[0,165,0],color:'#7999a3'}]}]
+    street.objects=[{id:'seat',mesh:'br/bench@2',x:0,z:5,turn:0},
+      {id:'summit',mesh:'peak',x:8,z:-6,turn:0},{id:'rod',mesh:'mast',x:-6,z:8,turn:0}]
+    const base=join(cwd,'small')
+    writeFileSync(join(base,'scale.json'),JSON.stringify(street))
+    run(process.execPath,['finish.mjs','scale.json'],{cwd:base,stdio:'pipe'})
+    assert.deepEqual(read('small/place.br.json'),street)
+    assert.deepEqual(checkPackage(street,def,false).package,street)
+    const panelHeight=y=>tower.net[1].forEach(v=>v[1]=y)
+    panelHeight(10000)
+    checkPackage(street,def,false)
+    for(const h of [10000.01,Infinity,NaN]){
+      panelHeight(h)
+      assert.throws(()=>checkPackage(street,def,false),/control/)
+    }
+    panelHeight(330)
+    for(const [change,re] of [
+      [p=>p.street.panels[0].net[1][0][0]=-90,/control/],
+      [p=>p.street.panels[0].net[0][0][1]=2,/clearance/],
+      [p=>p.street.houses[0].levels=1,/storey/],
+      [p=>p.street.houses[0].levels=321,/storeys/],
+      [p=>p.objects[1].scale=1.5,/too large/],
+      [p=>p.meshes[0].vertices[2][1]=10001,/finite/],
+      [p=>p.meshes[1].parts[0].size[0]=33,/solid/]
+    ]){
+      const bad=structuredClone(street)
+      change(bad)
+      assert.throws(()=>checkPackage(bad,def,false),re)
+    }
+    console.log('PASS portable and in-game checks preserve 330 m panels and solids, 828 m high-rise and 8848.86 m peak, reject excessive scale, unsafe geometry and claims')
+  }
   assert.equal(compact.street.version,3)
   assert.equal(compact.selection.size,36)
   assert.equal(read('small/site.json').plan.targetMinutes,60)
@@ -180,6 +263,13 @@ try{
     ({geometry,lonLat,tags:width?{name,'class':'minor'}:{render_height:12.6}}))}
   const projected=replay('decoded',decoded)
   const check=p=>checkPackage(p,other,false)
+  // The automatic starter must not lose height before the author even
+  // receives the kit. A tall survey uses the bounded repeating facade.
+  const high=nativePlan(other,{lookup:'openfreemap',vectors:[{
+    geometry:'building outline',tags:{render_height:828},points:[[-14,-15],[-3,-15],[-3,-5],[-14,-5]]
+  }]},'Tower')
+  check(high)
+  assert(high.street.houses.some(h=>h.height===828&&h.skin&&h.levels>18))
   const portable=projected.pkg.street.context
   assert(portable.features.some(p=>p.kind==='roof'&&p.height===12.6))
   assert(portable.features.some(p=>p.kind==='street'))
@@ -205,7 +295,7 @@ try{
   assert.equal(laneFinish(ext.pkg,0),'road')
   assert(projected.pkg.street.houses.some(q=>q.levels===4&&q.roof==='flat'))
   for(const [alter,err] of [
-    [p=>p.street.houses[0].levels=19,/storeys/],
+    [p=>p.street.houses[0].levels=19,/storey/], // Existing eave height cannot fit this many floors.
     [p=>p.street.paving=[],/finish per lane/],
     [p=>p.street.paving=p.street.lanes.map(()=>'https://example.invalid'),/finish per lane/],
     [p=>{p.street.context={...structuredClone(ctx)};p.street.context.heights[0]=-1},/height hint/],

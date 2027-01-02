@@ -1,7 +1,7 @@
 // Build an ordered visual inventory. The game owns the renderer and all
 // protected boundaries. Only off-city vector references need a portable
 // copy. Regional data stays installed and can improve across releases.
-import {backdropCost,checkSupplement,laneBox,laneFinish} from './contract.js'
+import {backdropCost,checkSupplement,laneBox,laneFinish,maxExteriorHeight} from './contract.js'
 import {isGroundWay} from './geo-terrain.js'
 import {clipContours,rectLoop,bounds2,apart,signed,featureKey} from './contours.js'
 import {identify} from './survey.js'
@@ -61,7 +61,7 @@ export function localShapes(site,data,pkg={}){
       const feature={id:index?id+'-p'+index:id,...item,ring:simple}
       if(holes.length)feature.holes=holes.map(h=>simplify(h,32))
       const h=row.height??row.tags?.render_height
-      if(item.kind==='roof'&&Number.isFinite(h)&&h>=2.4&&h<=155)feature.height=h
+      if(item.kind==='roof'&&Number.isFinite(h)&&h>=2.4&&h<=maxExteriorHeight)feature.height=h
       if(simple.length<major.length)feature.reduced=true
       index++
       out.push(describe(feature))

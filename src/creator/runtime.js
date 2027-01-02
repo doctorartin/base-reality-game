@@ -18,6 +18,11 @@ import {bindStreetInteriors} from './buildings.js'
 
 export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,signal=()=>{},driving=()=>null){
   const installed=new Map(),waiting=new Set(),failed=new Map(),rooms=new Map()
+  let peak=0
+  function skyline(){
+    peak=0
+    for(const asset of installed.values())peak=Math.max(peak,asset.peak)
+  }
   let directory=[],neighbours=[],previous,current=null,chamber,primary=null
   const links=new Map(),retried=new Set()
   // Street rooms are local to the mounted package. Catalog refreshes and
@@ -227,6 +232,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
     }
     else if(unplug)asset.detach=unplug
     installed.set(res.place.id,asset)
+    skyline()
     if(res.place.batch&&!asset.regional)dirty=true
     return asset
   }
@@ -347,6 +353,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
   }
   function remove(m){
     m.detach?.();m.dispose();installed.delete(m.place.id)
+    skyline()
     if((m.place.batch||linked)&&!m.regional)dirty=true
   }
   function idle(run,timeout){
@@ -727,6 +734,7 @@ export function sharedMap(outside,player,onChange,onMount,occupied=()=>null,sign
   function resetStreets(){for(const m of installed.values())m.street?.reset()}
   return {source,resetStreets,refresh,invalidate,tick,nearestBuilt,roomKey,entrances,previewPlan,mounted,ready,promote,
     get roomRevision(){return roomRevision},
+    get peak(){return peak},
     get current(){return current},
     get primary(){return primary},
     get remote(){return !current?.regional&&current?.site.kind==='area'},

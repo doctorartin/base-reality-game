@@ -1,6 +1,39 @@
 // Isolated draft.invalid only. A capture changes neither the player's
 // simulation nor the next play camera. Never read a pose from an upload.
-import {roofSet,exposedEdges} from './contract.js'
+import {roofSet,exposedEdges,maxExteriorHeight} from './contract.js'
+
+// An ordinary right-thumb sweep stops below a nearby tower's tip. Only
+// extend the vertical orbit on foot while a tall exterior is mounted.
+export const skylineLook=1.46
+
+// The regular street, room and city cameras keep their own clip planes.
+// Apply long range only around a tall exterior draw, including arrivals
+// from a neighbouring claim. Looking along the ground keeps street fog.
+export function drawSkyline(draw,renderer,{scene,sky},camera,peak){
+  const far=camera.far,scale=sky.scale.x,fog=scene.fog,density=fog?.density
+  const range=Math.hypot(peak,560)+32
+  try{
+    if(range>far){
+      camera.far=range
+      camera.updateProjectionMatrix()
+    }
+    if(scale*129<range-8)sky.scale.setScalar((range-8)/129)
+    if(fog?.isFogExp2){
+      const {x,y,z,w}=camera.quaternion
+      const up=2*(x*w-y*z) // world y of camera forward
+      const weight=Math.min(1,Math.max(0,(up-.08)*1.7,(camera.position.y-60)/100))
+      fog.density-=weight*Math.max(0,density-.55/peak)
+    }
+    draw(renderer,scene,camera)
+  }finally{
+    if(fog?.isFogExp2)fog.density=density
+    if(sky.scale.x!==scale)sky.scale.setScalar(scale)
+    if(camera.far!==far){
+      camera.far=far
+      camera.updateProjectionMatrix()
+    }
+  }
+}
 // Inventory on request in the offline viewer. Count each allocation only
 // once. Resident resources can be shared or off-camera, so keep these
 // separate from draw submissions, simulation time and phone benchmarks.
@@ -51,10 +84,10 @@ export function draftViews(asset,{player,camera,renderer,drawPeople,outside,room
   const capture=(key,point=poses[key])=>{
     if(!Array.isArray(point)||point.length<3||point.length>5||!point.every(Number.isFinite))throw Error('Expected local x, z, yaw, optional upward pitch and level.')
     const [u,v,h,pitch=Math.atan(.055),level=0]=point,top=key==='overhead'
-    if(u<l-6||u>r+6||v<t-6||v>b+6||level<0||level>255||Math.abs(pitch)>1.48)throw Error('Choose a position in the draft.')
+    if(u<l-6||u>r+6||v<t-6||v>b+6||level<0||level>maxExteriorHeight||Math.abs(pitch)>1.48)throw Error('Choose a position in the draft.')
     const [x,z]=world(u,v),yaw=h+angle
     const up=top?1.09*Math.max((r-l)/camera.aspect,b-t)/(2*Math.tan(Math.PI*57/360)):level+1.64
-    const y=top?up+Math.max(1,...(asset.pkg.street?.houses||[]).map(o=>(o.height||(o.levels||1)*3.2)+(o.rise||0)),
+    const y=top?up+Math.max(1,asset.peak||0,...(asset.pkg.street?.houses||[]).map(o=>(o.height||(o.levels||1)*3.2)+(o.rise||0)),
       ...(asset.pkg.street?.buildings||[]).map(o=>o.height),...(asset.blocks||[]).map(o=>o.h||0)):up
     const cam=camera.clone(),sky=outside?.sky,skyPos=sky?.position?.clone?.(),skyScale=sky?.scale?.clone?.()
     const fog=scene.fog,visible=player.g.visible
@@ -77,7 +110,8 @@ export function draftViews(asset,{player,camera,renderer,drawPeople,outside,room
         }
         drawPeople.prepare()
       }
-      drawPeople(renderer,scene,cam)
+      if(!inside&&!top&&Math.max(asset.peak||0,level)>120)drawSkyline(drawPeople,renderer,outside,cam,Math.max(asset.peak||0,level))
+      else drawPeople(renderer,scene,cam)
       const gl=renderer.info.render
       return {file:key,point,eye:y,fov:cam.fov,transform:cam.matrixWorld.elements,diagram:top,
         visible:!inside&&!top?asset.street?.bearings?.(u,v,h,2*Math.atan(Math.tan(Math.PI*65/360)*cam.aspect)):undefined,

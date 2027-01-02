@@ -4,7 +4,7 @@ import * as T from 'three'
 import {action,choice} from '../interaction.js'
 import {finishStreet,nearbySolids} from './streetscape.js'
 import {renderStreet} from './street-scene.js'
-import {checkPackage,prefabs,edgeDistance,strip,installed,touches,currentFormat,districtFormat} from './contract.js'
+import {checkPackage,prefabs,edgeDistance,strip,installed,touches,currentFormat,districtFormat,deckHeight} from './contract.js'
 import {treeProfile,crown} from './canopy.js'
 import {baseBox,fixtureKind} from './fixtures.js'
 import {customTarget} from './furniture.js'
@@ -358,7 +358,15 @@ export function* attachSteps(site,pkg,scene,place,sky,surround,preview){
     }
   }
   const radius=Math.hypot(r,(b-t)/2)
-  return {group,site,pkg,place,play:checked.play,blocks,actors,street,signal,startX,startZ,angle,startYaw:angle+(checked.arrival?.[2]||0),radius,cx,cz,world,here,focus,act,tick,clear,roomClear,
+  // Bound the skyline once at mount. Control nets bound the whole Bézier
+  // surface, including canopies without a ground collider.
+  let peak=0
+  for(const q of blocks)if(Number.isFinite(q.h))peak=Math.max(peak,q.h)
+  for(const p of pkg.street?.panels||[])for(const row of p.net)for(const v of row)peak=Math.max(peak,v[1])
+  for(const d of pkg.street?.decks||[])for(const pt of d.ring)peak=Math.max(peak,deckHeight(d,...pt))
+  for(const h of pkg.street?.context?.heights||[])peak=Math.max(peak,h||0)
+  for(const f of pkg.street?.context?.features||[])peak=Math.max(peak,f.height||0)
+  return {group,site,pkg,place,play:checked.play,peak,blocks,actors,street,signal,startX,startZ,angle,startYaw:angle+(checked.arrival?.[2]||0),radius,cx,cz,world,here,focus,act,tick,clear,roomClear,
     attachCar(m){
       this.parked=m
       const base=m.placeShadow=new T.Group()

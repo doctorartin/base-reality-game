@@ -3,7 +3,7 @@
 import {nearLon} from './geo-ring.js'
 import {geographicGround} from './geo-terrain.js'
 import {contours,identify,plannedHouses} from './survey.js'
-import {blockIntervals,edgeDistance,areaOf,starterChecks,districtFormat,currentFormat,budgetsFor,threshold,approach,continuation,partyWall,occupancyVersion} from './contract.js'
+import {blockIntervals,edgeDistance,areaOf,starterChecks,districtFormat,currentFormat,budgetsFor,threshold,approach,continuation,partyWall,occupancyVersion,maxStoreys,maxExteriorHeight} from './contract.js'
 import {section,streetWidth,footStreet,planWidth} from './street-plan.js'
 import {local} from './site.js'
 import {clipped,roundMetric as round} from './reference.js'
@@ -67,7 +67,7 @@ export function nativePlan(site,map,name,coverage={},version=3){
       if(!ring.length)continue
       outlines++
       if(ring.length<3||ring.length>12||row.tags?.render_min_height>1){skipped.push(i);continue}
-      const height=row.tags?.render_height,levels=Number.isFinite(height)?max(1,min(18,Math.round(height/3.25))):1
+      const height=row.tags?.render_height,levels=Number.isFinite(height)?max(1,min(maxStoreys,Math.round(height/3.25))):1
       const shell={ring,levels,wall:'brick',roof:levels>2?'flat':'clay',seed:197+i}
       // A wall created by clipping a long footprint at the limit is not
       // a public frontage. Leave its distant material, spend on real bays.
@@ -76,7 +76,7 @@ export function nativePlan(site,map,name,coverage={},version=3){
         return !(abs(x-u)<.002&&abs(x)>r-.24||abs(z-v)<.002&&abs(z)>r-.24)
       })
       if(front.length&&front.length<ring.length)shell.front=front
-      if(Number.isFinite(height)&&height>=levels*2.55&&height<=min(68,levels*6.2))shell.height=height
+      if(Number.isFinite(height)&&height>=levels*2.55&&height<=min(maxExteriorHeight,levels*6.2))shell.height=height
       rows.push({i,shell})
     }
   }

@@ -60,7 +60,8 @@ const fragmentShader=[
  '  vec4 skyline=texture2D(profile,vec2(atan(dir.y,dir.x)/6.2831853+.5,vFinish.w));',
  '  float distanceM=max(1.,skyline.r*320.);',
  '  float y=vPoint.y+distanceM*r.y/max(.024,length(dir));',
- '  float top=skyline.g*160.;',
+ // G and A store a 16-bit height in fifths of a metre.
+ '  float top=dot(skyline.ga,vec2(256.,1.))*51.;',
  '  vec2 front=vec2(skyline.b*2.6+dot(vPoint.xz,vec2(-dir.y,dir.x))*.039,y/14.);',
  '  vec3 city=street(front,vec2(1.,1.))*.78+vec3(.03,.037,.046);',
  '  float obstruction=step(.02,top)*smoothstep(-.5,.4,y)*(1.-smoothstep(top-.57,top+.57,y));',
@@ -153,13 +154,14 @@ function profiles(panels){
         if(distance<max(2,hypot(w,d)*.38)||distance>322)continue
         const theta=Math.atan2(v,u),extent=Math.atan2((abs(sin(theta))*w+abs(cos(theta))*d)*.5,distance)
         const left=Math.round(n*((theta-extent)/(2*PI)+.5)),right=Math.round(n*((theta+extent)/(2*PI)+.5))
+        const height=min(65535,max(1,Math.round(row.height*5)))
         for(let i=left;i<=right;i++){
           const k=slot+4*((n+i)%n)
-          if(buf[k+1]&&buf[k]*320<distance*255)continue
+          if((buf[k+1]||buf[k+3])&&buf[k]*320<distance*255)continue
           buf[k]=min(255,Math.round(distance*255/320))
-          buf[k+1]=max(1,Math.round(row.height*255/160))
+          buf[k+1]=height>>8
           buf[k+2]=Math.round(255*(i-left)/max(1,right-left))
-          buf[k+3]=255
+          buf[k+3]=height&255
         }
       }
     }

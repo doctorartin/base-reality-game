@@ -1,6 +1,6 @@
 # Contribute to Base Reality
 
-[Play](https://playbasereality.com/) · [V70 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
+[Play](https://playbasereality.com/) · [V71 source record](PUBLIC-RELEASE.md) · [Report an issue](https://github.com/doctorartin/base-reality-game/issues)
 
 For replay changes, use synthetic data in a local test database. Run `npm run test:replay` with Python, Playwright and Chromium available. For the in-game path, build a local preview with `BR_CREATOR_PREVIEW=1 npm run build`, then run `python3 -B tools/replay/entry-test.py --decline --owner`. The test uses an isolated site and a fixture owner. A normal production bundle keeps the invitation off on local test domains. Run `npm run build` again for the standard build. Verify a fresh decline, a separate opt-in and deletion. Test recovery after a missing chunk. Keep private samples and deletion receipts out of commits. Public clones do not grant access to the hosted owner viewer.
 
@@ -58,6 +58,12 @@ Choose **Publish anonymously** for no public author credit. Keep this browser’
 See [building rules](docs/creator-occupancy.md) and [playable activities](docs/activity-routes.md). Use the shared materials, people, vehicles and actions. Keep scripts, credentials and raw reference photos out of the returned package.
 
 At an eligible doorway, select **Build true interior** to enter the map editor. The gameplay actions on the door stay separate.
+
+## Building at real height
+
+Measure vertically in metres above the site's local ground. Exterior panel controls and custom meshes support up to 10,000 m. Each grounded mesh keeps a 22 × 22 m horizontal envelope. Use separate solid supports and raised panels to keep arches open. Check the silhouette from street level and look up at the tip. Use occupied storeys for buildings (up to 320 at 2.55–6.2 m each), a repeated skin for tall façades and separate geometry for unoccupied spires. File size, triangle budgets, deck connections, room sizes and the exact land boundary still apply.
+
+To finish an older ZIP with the current checker, work in a copy. From a trusted matching source checkout with the locked dependencies installed, run `node tools/creator/portable.mjs` and save its output as `contract.mjs` in the kit copy. Keep the original selection, pin, revision, basis and return keys. In that copy run `node start.mjs finish`. A kit's bundled offline game is still its original version. Review the checked file in the current game.
 
 ## Local research and review
 

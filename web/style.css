@@ -762,6 +762,10 @@ body:has(#knockout[open]) :is(header,#actions,#actionHint,#leaveCar,#toast,#play
 .knockoutActions{grid-template-columns:1fr 1.78fr}
 .knockoutActions button{background:#223a46;border-color:#d5faff26}
 #knockout .feedbackLinks{margin-top:-4px}
+@media(min-width:371px) and (max-width:429px){
+  /* Center the map and the wrapped city label together. */
+  #knockoutCity{display:grid;grid-auto-flow:column;grid-auto-columns:fit-content(7.4em)}
+}
 @media(hover:hover){
   #guide .feedbackLinks button:hover,#knockout button:hover,#feedbackSend:enabled:hover{filter:brightness(1.13);border-color:#aaffebad}
 }

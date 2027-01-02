@@ -8,7 +8,7 @@ import {works,inArea} from './public-art.js'
 import {nativePlan} from './native-plan.js'
 import {backdropFor} from './street-plan.js'
 import {checkPackage,edgeDistance,installed,districts,streetAssets,capabilities,budgetsFor,legacyBytes,styles,finishes,surfaces,paving,effects,terraceFinishes,roofDetailKinds,patterns,panelMaterials,backdropKinds,maxBytes,motions,prefabs,strip,
-  occupancyVersion,maxLocalRooms,surfaceRules,roomEnvelope,limits,currentFormat,localDoorSlot,threshold} from './contract.js'
+  occupancyVersion,maxLocalRooms,surfaceRules,roomEnvelope,limits,currentFormat,localDoorSlot,threshold,maxStoreys,maxExteriorHeight} from './contract.js'
 import {PLAY_VERSION,vehicleSizes,EQUIPMENT,PROPS,ACTIVITY,SHOPS} from '../play/catalog.js'
 import {playLimits} from '../play/placement.js'
 import {sampleSelections,examples,pavilion,rehearsal,wing,wingTrace,waterfront} from './examples.js'
@@ -374,7 +374,7 @@ export function kitFiles({site,atlas,core,map,snapshot,engine,deadline,name,orig
   put('assets.json',{units:'metres',axis:'XYZ',meshes,motions,effects,clips,dimensions,finishes,styles,surfaces,paving,
     ...(['area','extension'].includes(site.kind)?{street:{version:work.street?.version||1,fields:['width','depth','height','triangles','parts','primary','alternate'],
       installed:work.street?.version===3?installed:work.street?.version===2?districts:streetAssets,
-      ...(work.street?.version===3?{terraceFinishes,roofDetailKinds,patterns,panelMaterials,backdropKinds,
+      ...(work.street?.version===3?{terraceFinishes,roofDetailKinds,patterns,panelMaterials,backdropKinds,maxExteriorHeight,maxStoreys,
         construction:buildingOptions,occupancy:{version:occupancyVersion,maxLocalRooms,surfaces:surfaceRules,room:{...roomEnvelope(),budget:limits.interior,maxBytes:legacyBytes}}}:{}),
       actions:capabilities(work.format),budget:budgetsFor(site,work.format),maxBytes:work.street?.version===3?maxBytes:legacyBytes}}:{})})
   if(core.basis){

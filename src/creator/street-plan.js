@@ -1,7 +1,7 @@
 // Deterministic working example generated from the kit's own survey.
 // For a small residential street only. Never guess an absent road or move
 // a building to fit. Other site types retain their established examples.
-import {checkPackage,checkBackdrop,format,streetAssets,streetBox,houseBox,conflict,approach,laneBox} from './contract.js'
+import {checkPackage,checkBackdrop,format,streetAssets,streetBox,houseBox,conflict,approach,laneBox,maxExteriorHeight} from './contract.js'
 import {local} from './site.js'
 import {clipped,roundMetric as round} from './reference.js'
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
@@ -47,7 +47,7 @@ export function backdropFor(site,map){
     if(row.geometry==='building outline'&&path.length>2&&path.length<=13){
       const ring=dist(path[0],path.at(-1))<.01?path.slice(0,-1):path
       const z=row.tags?.render_height
-      try{checkBackdrop({roofs:[ring],roads:[]},h);roofs.push({ring,height:Number.isFinite(z)&&z>=2.4&&z<=68?z:null})}catch{} // only wholly exterior rings
+      try{checkBackdrop({roofs:[ring],roads:[]},h);roofs.push({ring,height:Number.isFinite(z)&&z>=2.4&&z<=maxExteriorHeight?z:null})}catch{} // only wholly exterior rings
     }else if(row.geometry==='street centreline'&&!row.tags?.brunnel&&streetWidth(row)){
       for(let j=1;j<path.length;j++){
         const line=clipped(path[j-1],path[j],outer)

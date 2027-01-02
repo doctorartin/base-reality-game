@@ -16,7 +16,7 @@ import {challenges} from './play/challenges.js'
 import {bindStudio,openStudio,identify,afterStart,openedPreview,failedToPreview,studioOpen,canBuildInterior,regionalBuild,buildSubject,navigationCheck} from './creator/studio.js'
 import {sharedMap} from './creator/runtime.js'
 import {localBuild,crossings} from './malmo/links.js'
-import {draftViews,inspectionTools} from './creator/views.js'
+import {draftViews,inspectionTools,drawSkyline,skylineLook} from './creator/views.js'
 import {requested,classic,pack,draftId} from './creator/store.js'
 import {previewName} from './creator/build-path.js'
 import {fieldPose} from './central/field-motion.js'
@@ -1201,6 +1201,9 @@ async function start() {
     if(!dodge.begin(x,y,axis==null?displayYaw:-axis))return false
     order=null;lens=0;health.discover('dodge');completed('dodge');sound.play('roll');return true
   }
+  function tallView(){
+    return created.peak>120&&!inside&&!vehicle.active&&!seat.active&&!rail?.active&&!player.swimming&&!homes.inside
+  }
   const input = controls(canvas, {
     immediate:()=>!!lens&&!sightPickup&&!sightBoard&&(playful===freePulse||automatic(balance.equipped)),
     cue,
@@ -1211,6 +1214,7 @@ async function start() {
       driver.yaw = driver.target = -yaw
       driver.face = driver.heading = Math.PI - player.angle
       driver.pitch = 0.074 - pitch
+      driver.lookCeiling=tallView()?.074+skylineLook:.31
       driver.scoped=!!lens
       driver.inspecting=!!inspect
       driver.precision = (input.precise&&!lens?.69:1)/zoomScale()
@@ -1222,7 +1226,9 @@ async function start() {
       driver.precision = (input.precise&&!lens?.69:1)/zoomScale()
       driver.sensitivity = +el('sense').value / 100
       displayYaw = yaw = -driver.yaw
-      pitch = clamp(0.074 - driver.pitch, lens?-Math.PI/2:inside?-.19:-.58,lens?Math.PI/2:1.18)
+      const tall=tallView()
+      driver.lookCeiling=tall?.074+skylineLook:.31
+      pitch = clamp(0.074 - driver.pitch, lens?-Math.PI/2:inside?-.19:tall?-skylineLook:-.58,lens?Math.PI/2:1.18)
     },
     zoom,
     magnify(delta){
@@ -1247,7 +1253,7 @@ async function start() {
       if(vehicle.active)return vehicle.look(dx,dy)
       const gain=Math.min(1,.17+Math.hypot(dx,dy)*.065)/zoomScale()*(input.precise&&!lens?.69:1)
       yaw -= dx * (+el('sense').value / 100) * 0.0175*gain
-      pitch = clamp(pitch - dy * 0.006*gain, lens?-Math.PI/2:inside?-.19:-.58,lens?Math.PI/2:1.18)
+      pitch = clamp(pitch - dy * 0.006*gain, lens?-Math.PI/2:inside?-.19:tallView()?-skylineLook:-.58,lens?Math.PI/2:1.18)
     },
     exit: leaveVehicle,
     aim:aimAt, offer,
@@ -4359,6 +4365,7 @@ async function start() {
       resize()
     }
     if(inspectSkip)player.g.updateMatrixWorld()
+    else if(!inside&&created.peak>120)drawSkyline(drawPeople,renderer,outside,camera,created.peak)
     else drawPeople(renderer,inside ? room.scene : outside.scene, camera)
     if(pendingArchive&&!inspectSkip){
       const r=pendingArchive
