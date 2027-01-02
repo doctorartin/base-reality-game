@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {gunzipSync} from 'node:zlib'
 import {readFileSync as file} from 'node:fs'
 import {spawnSync} from 'node:child_process'
+import {activityCell,cellPoint,recentBuild,recentWindow} from '../../src/creator/build-activity.js'
 import {addSender} from '../../src/creator/delivery-kit.js'
 import {conciergeKit} from '../../src/creator/concierge.js'
 import {setup} from './env.mjs'
@@ -333,7 +334,8 @@ class Isolated:
         assert req.data==args['files']['place.br.json'].encode()
         h={k.lower():v for k,v in req.header_items()}
         assert h['x-br-stage']=='deliver' and h['x-br-scope']==args['scope']
-        proofs.append(h['x-br-signature'])
+        assert h['x-br-completion'].startswith('100.')
+        proofs.append([h['x-br-signature'],h['x-br-completion'][4:]])
         response=io.BytesIO(json.dumps(args['ack']).encode())
         response.status=200
         return response
@@ -348,7 +350,7 @@ with tempfile.TemporaryDirectory() as root:
             sys.argv=['deliver.py','deliver']
             with patch('urllib.request.build_opener',return_value=Isolated()),contextlib.redirect_stdout(out):
                 runpy.run_path('deliver.py',run_name='__main__')
-            assert args['ack']['previewUrl'] in out.getvalue()
+            assert out.getvalue().strip()=='[Open your Base Reality preview]('+args['ack']['previewUrl']+')'
             assert key not in out.getvalue()
         for key in args['keys']:send(key)
         # An otherwise checked large file must leave a correct import
@@ -384,8 +386,10 @@ print(json.dumps(proofs))
   assert.equal(run.status,0,'The exported sender did not produce both checked receipts')
   const proofs=JSON.parse(run.stdout)
   for(const [index,sender] of [v.sender,renewal.sender].entries()){
-    assert.ok(await signedReceipt(sender,proofs[index],destination,v.scope,'deliver',utf8(expected)))
-    assert.ok(!await signedReceipt(sender,proofs[1-index],destination,v.scope,'deliver',utf8(expected)))
+    assert.ok(await signedReceipt(sender,proofs[index][0],destination,v.scope,'deliver',utf8(expected)))
+    assert.ok(await signedReceipt(sender,proofs[index][1],destination,v.scope,'complete-100',utf8(expected)))
+    assert.ok(!await signedReceipt(sender,proofs[index][1],destination,v.scope,'deliver',utf8(expected)))
+    assert.ok(!await signedReceipt(sender,proofs[1-index][0],destination,v.scope,'deliver',utf8(expected)))
   }
   console.log('PASS real bundled sender, original and replacement keys, file checks and receipt validation')
 }
@@ -478,6 +482,124 @@ for(const [point,marker] of [
   await deliverySweep(env.DB,now+1)
   assert.equal(row(),undefined)
   console.log('PASS scoped return',marker,selected.units.ids.length,'units',selected.units.minutes,'minutes, fixed expiration, no claims')
+}
+// A public hammer describes recent, explicitly disclosed activity. No
+// private material, owner, counts, progress, reservations or map revisions.
+{
+  const visible=async(expected=[])=>{
+    const got=await request('activity','absent',null,{authorization:null,'content-type':null},'GET',200)
+    assert.deepEqual(got,{code:200,cells:expected})
+    assert.deepEqual(await catalog(),[])
+  }
+  const cell=activityCell(site.mark)
+  assert.notDeepEqual(cellPoint(cell),site.mark)
+  assert.deepEqual(activityCell(cellPoint(cell)),cell)
+  assert.deepEqual(activityCell([180,0]),activityCell([-180,0]))
+  for(const p of [[-180,90],[180,-90],[0,0],[179.998,-84],[13,55]]){
+    const bin=activityCell(p)
+    assert.deepEqual(activityCell(cellPoint(bin)),bin)
+  }
+  for(const v of [null,[],[1.5,5],[0,-1],[0,180000],['3',1],[360000,90000]])assert.equal(cellPoint(v),null)
+  const local={returnStage:'started',returnTime:now,returnEnd:now+recentWindow*2}
+  assert.ok(recentBuild(local,now))
+  assert.ok(!recentBuild(local,now+recentWindow))
+  for(const patch of [{returnEnd:now},{returnTime:now+60000},{reporting:false},{shared:true},{stale:true},
+    ...['ready','received','saved','revoked','expired'].map(returnStage=>({returnStage}))])
+    assert.ok(!recentBuild({...local,...patch},now))
+  await visible()
+  await request('activity?x=3','absent',null,{authorization:null},'GET',400)
+  const openCell=async(test=false)=>{
+    const j=await modern()
+    j.payload.signal=true
+    const a=await claim(j,'open',200,test?{'x-br-test':'1'}:{})
+    assert.equal(!!a.signal,!test)
+    assert.equal(a.scope,j.scope)
+    return j
+  }
+  now+=60000
+  const legacy=await modern(),quiet=await openCell(true)
+  await claim(legacy)
+  await post(legacy)
+  await post(quiet)
+  await visible()
+  await claim(legacy,'revoke')
+  await claim(quiet,'revoke')
+  const j=await openCell()
+  await visible()
+  await post(j,'started',403,undefined,{'x-br-signature':'invalid'})
+  await visible()
+  await post(j)
+  await post(j)
+  assert.equal((await claim(j,'check')).report,null)
+  await visible([cell])
+  const other=await openCell()
+  await post(other,'progress',200,value({percent:54}))
+  await visible([cell])
+  await claim({...j,reader:capability('brr')},'hide',403)
+  await claim(other,'revoke')
+  await visible([cell])
+  now+=recentWindow-1
+  await visible([cell])
+  now+=1
+  await visible()
+  await post(j,'progress',200,value({percent:64}))
+  await visible([cell])
+  await claim(j,'hide')
+  await claim(j,'hide')
+  assert.equal((await claim(j,'check')).signal,0)
+  await visible()
+  now+=20000
+  await post(j,'progress',200,value({percent:79}))
+  assert.equal((await claim(j,'check')).report.percent,79)
+  await visible()
+  const terminal=async(job,bytes=expected)=>({'x-br-completion':'100.'+(await sign(job,'complete-100',bytes))['x-br-signature']})
+  const proof=await terminal(j)
+  await post(j,'deliver',403,expected+' ',proof)
+  await post(j,'deliver',403,expected,{'x-br-completion':'100.invalid'})
+  await post(j,'started',403,undefined,proof)
+  await post(j,'deliver',403,expected,await terminal(other))
+  const damaged=JSON.stringify({...pkg,format:'invalid'})
+  await post(j,'deliver',422,damaged,await terminal(j,damaged))
+  assert.equal((await claim(j,'check')).report.percent,79)
+  assert.equal((await claim(j,'take')).packet,null)
+  const receipt=await post(j,'deliver',200,expected,proof)
+  const done=await claim(j,'take')
+  assert.equal(done.state,'received')
+  assert.equal(done.report.percent,100)
+  assert.equal(done.report.phase,'delivering')
+  assert.equal(done.report.minutes,0)
+  assert.equal(done.report.at,now)
+  assert.equal(done.report.elapsedSeconds,(now-done.started)/1000)
+  assert.ok(done.packet)
+  assert.deepEqual(await post(j,'deliver',200,expected,proof),receipt)
+  now+=60000
+  const muted=await openCell()
+  await post(muted)
+  await claim(muted,'silence')
+  await post(muted,'deliver',200,expected,await terminal(muted))
+  const hidden=await claim(muted,'take')
+  assert.ok(hidden.packet)
+  assert.equal(hidden.report,null)
+  await claim(muted,'revoke')
+  console.log('PASS checked file and final signed 100 commit together, invalid or muted completions, private idempotent retry')
+  await claim(j,'revoke')
+  for(const action of ['silence','revoke','deliver','expiry']){
+    now+=60000
+    const a=await openCell()
+    await post(a,'progress',200,value({percent:100,phase:'validating'}))
+    await visible([cell])
+    if(action==='deliver')await post(a,'deliver')
+    else if(action==='expiry')now=(await claim(a,'check')).expires
+    else await claim(a,action)
+    await visible()
+    await claim(a,'revoke')
+  }
+  now+=60000
+  const forged=await modern()
+  for(const signal of [false,cell,'true'])await claim(forged,{...forged.payload,signal},403)
+  await claim(forged,{...forged.payload,signal:true,reporting:false},403)
+  await visible()
+  console.log('PASS authenticated activity, start without estimate, private default for old/QA, shared cell, silence, hide, revoke, delivery and expiry')
 }
 Date.now=clock
 console.log('PASS delivery v2 · exact non-authorizing routes, stale/invalid estimates, independent opt-out, 60-report cap, receipt after collect, no land claim')

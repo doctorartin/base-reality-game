@@ -4,6 +4,7 @@
 import {bounded} from './scene.js'
 import {sequence,guardGeography} from './geography.js'
 import {databaseBytes} from './replays.js'
+import {recentWindow,activityCell,cellPoint} from '../src/creator/build-activity.js'
 import {siteFor,intersectsPlace} from '../src/creator/site.js'
 import {checkPackage,currentFormat} from '../src/creator/contract.js'
 import {buildUrl,fileStamp,gameOrigin,makeNavigation,validNavigation,returnBinding,validReport,reportLimit,reportInterval,
@@ -45,12 +46,25 @@ async function available(ctx,site){
   if(live.some(p=>intersectsPlace(site,p)))return false
   return !await guardGeography({...ctx,account:null},await ctx.atlas(),site,live,{claim:true})
 }
+// Read only the coarse integer cells. Separate from map_revision, which
+// controls conflict checks and world streaming. No tokens, timestamps,
+// report values, names, counts or geometry in a public result.
+export async function activityCells({rows,now}){
+  const list=await rows(`SELECT DISTINCT json_extract(target,'$.signal[0]') AS x,
+      json_extract(target,'$.signal[1]') AS y FROM creator_inbox
+    WHERE quiet=0 AND silenced=0 AND state IN (1,2) AND started IS NOT NULL
+      AND updated>? AND expires>? AND json_type(target,'$.signal')='array'
+    ORDER BY y,x LIMIT 24`,now-recentWindow,now)
+  return list.map(({x,y})=>[x,y]).filter(cellPoint)
+}
 async function open(ctx,request,reader,data){
   const {q,now,assets,testing,visitor}=ctx
   // Disabled issuance never prevents collection, revocation or manual
   // uploads. QA uses the same limits and can neither reserve nor publish.
   if(!ctx.returnsOn&&!testing)return denied()
-  const v2=exact(data,'action basis pin publicKey selection writer navigation reporting')
+  const fields='action basis pin publicKey selection writer navigation reporting'
+  const requested=exact(data,fields+' signal')&&data.signal===true&&data.reporting===true
+  const v2=requested||exact(data,fields)
   if(!(v2?validNavigation(data.navigation)&&typeof data.reporting==='boolean':
     exact(data,'action basis pin publicKey selection writer'))||!validKey(data.writer)||data.writer===reader||
     !correctBasis(data.basis,assets.kit?.basis)||!exact(data.basis,'renderer schema source'))return denied()
@@ -77,13 +91,19 @@ async function open(ctx,request,reader,data){
   const {selection,pin,basis,navigation,reporting}=data
   if(v2&&navigation!==await makeNavigation([site],basis,null,null,navigation.slice(0,32)))return conflict()
   const target={selection,pin,basis,...(v2?{navigation,reporting,origin:gameOrigin(new URL(request.url).origin)}:{})}
+  // Legacy passes and owner checks stay private. Neither the sender nor
+  // the player can choose an arbitrary marker coordinate or enable it later.
+  if(requested&&!testing&&ctx.returnsOn){
+    const cell=activityCell(site.mark)
+    if(cell)target.signal=cell
+  }
   const scope=await returnBinding(site,basis,target)
   const expires=now+returnDuration(site,v2)
   const saved=await q(`INSERT OR IGNORE INTO creator_inbox
     (reader,writer,scope,public_key,target,expires,opened,updated,quiet)
     SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM creator_inbox WHERE state<3 OR packet IS NOT NULL)<24`,
     reader,data.writer,scope,data.publicKey,JSON.stringify(target),expires,now,now,testing?1:0).run()
-  return saved.meta.changes?reply({scope,expires,now}):full()
+  return saved.meta.changes?reply({scope,expires,now,...(target.signal?{signal:true}:{})}):full()
 }
 async function manage(ctx,request,reader){
   const {q,now}=ctx
@@ -96,6 +116,11 @@ async function manage(ctx,request,reader){
     // whether a different reader exists.
     await q('DELETE FROM creator_inbox WHERE reader=?',reader).run()
     return done()
+  }
+  if(data.action==='hide'){
+    const changed=await q("UPDATE creator_inbox SET target=json_remove(target,'$.signal') WHERE reader=? AND expires>?",
+      reader,now).run()
+    return changed.meta.changes?done():denied()
   }
   if(data.action==='silence'){
     // Disable further reports immediately, including requests already in flight.
@@ -120,7 +145,7 @@ async function manage(ctx,request,reader){
     return denied()
   }
   const fields=data.action==='take'?',packet,checksum':''
-  const row=await q('SELECT state,scope,opened,updated,started,checking,expires,report,silenced'+fields+
+  const row=await q("SELECT state,scope,opened,updated,started,checking,expires,report,silenced,json_type(target,'$.signal') IS 'array' AS signal"+fields+
     ' FROM creator_inbox WHERE reader=? AND expires>?',reader,now).first()
   if(!row)return denied()
   return reply({...row,report:row.report?JSON.parse(row.report):null,state:returnStages[row.state],now})
@@ -156,7 +181,7 @@ async function receive(ctx,request,writer){
   if(Number(headers.get('content-length'))>maxBytes)return fail('Use manual upload for larger files.',413)
   // Check an indexed, non-secret key fingerprint before parsing a file.
   // Never consume the holder's attempts for unsigned or altered requests.
-  const row=await q(`SELECT reader,target,public_key,silenced,report,reports,state,updated,opened FROM creator_inbox
+  const row=await q(`SELECT reader,target,public_key,silenced,report,reports,state,updated,opened,started FROM creator_inbox
     WHERE writer=? AND scope=? AND expires>? AND retries<12`,writer,scope,now).first()
   if(!row)return denied()
   const target=JSON.parse(row.target)
@@ -169,6 +194,12 @@ async function receive(ctx,request,writer){
   catch{return fail('Use manual upload for larger files.',413)}
   if(!await signedReceipt(headers.get('x-br-sender'),headers.get('x-br-signature'),
     new URL(request.url).origin,scope,stage,raw))return denied()
+  // New senders pair their final percentage with delivery. A second proof
+  // binds it to the exact bytes without changing a legacy file or receipt.
+  // It can only commit with accepted storage, never as a standalone report.
+  const completion=headers.get('x-br-completion')
+  if(completion!==null&&(!delivery||!target.reporting||!/^100\.[A-Za-z0-9+/]{86}==$/.test(completion)||
+    !await signedReceipt(headers.get('x-br-sender'),completion.slice(4),new URL(request.url).origin,scope,'complete-100',raw)))return denied()
   if(reporting){
     try{data=read(raw)}catch{return fail('Invalid progress report.',422)}
     return report(ctx,row,writer,scope,data)
@@ -200,6 +231,12 @@ async function receive(ctx,request,writer){
     if(!(await capacity(q)).safe)return full()
     packet=await seal(raw,row.public_key,scope)
   }
+  // Elapsed here is the observed interval from the first signed event.
+  // Without a start there is no timing observation. Never fabricate one.
+  const terminal=completion&&row.started&&!row.silenced?JSON.stringify({
+    stage:'progress',phase:'delivering',percent:100,minutes:0,confidence:'high',at:now,
+    elapsedSeconds:Math.max(0,Math.min(86400,Math.floor((now-row.started)/1000)))
+  }):null
   for(let tries=0;tries<3;tries++){
     const seq=await sequence(q)
     const current=await state()
@@ -213,9 +250,10 @@ async function receive(ctx,request,writer){
     // Neither delivery nor signed progress can reserve or publish a footprint.
     // Recheck the map fence atomically against independent public changes.
     const result=await q(`UPDATE creator_inbox SET state=?,updated=?,started=CASE WHEN ?=1 THEN ? ELSE started END,
-      checking=CASE WHEN ?=2 THEN ? ELSE checking END,active_until=0,packet=?,checksum=?
+      checking=CASE WHEN ?=2 THEN ? ELSE checking END,active_until=0,packet=?,checksum=?,
+      report=CASE WHEN silenced=0 THEN COALESCE(?,report) ELSE NULL END
       WHERE reader=? AND writer=? AND state=? AND expires>? AND (?=3 OR silenced=0) AND `+whereCurrent,
-      next,now,next,now,next,now,packet??null,checksum,reader,writer,current.state,now,next,seq).run()
+      next,now,next,now,next,now,packet??null,checksum,terminal,reader,writer,current.state,now,next,seq).run()
     if(result.meta.changes)return receipt()
   }
   return conflict()

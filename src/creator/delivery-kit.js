@@ -98,6 +98,8 @@ def send(recovery):
         left=(int(d['expires'])-clock())//60000
         print(('Local pass expired.' if left<0 else 'Local window: about '+str(left)+' min remaining.')+
               ' Offline status only. Revocation and server availability are not verified.')
+        if left>=0 and d['reporting']:
+            print('No report sent by status. On an authorized build run node start.mjs --report-start once before modelling. Send the same estimate before every percentage in chat unless opted out or blocked.')
         return
     if stage=='deliver':
         require(len(sys.argv)==2)
@@ -147,13 +149,23 @@ def send(recovery):
     for k,v in [('Content-Type','application/json'),('X-BR-Sender',sender),('X-BR-Signature',proof),
                 ('X-BR-Stage',stage),('X-BR-Scope',scope)]:
         r.add_unredirected_header(k,v)
+    if stage=='deliver' and d['reporting']:
+        # Bind 100% to these exact checked bytes. One request commits the
+        # completion and the private file together, even on a quick build.
+        _,complete=sign(d,'complete-100',scope,data)
+        r.add_unredirected_header('X-BR-Completion','100.'+complete)
     with urllib.request.build_opener(StopRedirect).open(r,timeout=16) as response:
         raw=response.read(1537)
         require(response.status==200 and len(raw)<=1536)
         answer=json.loads(raw)
     if stage!='deliver':
-        require(answer==dict(ok=True))
-        print('Report acknowledged. Continue working.')
+        require(answer==dict(ok=True) and answer['ok'] is True)
+        print('Report acknowledged.',stage)
+        if stage=='progress':
+            print(str(int(pct))+'% · '+str(int(elapsed))+' seconds elapsed · '+
+                  ('remaining time unknown' if remaining is None else str(remaining)+' minutes left'))
+        print('Use the same figures in chat. Before each new chat percentage send python3 deliver.py progress PHASE PERCENT ELAPSED_SECONDS MINUTES_LEFT CONFIDENCE per PROGRESS.md unless opted out or blocked.')
+        print('Reporting alone sends no file. Finish an authorized build with node start.mjs finish --return. Reply with only the verified preview link on success.')
         return
     checksum=digest(data)
     stamp=digest(('receipt-2|'+nav+'|'+checksum).encode())
@@ -161,16 +173,12 @@ def send(recovery):
     require(answer==dict(ok=True,version=2,status='accepted',checksum=checksum,previewUrl=preview,
                          homeUrl=home+'/',requiresOriginalBrowser=True,published=False))
     require(answer['ok'] is True and answer['published'] is False and answer['requiresOriginalBrowser'] is True)
-    print('File accepted privately. Collection in the original browser is still required. Nothing published.')
     print('[Open your Base Reality preview]('+preview+')')
-    print('[Base Reality]('+home+'/)')
-    print('Include both links and the exact checked .br.json backup in your response.')
 
 def fallback(links):
     if links:
         print('Attach the checked .br.json backup. Ask the builder to open this link and upload that file.')
         print('[Import your checked file]('+links[0]+')')
-        print('[Base Reality]('+links[1]+')')
     else:
         print('Continue locally. Keep the verified .br.json and use the import link from node start.mjs finish if needed.')
 

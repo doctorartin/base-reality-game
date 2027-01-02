@@ -90,6 +90,7 @@ src/creator/assistants.json
 src/creator/block-geometry.js
 src/creator/blocks.js
 src/creator/brief.js
+src/creator/build-activity.js
 src/creator/build-path.js
 src/creator/build-saves.js
 src/creator/builder-evidence.js

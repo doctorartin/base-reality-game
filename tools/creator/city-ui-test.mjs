@@ -44,6 +44,8 @@ class Node {
     if(this.download){download=this.download;archive=resolveObjectURL(this.href)}
     return this.onclick?.({detail:0,preventDefault:blank,stopPropagation:blank})
   }
+  // Touch layout starts with no hover or keyboard focus on map handles.
+  matches(selector){assert.equal(selector,':hover,:focus-visible');return false}
   setPointerCapture(){}
   getBoundingClientRect(){return {width:w,height:h,left:0,top:0}}
   getContext(){return canvas}

@@ -1,24 +1,26 @@
 # Base Reality
 
-[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V68 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
+[**Play Base Reality**](https://playbasereality.com/) · [Add a place](CONTRIBUTING.md) · [V69 release notes](PUBLIC-RELEASE.md) · [Download the live source](https://playbasereality.com/source.zip)
 
 Explore Malmö and Stockholm on foot or by vehicle. Step into a building, look for a street activity or add a block to the world with a Builder Kit. The game contains fictional violence and is intended for adults.
 
-## Production V68 · From your ZIP to a private preview
+## Production V69 · Choose where to expand
 
 Mint marks public coverage. Zoom in to see its edges. A yellow outline marks your selection. A dashed **Preview** outline marks a private draft. In connected areas you can drive across the outline and review the draft from either side.
 
-Choose **Download builder kit (.zip)**, confirm the ZIP is in Downloads and choose **Copy start prompt**. Attach the ZIP in your AI, paste the prompt if missing and send both together. When your AI finishes, save the **.br.json** backup and open its link in the browser you used for the kit. **Preview world** appears once the game has checked and saved your build.
+Choose **Download builder kit (.zip)**, confirm the ZIP is in Downloads and choose **Copy start prompt**. Attach the ZIP in your AI, paste the prompt if missing and send both together. Open the returned preview link in the browser you used for the kit. The checked build imports automatically. If your AI can’t deliver it, download the **.br.json** and use the import link. **Preview world** appears once the game has checked and saved your build.
+
+On a new eligible kit, the game shows a hammer and an active AI step after a signed update. The AI needs permission to send it. Other players may see an approximate nearby hammer for up to ten minutes after an update. Your exact progress stays private. Use **ⓘ** to turn this off. Activity never reserves land.
 
 ### Build on land or water
 
-Open **Build** and tap the place you want to make. A street, park, river, field or island can be the starting point. The yellow outline contains the point you chose. **+** adds a complete neighbour. **−** reverses the last addition. A shared edge follows the existing built area. Water, walls and elevation still affect where players can travel.
+Open **Build** and tap the place you want to make. A street, park, river, field or island can be the starting point. The yellow outline contains the point you chose. Tap a small **+** on the map to add that neighbour. The **+** beside the size picks a compact addition. **−** reverses the last addition. A shared edge follows the existing built area. Water, walls and elevation still affect where players can travel.
 
 The [selection guide](docs/universal-selection.md) covers the data sources, work estimate and limits of approximate boundaries. Places with little map data can still be selected. Continuous road streaming has regional coverage.
 
 In an **Unbuilt area** in Malmö, look for a mint pointer on the rim of the minimap. It points to the nearest built boundary. The number is straight-line distance. The roads can take you a longer way round. Tap the map to inspect the place and see your position and heading. The simplified streets connect the city to published places including Västkustvägen, Emporia and Övägen within the mapped region.
 
-**Build here** uses the same map units as a tap or yellow **+**. Use **Expand area** or **Change area** before downloading. If an app blocks the ZIP, open the same selection in a browser. Attach the ZIP to your chosen assistant yourself.
+**Build here** uses the same map units as a tap or yellow **+**. Use the map controls or **Change area** before downloading. If an app blocks the ZIP, open the same selection in a browser. Attach the ZIP to your chosen assistant yourself.
 
 A private preview in connected Malmö lets you travel outside your draft and back. Other players see only the shared world. Use **Review & publish** to publish anonymously or sign in for public credit. Keep this browser’s data if you want to revise an anonymous contribution. A file alone cannot restore anonymous edit access.
 
@@ -104,7 +106,7 @@ On desktop, move with **W A S D** and drag to look. On touchscreens, drag on the
 
 ## Add a street or an interior
 
-Choose **Build** under the minimap or switch to **Build** on the map. Tap an available point on land or water and check the outline. Download the ZIP and check Downloads. Choose **Copy start prompt** in step 2. In a compatible Codex or Claude workspace, attach the ZIP and paste the prompt if missing. Send both in one message. Save the checked `.br.json` backup and open the return link in the original browser or upload the file. Check the location and choose **Preview world**. **Resume build** returns to work saved in the same browser.
+Choose **Build** under the minimap or switch to **Build** on the map. Tap an available point on land or water and check the outline. Download the ZIP and check Downloads. Choose **Copy start prompt** in step 2. In a compatible Codex or Claude workspace, attach the ZIP and paste the prompt if missing. Send both in one message. Open the returned preview link in the original browser for automatic import. If private return is unavailable, download the checked file from your AI and upload it manually. Check the location and choose **Preview world**. **Resume build** returns to work saved in the same browser.
 
 Open **ⓘ** beside the place name for **How building works**, feedback and private return settings. Eligible new geographic kits include a temporary write-only pass by default. Enlarging a selection keeps all units together in a single return. Keep the ZIP private. Progress reports never reserve land. The [return guide](docs/builder-concierge.md) explains what the pass can do and how to opt out.
 

@@ -186,7 +186,7 @@ def issue(s):
     s.click('#stepAI')
     destinations=s.at('.ai-tiles a').evaluate_all("aa=>aa.map(a=>[a.href,a.target,a.rel])")
     h.log('Public AI destinations',destinations)
-    request="I'll attach a Base Reality Builder Kit ZIP. Please unzip it and follow its instructions to build the area."
+    request="I'll attach a Base Reality Builder Kit ZIP. Please unzip it and follow its instructions to build the area. If enabled, send progress and return the finished file to my private preview. Reply with just the preview link on success."
     assert [a[0] for a in destinations]==['https://chatgpt.com/codex/cloud','https://claude.ai/code/new?q='+quote(request)]
     assert s.at('#copyStart').is_visible() and s.at('#copyStart').get_attribute('title')==request
     assert all(target=='_blank' and 'noreferrer' in rel for _,target,rel in destinations)

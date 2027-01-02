@@ -57,7 +57,7 @@ const fields=['id','build','attempt','resumed','kit','date','lastWorked','until'
   'edit','revision','revisionOf','room','evidence','trial','renewCity','progress','shared','sharedRev','playable',
   'combined','pending','canAddRoom','error','step','conflict','status',
   'ticket','street','publicLabel','footprints','engineIndex','estimated','district','zipConfirmed','aiOpen','returnStage','returnTime','returnEnd','returnMark','direct',
-  'navigation','fileStamp','reporting','report','manualOnly','returnFailed','returnProtocol','cleanupPending','startedAt','checkedAt','targetMinutes','cityLabel','route']
+  'navigation','fileStamp','reporting','signal','report','manualOnly','returnFailed','returnProtocol','cleanupPending','startedAt','checkedAt','targetMinutes','cityLabel','route']
 function describe(row){
   const meta={}
   for(const key of fields)if(row[key]!==undefined)meta[key]=row[key]
@@ -314,7 +314,7 @@ export async function removeVersion(meta){
 // non-extractable decryption key never leaves IndexedDB and Web Crypto.
 function grantMetadata(secret){
   return {returnStage:'ready',returnTime:secret.opened,returnEnd:secret.expires,returnMark:secret.mark,
-    returnProtocol:secret.version||1,reporting:secret.reporting!==false,report:null,startedAt:null,checkedAt:null}
+    returnProtocol:secret.version||1,reporting:secret.reporting!==false,signal:secret.signal===true,report:null,startedAt:null,checkedAt:null}
 }
 export async function receiver(row){
   if(!row?.kit||!validBuild(row.build)||row.id!==kitKey(row.build))return
@@ -352,8 +352,11 @@ export async function changeReturn(row,mode,change={}){
         r.cleanupPending=false
         r.returnStage=key.saved?'saved':change.expired?'expired':'revoked'
         r.report=null
+      }else if(mode==='hide'){
+        r.signal=false
       }else if(mode==='silence'){
         if(key.saved)reject()
+        r.signal=false
         r.reporting=false
         r.report=null
       }else if(mode==='observe'){
@@ -362,9 +365,11 @@ export async function changeReturn(row,mode,change={}){
         // Same stage can contain many estimates. A slower response or a
         // different tab must never roll progress back or unmute a reader.
         if(change.updated<r.returnTime)return false
-        if(r.returnStage===change.state&&r.returnTime===change.updated&&
+        const hidden=r.signal&&change.signal===0
+        if(!hidden&&r.returnStage===change.state&&r.returnTime===change.updated&&
           (!change.silenced||!r.reporting)&&(!change.report||!r.reporting||change.report.at<=r.report?.at))return false
         if(change.silenced)r.reporting=false
+        if(hidden||change.silenced||change.state==='received')r.signal=false
         r.report=r.reporting===false?null:change.report||null
         r.startedAt=change.started
         r.checkedAt=change.checking

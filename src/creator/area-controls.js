@@ -1,7 +1,8 @@
-// The same five controls serve pointer, touch and keyboard input. Their
+// The same controls serve pointer, touch and keyboard input. Their
 // positions are presentation only. Selection always uses surveyed metres.
 import {geographic} from './geo-ring.js'
 import {bounds2} from './contours.js'
+import {edgeDistance} from './contract.js'
 const clamp=(v,l,r)=>Math.max(l,Math.min(r,v))
 const angles={north:-90,east:0,south:90,west:180,all:0}
 const both='M3 9V3h6M3 3l6 6M15 3h6v6M21 3l-6 6M3 15v6h6M3 21l6-6M15 21h6v-6M21 21l-6-6'
@@ -104,7 +105,8 @@ export function cityArea(area,selection){
 export function streetBadge(roofs,v,area,x,y,half,here,top,player){
   const boxes=(roofs||[]).map(r=>bounds2(r[0].map(p=>v.project(p))))
   const dots=[player,here&&v.project(here)].filter(Boolean)
-  const left=area.left+half,low=Math.max(top,area.h-48)
+  const reserveBottom=Math.max(48,(area.creditHeight||0)+28)
+  const left=area.left+half,low=Math.max(top,area.h-reserveBottom)
   const gap=half>70?46:41
   let score=Infinity,best=[clamp(x,left,area.left+area.w-half),clamp(y,top,low)]
   const levels=[y,low,top,...dots.flatMap(([,py])=>[py-gap,py+gap]),
@@ -150,6 +152,57 @@ function geographicBadge(v,area,here,player,box,output){
   }
   return at
 }
+// Put each visible + inside the particular whole unit it adds. Sampling
+// the visible part also works on concave areas and after panning. A tap
+// on the ordinary map can still choose a new location.
+const octants=['east','southeast','south','southwest','west','northwest','north','northeast']
+function growthHandles(area,v,model,marks,buttons,drawn,pick,player,rail){
+  const plan=model.areaPlan,{left,w,h,short}=area
+  const right=left+w,[px,py]=v.project(plan.here)
+  const occupied=[rail,[px-18,py-40,px+18,py+6],short?[right-133,0,right,51]:[right-62,h-224,right,h]]
+  if(player)occupied.push([player[0]-23,player[1]-23,player[0]+23,player[1]+23])
+  const top=24
+  const bottom=h-Math.max(area.retry?68:50,31+(area.creditHeight||0))
+  for(const unit of plan.options){
+    const ring=unit.ring.map(ll=>v.project(ll))
+    if(ring.some(([x],i)=>i&&Math.abs(x-ring[i-1][0])>180/v.scale))continue
+    const [l,t,r,b]=bounds2(ring)
+    const x0=Math.max(left+24,l),x1=Math.min(right-24,r)
+    const y0=Math.max(top,t),y1=Math.min(bottom,b)
+    if(x0>x1||y0>y1||Math.max(r-l,b-t)<27)continue
+    let point,score=-Infinity
+    // A bounded search keeps pan/zoom independent of the number of pixels.
+    for(let iy=0;iy<=8;iy++)for(let ix=0;ix<=8;ix++){
+      const x=x0+(x1-x0)*ix/8,y=y0+(y1-y0)*iy/8
+      if(occupied.some(([a,d,e,f])=>x>a-24&&x<e+24&&y>d-24&&y<f+24))continue
+      const clear=edgeDistance(ring,x,y)
+      if(clear<5)continue
+      const value=Math.min(26,clear)-.025*Math.hypot(x-px,y-py)
+      if(value>score){score=value;point=[x,y]}
+    }
+    if(!point)continue
+    const [x,y]=point,id='grow-'+unit.id
+    occupied.push([x-22,y-22,x+22,y+22])
+    const side=octants[(Math.round(Math.atan2(y-py,x-px)*4/Math.PI)+8)%8]
+    const place=unit.ref.name||(unit.terrain==='sparse'?'area':unit.terrain)
+    const label='Expand '+side+' · '+place+' · '+Math.round(unit.area).toLocaleString('en-US')+' m²'
+    let button=buttons.get(id)
+    if(!button){
+      button=document.createElement('button')
+      button.type='button';button.className='grow-unit'
+      const plus=document.createElement('span')
+      plus.textContent='+'
+      button.append(plus)
+      button.onclick=e=>{if(!e.detail)pick(button.action)}
+      button.onpointerenter=button.onpointerleave=button.onfocus=button.onblur=()=>model.controller?.invalidate()
+      marks.append(button);buttons.set(id,button)
+    }
+    button.action={streetResize:1,base:model.chosen,unit:unit.id}
+    button.setAttribute('aria-label',label);button.title=label
+    button.style.left=x.toFixed(1)+'px';button.style.top=y.toFixed(1)+'px'
+    drawn.add(id)
+  }
+}
 export function cityHandle(area,v,model,marks,buttons,drawn,pick,player){
   const geo=model.areaPlan?.mode==='geographic'
   const street=geo||model.areaPlan?.mode==='street'?model.areaPlan:null
@@ -179,6 +232,10 @@ export function cityHandle(area,v,model,marks,buttons,drawn,pick,player){
   const [x,y]=geo?geographicBadge(v,area,street.here,player,[l,t,r,b],output):streetBadge(street&&model.chosen.footprints,v,area,cx,cy,90,street?.here,top,player)
   group.style.left=x+'px'
   group.style.top=y+'px'
+  if(geo&&model.survey&&!model.adjusting&&!model.edit&&street.options?.length){
+    const half=Math.max(84,(output.offsetWidth+88)/2)
+    growthHandles(area,v,model,marks,buttons,drawn,pick,player,[x-half,y-22,x+half,y+22])
+  }
   for(const [button,delta] of [[less,-1],[more,1]]){
     const remove=delta<0
     const name=geo?'area':street?'street area':p.plan.scale==='centre'?'city centre':'district'

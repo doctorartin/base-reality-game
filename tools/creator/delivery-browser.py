@@ -1,7 +1,7 @@
 """Private upload via the production UI and returned kit client, with real
 Web Crypto and isolated SQLite. Browser and sender transport both go straight
 to the local compiled Worker. No credentials in screenshots or log output."""
-import base64, contextlib, importlib, io, json, os, re, runpy, subprocess, sys, tempfile, time, urllib.error, zipfile
+import base64, contextlib, importlib, io, json, os, re, runpy, subprocess, sys, tempfile, time, urllib.error, urllib.request, zipfile
 from pathlib import Path
 from unittest.mock import patch
 import browser as h
@@ -12,7 +12,11 @@ host='https://base-reality-hud.claynoodle64.chatgpt.site'
 def request(r):
     assert r.full_url==host+'/api/creator/receive' and r.method=='POST'
     headers={k.lower():v for k,v in r.header_items()}
-    assert set(headers)=={'x-br-stage','x-br-scope','content-type','x-br-sender','x-br-signature'}
+    allowed={'x-br-stage','x-br-scope','content-type','x-br-sender','x-br-signature'}
+    if 'x-br-completion' in headers:
+        assert headers['x-br-stage']=='deliver' and headers['x-br-completion'].startswith('100.')
+        allowed.add('x-br-completion')
+    assert set(headers)==allowed
     assert not any('brw_' in v or 'brr_' in v for v in headers.values())
     assert b'brw_' not in r.data and b'brr_' not in r.data
     p=h.worker.proc
@@ -72,8 +76,8 @@ def receipts(path):
         if result is not ok:
             assert url not in message and 'accepted privately' not in message
             assert '[Import your checked file]('+manifest['delivery']['importUrl']+')' in message
-            assert '[Base Reality]('+host+'/)' in message and 'unrelated.invalid' not in message
-        else:assert '[Import your checked file]' not in message
+            assert '[Base Reality](' not in message and 'unrelated.invalid' not in message
+        else:assert message.strip()=='[Open your Base Reality preview]('+url+')'
     # The helper will not send untested changed bytes, expired keys or
     # a pass with a different geographical binding. Even a failed test
     # restores the same files for the real Worker call below.
@@ -92,6 +96,113 @@ def receipts(path):
             assert not calls
         finally:target.write_bytes(saved)
     h.log('PASS missing, stale, denied and mismatched receipts, one attempt, wrong bytes and expired key rejected offline')
+def signed_start(path,finish=False):
+    """The shipped Node entry point and its real Python signing helper.
+    Replace only the HTTPS transport with an isolated local request."""
+    import shutil
+    for name in ['START.md','PROGRESS.md','COMMUNICATION.md']:
+        text=(path/name).read_text()
+        assert '--report-start' in text and 'every** build percentage' in text
+        assert 'finish --return' in text and 'one clickable' in text
+    with tempfile.TemporaryDirectory() as td:
+        here=Path(td)
+        (here/'node').symlink_to(shutil.which('node'))
+        # Only this launcher is on PATH for python3. An unavailable
+        # launcher fails closed. Neither process has a real HTTP client.
+        tool=here/'python3'
+        tool.write_text('#!'+sys.executable+' -I\n'+r"""
+import io,json,runpy,sys,time,urllib.request
+from pathlib import Path
+from unittest.mock import patch
+tmp=Path(__file__).parent
+class Bridge:
+    def open(self,req,timeout):
+        assert req.method=='POST'
+        if sys.argv[-1]=='deliver':
+            assert req.data==Path('place.br.json').read_bytes()
+            assert req.get_header('X-br-completion').startswith('100.')
+        else:assert json.loads(req.data)=={'stage':'started'}
+        if (tmp/'bad-receipt').exists():
+            response=io.BytesIO(b'{"ok":true,"previewUrl":"https://invalid.example/do-not-forward"}')
+            response.status=200
+            return response
+        obj=dict(headers=dict(req.header_items()),url=req.full_url,data=req.data.decode())
+        (tmp/'new').write_text(json.dumps(obj))
+        (tmp/'new').replace(tmp/'pending')
+        end=time.monotonic()+timeout
+        while time.monotonic()<end:
+            if (tmp/'done').exists():
+                response=io.BytesIO((tmp/'done').read_bytes())
+                response.status=200
+                return response
+            time.sleep(.02)
+        raise TimeoutError()
+sys.argv=sys.argv[1:]
+assert sys.argv in (['deliver.py','started'],['deliver.py','deliver'])
+with patch('urllib.request.build_opener',return_value=Bridge()):
+    runpy.run_path('deliver.py',run_name='__main__')
+""")
+        tool.chmod(0o700)
+        env=dict(PATH=td)
+        def start(args):
+            return subprocess.Popen(['node','start.mjs',*args],env=env,cwd=path,
+                stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        with start([]) as check:
+            out,_=check.communicate(timeout=10)
+            assert check.returncode==0 and b'Offline check only' in out and not (here/'pending').exists()
+        if finish:
+            # Deliberate offline checks and invalid work must never transfer.
+            with start(['finish']) as check:
+                out,_=check.communicate(timeout=30)
+                assert check.returncode==0 and b'Offline validation only' in out
+                assert not (here/'pending').exists() and b'#br-preview-' not in out
+            # A successful HTTP status cannot substitute for a validated
+            # receipt. The output retains the verified file and import link.
+            (here/'bad-receipt').touch()
+            try:
+                saved=(path/'place.br.json').read_bytes()
+                with start(['finish','--return']) as bad:
+                    out,err=bad.communicate(timeout=30)
+                    assert bad.returncode==2 and not err
+                    assert b'Private return unconfirmed' in out and b'#br-import-' in out
+                    assert not any(t in out for t in (b'#br-preview-',b'invalid.example',b'brw_',b'brr_'))
+                    assert saved==(path/'place.br.json').read_bytes() and not (here/'pending').exists()
+                    h.log('PASS unverified receipt preserves checked bytes and exact manual import only')
+            finally:(here/'bad-receipt').unlink()
+            previous=(path/'work.json').read_bytes()
+            try:
+                (path/'work.json').write_text('{}')
+                with start(['finish','--return']) as broken:
+                    out,_=broken.communicate(timeout=30)
+                    assert broken.returncode and b'#br-preview-' not in out and not (here/'pending').exists()
+            finally:(path/'work.json').write_bytes(previous)
+        with start(['finish','--return'] if finish else ['--report-start']) as proc:
+            until=time.monotonic()+20
+            while time.monotonic()<until and proc.poll() is None and not (here/'pending').exists():
+                time.sleep(.02)
+            assert (here/'pending').exists(),'explicit sender did not attempt its signed request'
+            obj=json.loads((here/'pending').read_text())
+            req=urllib.request.Request(obj['url'],data=obj['data'].encode(),headers=obj['headers'],method='POST')
+            with request(req) as reply:
+                assert reply.status==200
+                (here/'reply').write_bytes(reply.read())
+                (here/'reply').replace(here/'done')
+            out,_=proc.communicate(timeout=15)
+            assert proc.returncode==0 and b'brw_' not in out and b'brr_' not in out
+            if finish:
+                m=json.loads((path/'manifest.json').read_bytes())
+                raw=(path/m['output']).read_bytes()
+                answer=json.loads((here/'done').read_bytes())
+                import hashlib
+                assert answer['checksum']==hashlib.sha256(raw).hexdigest()
+                assert answer['previewUrl'].startswith(host+'/?create=area#br-preview-'+m['delivery']['navigation']+'/')
+                assert out.decode().strip()=='[Open your Base Reality preview]('+answer['previewUrl']+')'
+                h.log('PASS 100% plus delivery in one request, exact bytes, only the matching link on success')
+                return answer['previewUrl']
+            assert b'Report acknowledged. started' in out
+    h.log('PASS offline inspection, explicit signed start from unmodified kit and local Worker receipt')
+
+
 def inspect(s):
     if not s.at('#builderInfo').is_visible():s.click('#howToBuild')
     assert s.at('#builderInfoTitle').inner_text()=='How building works'
@@ -210,7 +321,11 @@ def run(s,path):
     receive(s,'.ai-progress progress')
     s.p.wait_for_function("() => document.querySelector('.ai-progress progress')?.value===100",timeout=43000)
     assert not s.at('#confirmPreview').count()
-    assert 'Waiting for the checked file.' in s.at('.ai-progress').inner_text()
+    assert s.at('.ai-progress h3').inner_text()=='Waiting for your file'
+    assert 'Ask your AI to send the checked .br.json.' in s.at('.ai-progress').inner_text()
+    assert not s.at('.estimate-line progress+b,.build-steps .building').count()
+    assert s.at('#uploadFinished').is_visible()
+    s.shot('report-without-file',False)
     h.log('PASS signed estimate and ETA, cancel revoke, revoke, renew, byte-identical ZIP and no preview from a 100% report')
     # Close the entire tab. In a regular browser the original key is
     # non-extractable and remains local in the IndexedDB object store.

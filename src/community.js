@@ -77,6 +77,13 @@ export async function api(url,body,editingKey,returnKey){
   // public catalog. This flag grants no access and never carries an ID.
   if(driveOnly&&query.get('drive')==='existing'&&url.startsWith('creator/'))
     init.headers['X-BR-Readback']='1'
+  if(url==='creator/activity'&&!body){
+    // Public, coarse map decoration. Send no reference, visitor or draft.
+    init.headers={}
+    init.credentials='omit'
+    init.referrerPolicy='no-referrer'
+    init.redirect='error'
+  }
   if(url==='creator/delivery'||returnKey!==undefined){
     if(location.protocol!=='https:'||url!=='creator/delivery'||!body||editingKey||
        typeof returnKey!=='string'||!/^brr_[a-f0-9]{64}$/.test(returnKey))throw Error('Use the saved kit in the original browser.')

@@ -1,4 +1,5 @@
 import {watchReturns} from './inbox-watch.js'
+import {inProgress,recentBuild,cellPoint,recentWindow} from './build-activity.js'
 import {preferences,onPreferenceChange,explain,starter,assistantURL} from './builder-info.js'
 import {makeNavigation,fileStamp,fingerprint,buildUrl,readBuildUrl,acceptsBuild} from './delivery-protocol.js'
 import {offerReturn,makePass,waiting,endReturn,storeReturn,destroy} from './delivery.js'
@@ -1189,6 +1190,7 @@ async function readLocal(n,redraw){
     updateBuildButton()
     if(model.controller&&el('creatorMap').open){
       model.controller.invalidate()
+      if(model.stage==='browse')ageActivity()
       if(redraw&&model.stage==='browse'&&model.building&&!el('buildPanel').open)render()
     }
   }catch{
@@ -1282,15 +1284,18 @@ function information(target){
   const context=!active&&site?.units?[geographicLabel(site),chosen?.connected?'Shares a playable boundary. Check terrain and crossings.':'Can be built independently.',
     model.audit&&workPlan(site,model.audit).comparison,chosen?.stop].filter(Boolean).join(' · '):''
   recordCheck(target?'kit.help':'kit.info',model.work)
-  const old=selectionId,oldStage=row?.returnStage,oldReports=row?.reporting
-  explain({row,eligible,target,context,again,zip:model.temporaryZip,
+  const old=selectionId,oldStage=row?.returnStage,oldReports=row?.reporting,oldSignal=row?.signal
+  explain({row,eligible,publicMap:publicMap(),target,context,again,zip:model.temporaryZip,
     site:()=>siteFor(model.atlas,row.selection),report:step=>reportPass(row,step),save:download,
     transfer:(r,host)=>openElsewhere(r,browserRoute(navigator.userAgent,document.referrer),host),
     onReturn(){
       if(selectionId!==old||!el('creatorMap').open)return
       if(eligible)showPrivacy()
-      const change=row&&(oldStage!==row.returnStage||oldReports!==row.reporting)
-      if(change)changes?.postMessage('refresh')
+      const change=row&&(oldStage!==row.returnStage||oldReports!==row.reporting||oldSignal!==row.signal)
+      if(change){
+        clearSignals()
+        changes?.postMessage('refresh')
+      }
       if(active?.kit&&!active.volatile){
         // While the guide had focus the watcher could update the local
         // record, but must never take the player out of that page. Read it
@@ -1303,11 +1308,14 @@ function information(target){
       }else if(change)refreshLocal()
     }})
 }
+const publicMap=()=>!ownerPreview&&!excludedBrowser()&&model.publicActivity
+const shareSignal=()=>publicMap()&&preferences().automatic&&preferences().reporting&&preferences().signal
 function showPrivacy(){
   const privacy=el('kitPrivacy')
   const available=offerReturn(model,model.site)&&preferences().automatic
   privacy.textContent=!available?'Keep the ZIP private. Upload the finished file here.':
     ownerPreview?'Keep the ZIP private. AI return requires test site access.':
+    shareSignal()?'Keep the ZIP private. AI can return here. Others see a nearby hammer during builds.':
       'Keep the ZIP private. AI can return your file here.'
   privacy.hidden=false
 }
@@ -1325,13 +1333,14 @@ function buildHome(){
   const newest=model.local?.newest
   if(model.pickingBlock){
     heading('Choose an area')
-    note('Tap any unbuilt spot. Use + and − to adjust the area.')
+    note('Tap an unbuilt spot. Use a nearby + to grow that way.')
   }else if(newest){
     moreDrafts()
     heading('Choose an area')
     const ready=newest.playable||newest.verifiedLegacy
     const state=newest.offline?'Reconnect to check':newest.stale?'Needs update':newest.returnStage?labelFor(newest):newest.kit?newest.legacy?'Saved area':newest.zipConfirmed?'ZIP confirmed':'ZIP prepared':ready?'Private preview':newest.step==='site.overlap'?'Already built':newest.error?'Needs repair':newest.pending?'Ready to retry':'Ready to preview'
-    node(content(),'p',previewName(newest)+' · '+state,'resume-name')
+    const summary=node(content(),'p',previewName(newest)+' · '+state,'resume-name')
+    if(!newest.offline)ageLabel(summary,newest,()=>previewName(newest)+' · '+labelFor(newest))
     const next=newest.offline?'Recover file':newest.stale?'Recover original':newest.kit?newest.legacy?'View saved area':'Resume build':newest.error?'Review repair':newest.pending?'Retry check':'Review package'
     const primary=action(ready?'Open saved area':next,()=>resumeBuild(newest),'continueBuild')
     if(ready)icon(primary,'M6 4v16l13-8Z')
@@ -1486,6 +1495,7 @@ function draftList(){
       name.textContent=title+(names.get(title)>1&&d.area?' · '+cityArea(d.area,d.selection):'')
       sub.textContent=versions.length>1?'':draftStatus(d)+(d.date?' · '+draftDay.format(d.date):'')
       sub.hidden=versions.length>1
+      if(!sub.hidden)ageLabel(sub,d,()=>draftStatus(d)+(d.date?' · '+draftDay.format(d.date):''))
       remove.hidden=!!d.shared
       remove.setAttribute('aria-label','Delete '+title+' · '+versionLabel(d))
     }
@@ -1493,7 +1503,12 @@ function draftList(){
     if(versions.length>1){
       const select=node(row,'select')
       select.setAttribute('aria-label','Version of '+name.textContent)
-      versions.forEach((v,i)=>node(select,'option',(i+1)+' of '+versions.length+' · '+versionLabel(v)).value=String(i))
+      versions.forEach((v,i)=>{
+        const text=()=>(i+1)+' of '+versions.length+' · '+versionLabel(v)
+        const option=node(select,'option',text())
+        option.value=String(i)
+        ageLabel(option,v,text)
+      })
       select.onchange=()=>choose(versions[select.selectedIndex])
     }
   }
@@ -1658,7 +1673,7 @@ function updateState(){
   const backLabel=model.direct||['browse','restoring'].includes(model.stage)?'Back to game':'Back'
   el('creatorBack').setAttribute('aria-label',backLabel)
   el('creatorBack').title=backLabel
-  model.controller?.invalidate()
+  model.controller?.sheetChanged()
 }
 const cityDirectory=()=>Promise.all([cityIndex(),call('cities')])
 async function loadCities(data=cityDirectory(),token=openToken){
@@ -2238,14 +2253,20 @@ function chooseSpawn(){
   note('Or tap a playable spot on the map.')
 }
 function render(){
+  activityLabels.clear()
   stopSheet?.();stopSheet=null
   content().replaceChildren()
   el('mapSheet').scrollTop=0
   updateState()
   const {stage,site,published,house}=model
+  syncActivity()
   if(stage==='restoring')return heading('Opening saved area…')
   if(stage==='browse')return model.building?buildHome():model.spawn?chooseSpawn():undefined
-  if(stage==='drafts')return draftList()
+  if(stage==='drafts'){
+    draftList()
+    ageActivity()
+    return
+  }
   if(stage==='confirm'||stage==='return')return confirmation(model.resumeRow,stage==='return')
   if(stage==='city')return citySheet()
   if(stage==='play'&&model.opportunity){
@@ -2426,7 +2447,6 @@ function openElsewhere(row,route,links){
     say('The browser link is unavailable. Try downloading here or open this tab from your browser menu.')
   })
 }
-const inProgress=row=>!!row&&!row.shared&&row.reporting!==false&&['started','checking'].includes(row.returnStage)
 const workingOn=row=>inProgress(row)||row?.returnStage==='received'
 // A collected kit can outlive a deleted preview. Only a separate, valid
 // package row can invite the player to preview or publish.
@@ -2434,7 +2454,7 @@ const stageName={started:'Waiting for file',checking:'Waiting for file',received
   expired:'Upload manually',revoked:'Upload manually',ready:'Kit prepared'}
 const passTime=t=>new Intl.DateTimeFormat(undefined,{timeStyle:'short'}).format(t)
 const labelFor=row=>inProgress(row)?
-  (serverTime()-row.returnTime>=600000?'Last report':'Building')+(row.report?' · '+row.report.percent+'%':'')+
+  (!recentBuild(row,serverTime())?'Last report':row.report?.percent===100?'Waiting for file':'Building')+(row.report?' · '+row.report.percent+'%':'')+
     ' · '+passTime(row.returnTime):row.returnStage==='ready'&&row.zipConfirmed?'Waiting for AI':stageName[row.returnStage]
 function reportPass(row,step,from,to){
   if(!builderChecks.recorded(row))return
@@ -2529,13 +2549,13 @@ async function showCollected(error,localOnly=false){
     return
   }
   const last=[focused.zipConfirmed,focused.aiOpen,focused.returnMark,focused.returnTime,focused.returnStage,
-    focused.reporting,focused.deliveryProblem,focused.report?.at].join('/')
+    focused.reporting,focused.signal,focused.deliveryProblem,focused.report?.at].join('/')
   Object.assign(focused,receipt)
   if(!localOnly)focused.deliveryProblem=error?.areaChanged?'This area has an active reservation. Keep your file. Try again when it expires.':
     error?'Return not confirmed. We’ll retry when connected, or you can upload the file.':
     ''
   if(last===[focused.zipConfirmed,focused.aiOpen,focused.returnMark,focused.returnTime,focused.returnStage,
-    focused.reporting,focused.deliveryProblem,focused.report?.at].join('/')){
+    focused.reporting,focused.signal,focused.deliveryProblem,focused.report?.at].join('/')){
     const active=content().querySelector('.ai-progress')
     if(active)updateTime(active,focused)
     return
@@ -2554,13 +2574,22 @@ const scheduleReturns=watchReturns({focused:focusedKit,report:reportPass,collect
       return
     }
     const current=focusedKit()
-    if(row&&!error)changes?.postMessage('refresh')
+    if(row&&!error){
+      if(!recentBuild(row,serverTime()))clearSignals()
+      changes?.postMessage('refresh')
+    }
     await refreshLocal(true)
     if(current&&current===focusedKit()&&(!row||row.id===current))await showCollected(error)
     else if(model.stage==='drafts'&&idleSheet()&&el('creatorMap').open)await showDrafts()
   }})
 function updateTime(panel,row){
-  const at=row.returnTime,age=Math.max(0,serverTime()-at),old=age>=600000
+  const at=row.returnTime,age=Math.max(0,serverTime()-at),old=!recentBuild(row,serverTime())
+  const step=content().querySelector('.build-steps li:nth-child(2).current')
+  const active=!old&&row.report?.percent!==100
+  if(step&&step.classList.contains('building')!==active){
+    step.classList.toggle('building',active)
+    model.controller?.invalidate()
+  }
   const stamp=age<60000?'just now':age<3600000?Math.floor(age/60000)+' min ago':'at '+passTime(at)
   const time=panel.querySelector('.report-time')
   if(time)time.textContent=(row.report?'AI estimate':'AI report')+' · '+(old?'Last update ':'Updated ')+stamp
@@ -2579,14 +2608,15 @@ function progressView(row){
   progress.setAttribute('role','status')
   const estimate=row.report
   const working=row.returnStage!=='received'
-  node(progress,'h3',working?'Building your area':row.deliveryProblem?'Collecting your build':'Checking the returned file…')
+  const awaitingFile=working&&estimate?.percent===100
+  node(progress,'h3',awaitingFile?'Waiting for your file':working?'Building your area':row.deliveryProblem?'Collecting your build':'Checking the returned file…')
   if(estimate&&working){
     const line=node(progress,'div','','estimate-line')
     node(line,'b',estimate.percent+'%')
     const bar=node(line,'progress')
     bar.setAttribute('aria-label','AI estimate')
     bar.max=100;bar.value=estimate.percent
-    if(estimate.minutes!==null){
+    if(!awaitingFile&&estimate.minutes!==null){
       const minutes=estimate.minutes,rest=minutes%60
       const time=minutes>=60?Math.floor(minutes/60)+' h'+(rest?' '+rest+' min':''):minutes+' min'
       node(line,'b',minutes?'~'+time+' left':'<1 min left')
@@ -2594,7 +2624,7 @@ function progressView(row){
   }
   if(working){
     node(progress,'p','','journey-copy report-time')
-    node(progress,'p',estimate?.percent===100?'Waiting for the checked file.':'You can keep playing while it builds.','journey-copy report-detail'+(estimate?.percent===100?'':' play-hint'))
+    node(progress,'p',awaitingFile?'Ask your AI to send the checked .br.json.':!estimate?'AI connected. Waiting for its first estimate.':'You can keep playing while it builds.','journey-copy report-detail'+(estimate&&estimate.percent!==100?' play-hint':''))
     updateTime(progress,row)
   }
   if(row.deliveryProblem)node(progress,'p',row.deliveryProblem,'journey-copy report-detail')
@@ -2657,8 +2687,8 @@ function importSheet(){
   builderHeading('Open your build')
   const route=model.returnRoute
   const here=route&&model.local?.rows.some(d=>d.navigation===route.navigation)
-  note(here?'This link needs the exact .br.json backup your AI returned. Your other drafts will stay as they are.':
-    route?'This browser can’t access that private return. Open the link in the browser that issued the kit, or upload the matching .br.json here.':'This build link is incomplete. Ask your AI for its original link or upload the finished .br.json.')
+  note(here?'Ask your AI for the matching .br.json and upload it here. Your other drafts will stay as they are.':
+    route?'This browser can’t access that private return. Open the link in the browser that issued the kit, or ask your AI for the matching .br.json and upload it here.':'This build link is incomplete. Ask your AI for its original link or upload the finished .br.json.')
   icon(action('Upload .br.json',()=>fileChooser(route?{route}:undefined),'uploadFinished'),uploadPath)
   if(route)link(content(),here?'Copy build link':'Copy link for the original browser',async()=>{
     const url=buildUrl(location.origin,route.navigation,route.stamp)
@@ -2684,21 +2714,85 @@ function liveHolds(){
   return (model.reservations||[]).filter(r=>r.expires>serverTime())
 }
 const serverTime=()=>Date.now()+(model.serverDelta||0)
+// No polling from play, hidden tabs, private previews or an active form.
+// Only the open, browsable map needs coarse public activity, once a minute.
+let activityTimer,activityRequest,ageTimer,nextActivity=0,signalRevision=0
+const activityLabels=new Map()
+function ageLabel(el,row,text){
+  if(recentBuild(row,serverTime()))activityLabels.set(el,{row,text})
+}
+function clearSignals(){
+  signalRevision++
+  model.signals=[]
+  model.controller?.invalidate()
+}
+// Age out local markers even if the network has gone away. This clock
+// only removes stale status. It never advances a report or an estimate.
+function ageActivity(){
+  clearTimeout(ageTimer)
+  if(document.hidden||!el('creatorMap').open)return
+  const now=serverTime(),focused=focusedKit()&&model.resumeRow
+  const rows=focused?[focused]:model.stage==='browse'?model.local?.pins||[]:[]
+  let next=Infinity
+  for(const row of rows)if(recentBuild(row,now))next=Math.min(next,row.returnEnd,row.returnTime+recentWindow)
+  for(const [label,{row,text}] of activityLabels){
+    if(!label.isConnected||!recentBuild(row,now)){
+      if(label.isConnected)label.textContent=text()
+      activityLabels.delete(label)
+    }else next=Math.min(next,row.returnEnd,row.returnTime+recentWindow)
+  }
+  if(focused&&inProgress(focused)){
+    const active=content().querySelector('.ai-progress')
+    if(active)updateTime(active,focused)
+    if(next!==Infinity)next=Math.min(next,now+60000-(now-focused.returnTime)%60000)
+  }
+  if(next!==Infinity)ageTimer=setTimeout(()=>{
+    model.controller?.invalidate()
+    ageActivity()
+  },Math.max(100,next-now+10))
+}
+const browsingMap=()=>!document.hidden&&el('creatorMap').open&&model.publicActivity&&
+  !model.spawn&&model.ready&&model.stage==='browse'
+function syncActivity(){
+  clearTimeout(activityTimer)
+  ageActivity()
+  if(!browsingMap()||activityRequest)return
+  const delay=nextActivity-Date.now()
+  if(delay>0&&delay<=60000){
+    activityTimer=setTimeout(syncActivity,delay)
+    return
+  }
+  nextActivity=Date.now()+60000
+  const revision=signalRevision
+  activityRequest=api('creator/activity').then(({cells})=>{
+    if(revision===signalRevision)model.signals=Array.isArray(cells)&&cells.length<=24?cells.filter(cellPoint):[]
+  }).catch(()=>{model.signals=[]}).finally(()=>{
+    activityRequest=null
+    if(browsingMap()){
+      model.controller?.invalidate()
+      syncActivity()
+    }
+  })
+}
 function takeCatalog(data){
   model.live=data.places
   model.notices=data.notices
   model.privateReturn=data.privateReturn==='on'||data.privateReturn==='test'&&
     (guestPreview()||new URLSearchParams(location.search).get('returnTest')==='1')
   model.reservations=data.reservations||[]
+  model.publicActivity=!ownerPreview&&data.activity===true
+  if(!model.publicActivity)clearSignals()
   model.serverDelta=Number.isFinite(data.now)?data.now-Date.now():0
 }
 function heldFor(site){
   return liveHolds().find(r=>r.own&&r.selection?.block===site.selection.block)
 }
-function localPlan(guides,ll,places,id,index=0){
+function localPlan(guides,ll,places,id,path=[]){
   return planWithSurveys(guides,key=>call('survey',{key}),table=>{
     const view=geographicPlan(model.atlas,table,places,ll)
-    for(let i=1;view&&i<=index;i++)if(!view.show(i))break
+    // A larger survey must replay the user's actual route through the
+    // partition. Replaying only the step count would choose other streets.
+    for(const unit of path)if(!view||!view.show(view.index+1,unit))return
     return view
   },()=>here(id))
 }
@@ -2764,21 +2858,25 @@ async function chooseGeography(ll,name,direct=false){
   plan.label=stamp(name||plan.name||nearestName(plan.choices[0].site))
   return showGeography(0)
 }
-async function showGeography(index){
+async function showGeography(index,unit){
   if(model.stage!=='build')return
   let plan=model.areaPlan
-  const id=++selectionId,previous=plan.index
-  let chosen=plan.show(index)
+  const previous=plan.index,original=plan.choices.slice()
+  let chosen=plan.show(index,unit)
+  if(!chosen)return
+  const id=++selectionId
   if(plan.missing?.()){
     // The next growth step reached a new survey patch. Reconstitute the
     // frontier without moving the original pin or any existing selection.
+    const path=chosen.site.units.ids.slice(1),expected=plan.choices.slice(0,index+1)
+    plan.choices.splice(0,plan.choices.length,...original)
     plan.index=previous
     model.adjusting=true
     render()
     try{
-      const latest=await localPlan(await loadGuides(),plan.here,[...model.live,...liveHolds()],id,index)
+      const latest=await localPlan(await loadGuides(),plan.here,[...model.live,...liveHolds()],id,path)
       if(!here(id))return
-      if(!latest?.choices[index]||latest.choices.slice(0,index+1).some((c,i)=>plan.choices[i]?.key!==c.key))throw Error()
+      if(!latest||expected.some((c,i)=>latest.choices[i]?.key!==c.key))throw Error()
       latest.label=plan.label
       latest.requested=plan.requested
       model.areaPlan=plan=latest
@@ -2831,13 +2929,14 @@ function geographicLabel(site){
   const {ids,terrain}=site.units
   return ids.length>1?ids.length+' connected units':unitLabel[terrain]||'Geographic area'
 }
-async function resizeStreet(delta){
+async function resizeStreet(delta,unit,base){
   const plan=model.areaPlan
   if(model.stage!=='build'||!['street','geographic'].includes(plan?.mode)||!model.survey||model.adjusting||!plan.choices[plan.index+delta])return
+  if(unit!==undefined&&(plan.mode!=='geographic'||delta!==1||model.chosen!==base||!plan.options.some(u=>u.id===unit)))return
   recordCheck('area.resized',model.work)
   track('resize',{scale:'block',change:delta})
   model.linkedKit=false
-  if(plan.mode==='geographic')return showGeography(plan.index+delta)
+  if(plan.mode==='geographic')return showGeography(plan.index+delta,unit)
   await showStreet(plan.index+delta)
 }
 async function showStreet(index){
@@ -3123,7 +3222,7 @@ async function selectionAt(input){
   if(model.spawn&&(input.localDraft||input.row||input.door||input.globalCity&&!input.globalCity.founder&&!input.globalCity.built?.length))return
   if(input.localDraft)return resumeBuild(input.localDraft)
   if(input.globalCity)return selectCity(input.globalCity)
-  if(input.streetResize)return resizeStreet(input.streetResize)
+  if(input.streetResize)return resizeStreet(input.streetResize,input.unit,input.base)
   if(input.resize)return resizeCity(input.resize)
   if(model.cityStep==='loading')return
   if(model.cityStep==='custom'&&input.ll)return propose({scale:'district',point:input.ll})
@@ -3231,9 +3330,9 @@ async function downloadSelection(button){
     if(optIn&&preferences().automatic){
       progress('Securing private return…')
       try{
-        delivery=await makePass({selection,pin:site.pin,site,basis:core.basis,navigation,reporting:preferences().reporting})
+        delivery=await makePass({selection,pin:site.pin,site,basis:core.basis,navigation,reporting:preferences().reporting,signal:shareSignal()})
         delivery.manual=()=>makeKit(options)
-        if(!preferences().automatic||delivery.pass.reporting&&!preferences().reporting){
+        if(!preferences().automatic||delivery.pass.reporting&&!preferences().reporting||delivery.secret.signal&&!shareSignal()){
           await destroy(delivery.secret).catch(()=>{})
           delivery=null
         }
@@ -3348,10 +3447,14 @@ export function bindStudio(cancel,gameplay,plan,gameMarker,publicationView){
   try{
     changes=new BroadcastChannel('br.local.drafts.1')
     changes.unref?.()
-    changes.onmessage=updateFromTab
+    changes.onmessage=event=>{
+      if(event.data==='refresh')clearSignals()
+      updateFromTab()
+    }
   }catch{}
   const wake=event=>{
     if(!document.hidden)updateFromTab()
+    syncActivity()
     scheduleReturns(100,event.type==='online')
   }
   window.addEventListener('pageshow',wake)
@@ -3391,6 +3494,8 @@ export function bindStudio(cancel,gameplay,plan,gameMarker,publicationView){
     el('buildMode').setAttribute('aria-expanded','false')
     track('map_exit')
     const done=model.returnView;model.returnView=null
+    activityLabels.clear()
+    syncActivity()
     model.controller?.unmount()
     unloadStreets();unloadGuides()
     model.spawn=false

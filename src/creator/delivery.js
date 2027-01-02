@@ -12,7 +12,7 @@ export function offerReturn(model,site){
 const manage=(secret,action,payload)=>api('creator/delivery',{action,...payload},null,secret.reader)
 export const destroy=secret=>manage(secret,'revoke')
 
-export async function makePass({selection,pin,site,basis,navigation,reporting=true}){
+export async function makePass({selection,pin,site,basis,navigation,reporting=true,signal=false}){
   if(!hosts.includes(location.origin)||!returnArea(site))throw Error('Use manual upload.')
   const {key,publicKey}=await receiverKeys()
   const {token,writer}=await senderKeys()
@@ -20,12 +20,14 @@ export async function makePass({selection,pin,site,basis,navigation,reporting=tr
   const version=navigation?2:1,origin=location.origin
   const secret={key,reader:capability('brr'),scope:await returnBinding(site,basis,{...policy,origin}),mark:newBuildId(),
     version,reporting}
-  const data={selection,pin,basis,publicKey,writer,...policy}
+  const show=signal&&!!navigation&&reporting
+  const data={selection,pin,basis,publicKey,writer,...policy,...(show?{signal:true}:{})}
   try{
-    const {scope,expires,now}=await manage(secret,'open',data)
+    const {scope,expires,now,signal:visible}=await manage(secret,'open',data)
     if(scope!==secret.scope||!Number.isSafeInteger(expires)||!Number.isSafeInteger(now)||expires<=now)throw Error()
     secret.opened=now
     secret.expires=expires
+    secret.signal=show&&visible===true
     return {pass:{origin,token,scope,expires,...(navigation?{...policy,version}:{})},secret}
   }catch(e){
     await destroy(secret).catch(()=>{})
@@ -42,6 +44,12 @@ export async function silence(row){
   if(!secret||row.returnMark!==secret.mark||!(await manage(secret,'silence'))?.ok)
     throw Error('Could not confirm the change. Reopen this kit and try again.')
   await changed(row,'silence')
+}
+export async function hideSignal(row){
+  const secret=await receiver(row)
+  if(!secret||row.returnMark!==secret.mark||!(await manage(secret,'hide'))?.ok)
+    throw Error('Could not hide this marker. Reopen your kit and try again.')
+  await changed(row,'hide')
 }
 export async function endReturn(row){
   const secret=await receiver(row)

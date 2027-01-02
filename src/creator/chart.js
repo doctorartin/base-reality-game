@@ -3,6 +3,7 @@ import {paintCoverage,previewOutline} from './coverage-map.js'
 import {mapNames} from './geo-labels.js'
 import {paintContext} from './geo-context.js'
 import {previewName} from './build-path.js'
+import {activityCell,cellPoint,recentBuild} from './build-activity.js'
 import {density} from './city-index.js'
 import {showBearing,locationPin} from './player-marker.js'
 import {playSymbols} from '../play/symbols.js'
@@ -416,7 +417,10 @@ export function chart(canvas,model,pick){
       // the pin head. On short screens use the width beside the control.
       const k=Math.max(.56,111320*Math.cos(p[1]*Math.PI/180))
       const short=h<208
-      const width=w-(short?0:64),bottom=h-34
+      // Keep a band beyond the yellow edge for map additions. Leave
+      // the full attribution visible even when it wraps on a narrow phone.
+      const grows=(model.areaPlan.options?.length||0)>0
+      const width=w-(short?0:64),bottom=h-(grows&&h>=190?65:34)
       const top=short?49:55,space=Math.max(56,bottom-top)
       const roomy=short&&w>=354
       const m=Math.max((wide+10)/Math.max(88,width-32),
@@ -449,8 +453,26 @@ export function chart(canvas,model,pick){
     invalidate()
   }
   function invalidate(){if(!frame)frame=requestAnimationFrame(()=>paint())}
+  // The sheet can change while requestAnimationFrame is paused in a
+  // background tab. Retire the old status and input targets immediately,
+  // including the accessible label. Reposition on the next map paint.
+  function sheetChanged(){
+    const label=buttons.get('saved-area')
+    if(label&&label.dataset.stage!==model.stage){
+      label.classList.remove('working')
+      label.setAttribute('aria-label',label.textContent)
+      label.dataset.stage=model.stage
+    }
+    if(model.stage!=='build'&&model.stage!=='city'){
+      for(const [key,button] of buttons)if(key==='city-size'||button.classList.contains('grow-unit')){
+        button.remove();buttons.delete(key)
+      }
+    }
+    invalidate()
+  }
   function setMarkers(area){
     const {w,h}=v,drawn=new Set(),occupied=[],localCities=new Set()
+    const now=Date.now()+(model.serverDelta||0)
     const marker=model.gameMarker?.(),position=marker&&v.project(marker.ll)
     showBearing(get('atlasPlayer'),position,marker?.heading)
     if(position&&v.metres<4)occupied.push([...position,12,false])
@@ -467,7 +489,8 @@ export function chart(canvas,model,pick){
     const put=(id,kind,ll,label,action,text='',force=false)=>{
       const [x,y]=v.project(ll)
       if(!force&&!inside(x,y,w,area.h,-9))return false
-      const wide=kind==='label'?labelWidth(text,!!action.globalCity):21
+      const working=recentBuild(action.localDraft,now)
+      const wide=kind==='label'?labelWidth(text,!!action.globalCity)+(working?10:0):21
       const labelMark=kind==='label'
       const shift=labelMark?Math.max(wide+5,Math.min(w-wide-5,x))-x:0
       // Landmarks can share a corner with a real street end. Place the
@@ -502,7 +525,10 @@ export function chart(canvas,model,pick){
       if(kind==='label'&&button.firstChild.textContent!==text)button.firstChild.textContent=text
       if(action.globalCity)button.dataset.status=action.globalCity.status
       if(action.place&&!action.place.sample&&!action.place.protectedOnly)button.dataset.status='Published'
-      if(action.localDraft)button.dataset.status=action.localDraft.kit?'Started':'Private'
+      if(action.localDraft){
+        button.dataset.status=action.localDraft.kit?'Started':'Private'
+        button.classList.toggle('working',working)
+      }
       if(kind==='door'){
         if(id==='door')button.setAttribute('aria-current','location')
         button.lastChild.hidden=!text
@@ -539,8 +565,34 @@ export function chart(canvas,model,pick){
           if(id&&localCities.has(id)&&v.metres>55)continue
           if(v.metres>=3000&&(!id||!model.cityLabels?.some(c=>c.id===id&&density(c,v.metres))))continue
           const text=previewName(row)
-          if(put('private-'+row.id,'label',row.pin,text+(row.kit?' · Saved kit':' · Private preview'),
-            {localDraft:row},text+(row.kit?' · Kit':' · Preview'))&&id)localCities.add(id)
+          const active=recentBuild(row,now)
+          if(put('private-'+row.id,'label',row.pin,text+(active?' · Building':row.kit?' · Saved kit':' · Private preview'),
+            {localDraft:row},text+(active?' · Building':row.kit?' · Kit':' · Preview'))&&id)localCities.add(id)
+        }
+      }
+      if(model.stage==='browse'&&!model.spawn&&model.signals?.length&&v.metres<=90){
+        // Anonymous hints have no hit target. Tapping the map always selects
+        // the actual place. Never replace the player's own exact marker.
+        const ours=new Set((model.local?.pins||[]).filter(r=>r.signal&&r.kit).map(r=>String(activityCell(r.pin))))
+        for(const cell of model.signals){
+          if(ours.has(String(cell)))continue
+          const [x,y]=v.project(cellPoint(cell))
+          if(!inside(x,y,w,area.h,-23)||x<area.left+22||y>area.h-44||
+             x>w-84&&y>area.h-230||area.short&&x>w-145&&y<78||
+             position&&Math.hypot(x-position[0],y-position[1])<42||
+             occupied.some(([u,s,g])=>Math.abs(x-u)<g+21&&Math.abs(y-s)<39))continue
+          const key='nearby-work-'+cell
+          let hammer=buttons.get(key)
+          if(!hammer){
+            hammer=document.createElement('span')
+            hammer.className='map-signal'
+            hammer.setAttribute('role','img')
+            hammer.setAttribute('aria-label','Recent build activity nearby. This does not reserve the area.')
+            marks.append(hammer);buttons.set(key,hammer)
+          }
+          hammer.style.left=x+'px';hammer.style.top=y+'px'
+          drawn.add(key)
+          occupied.push([x,y,17,false])
         }
       }
       if(model.buildArea?.ring?.length){
@@ -555,9 +607,12 @@ export function chart(canvas,model,pick){
             marks.append(label);buttons.set(id,label)
           }
           label.dataset.stage=model.stage
-          const [left,top]=streetBadge(box.footprints,v,area,x,y,59,model.areaPlan?.here,22,position)
+          const working=model.stage==='downloaded'&&recentBuild(box,now)
+          label.classList.toggle('working',working)
+          const [left,top]=streetBadge(box.footprints,v,area,x,y,working?68:59,null,22,position)
           label.style.left=left+'px';label.style.top=top+'px'
           const output=cityArea(box.area,box.selection)
+          label.setAttribute('aria-label',working?'Building · '+output:output)
           if(label.textContent!==output)label.textContent=output
           drawn.add(id)
         }
@@ -648,6 +703,9 @@ export function chart(canvas,model,pick){
     const message=unavailable&&(model.buildArea||model.proposal||model.site)?'Street tiles unavailable':status
     if(get('atlasStatus').textContent!==message)get('atlasStatus').textContent=message
     get('tileRetry').hidden=!failed
+    const retry=stage==='build'&&model.areaPlan?.mode==='geographic'||model.buildArea?'Retry map':'Retry'
+    if(get('tileRetry').textContent!==retry)get('tileRetry').textContent=retry
+    get('tileRetry').setAttribute('aria-describedby','atlasStatus')
     const city=v.metres>55?'world':Object.keys(atlas.cities).find(k=>mDist(v.center,atlas.cities[k].geo[0])<6000)||'world'
     model.viewRegion=city
     for(const k of ['malmo','stockholm','world'])get('atlas'+k[0].toUpperCase()+k.slice(1)).setAttribute('aria-pressed',String(city===k))
@@ -674,6 +732,17 @@ export function chart(canvas,model,pick){
       c.restore()
     }
     if(!model.building&&stage==='browse')regionalScene()?.guide?.chart(c,v)
+    const plan=model.areaPlan
+    if(stage==='build'&&model.survey&&!model.busy&&!model.adjusting&&!model.edit&&plan?.mode==='geographic'&&v.metres<8){
+      c.save();c.setLineDash([5,5])
+      for(const u of plan.options||[]){
+        const target=buttons.get('grow-'+u.id)
+        const preview=target?.matches(':hover,:focus-visible')||clicked?.unit===u.id&&!moved
+        if(!preview)border(c,u.ring,v,null,'#a471158a',1.2)
+        else border(c,u.ring,v,'#ffda3d42','#976700',1.9)
+      }
+      c.restore()
+    }
     if(!model.drag)highlight(c,v,model)
     if(model.stage==='city'&&model.proposal){
       // A kit must still be inspectable when street tiles are unavailable.
@@ -727,7 +796,7 @@ export function chart(canvas,model,pick){
       }
       c.restore()
     }
-    if(street&&(!model.gameMarker?.()||mDist(model.gameMarker().ll,model.areaPlan.here)>v.metres*16)){
+    if(street&&!model.buildArea&&(!model.gameMarker?.()||mDist(model.gameMarker().ll,model.areaPlan.here)>v.metres*16)){
       const [x,y]=v.project(model.areaPlan.here)
       if(geo)locationPin(c,x,y,'#e6b000',0,model.gameMarker?.()&&v.project(model.gameMarker().ll))
       else{
@@ -750,6 +819,10 @@ export function chart(canvas,model,pick){
         const lean=t>y&&Math.abs(u-x)<20&&t-y<45?Math.sign(u-x||1)*1.05:0
         locationPin(c,u,t,'#006a50',lean,pose)
       }else if(inside(x,y,w,h,50))locationPin(c,x,y,model.drag||stage==='pending'?'#485a55':stage==='play'?'#006a50':'#e6b000',0,pose)
+    }
+    if(model.areaPlan||model.buildArea){
+      area.creditHeight=get('atlasCredits').offsetHeight
+      area.retry=!get('atlasFallback').hidden
     }
     setMarkers(area)
     const unit=10**Math.floor(Math.log10(v.metres*62))
@@ -866,7 +939,7 @@ export function chart(canvas,model,pick){
   const resize=new ResizeObserver(()=>{if(modal.open)size()})
   resize.observe(canvas);resize.observe(sheet)
   get('tileRetry').onclick=raster.retry
-  return {mount,unmount,size,fit,showWorld,buildOverview,go,invalidate,frameSite,zoom,
+  return {mount,unmount,size,fit,showWorld,buildOverview,go,invalidate,sheetChanged,frameSite,zoom,
     save:()=>[v.center,v.metres],reset:([p,m])=>go(p,m,true,false),
     get center(){return v.center},get metres(){return v.metres}}
 }

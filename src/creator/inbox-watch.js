@@ -45,12 +45,12 @@ export function watchReturns({focused,report,collect,changed}){
         }
         if(budget--<=0){again=5000;break}
         checked.set(row.id,{time:now,mark:row.returnMark})
-        const old=[row.returnTime,row.returnStage,row.reporting].join('/')
+        const old=[row.returnTime,row.returnStage,row.reporting,row.signal].join('/')
         const notify=(step,from,to)=>report(row,step,from,to)
         try{
           const answer=await checkReturn(row,notify)
           if(answer)await collect(row,answer)
-          if(old!==[row.returnTime,row.returnStage,row.reporting].join('/')||state?.failed){
+          if(old!==[row.returnTime,row.returnStage,row.reporting,row.signal].join('/')||state?.failed){
             await changed(row)
           }else if(active)await changed(row,null,true)
         }catch(e){

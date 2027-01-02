@@ -246,7 +246,9 @@ export function checkGeography(atlas,guides,places,selection){
   if(exact.key!==selectionKey(selection))reject()
   return exact
 }
-function nextChoice(atlas,grid,previous){
+// Rank once. The compact + and the map's individual + buttons share this
+// frontier, including the exact same joins, exclusions and work limit.
+function neighboursOf(grid,previous){
   const units=previous.units,open=grid.around(units),fits=[]
   let over=false
   for(const u of open){
@@ -255,7 +257,7 @@ function nextChoice(atlas,grid,previous){
     const ring=mergeRings(previous.site.ring,u.ring)
     if(!ring)continue // cannot surround a reserved island or fill a court
     const shape=measures(ring)
-    if(cost(next,shape)>workLimit){over=true;continue}
+    if(cost(next,shape)>workLimit||shape.area>180000){over=true;continue}
     if(ring.length>512||shape.size>1800)continue
     const touch=commonLength(u.ring,previous.site.ring)/u.perimeter
     const score=compact(shape)+10*(shape.width*shape.depth/shape.area-1)-9*touch-
@@ -263,26 +265,39 @@ function nextChoice(atlas,grid,previous){
     fits.push({score,u,ring})
   }
   fits.sort((a,b)=>a.score-b.score||order(a.u,b.u))
-  if(fits.length){
-    const {u,ring}=fits[0]
-    return buildChoice(atlas,[...units,u],ring)
-  }
-  previous.stop=over?'The next whole unit would exceed ~10 h.':
+  if(!fits.length)previous.stop=over?'The next whole unit would exceed ~10 h.':
     'No adjoining unit fits without crossing a claim or enclosing a gap.'
+  return fits
 }
 export function geographicPlan(atlas,guides,places,ll){
   const grid=partition(atlas,guides,places)
   const first=grid.at(ll)
   if(!first)return
   const choices=[buildChoice(atlas,[first],first.ring)]
+  const frontier=new WeakMap()
+  function extend(base,{u,ring}){
+    return buildChoice(atlas,[...base.units,u],ring)
+  }
   const plan={mode:'geographic',index:0,choices,here:ll,city:first.ref.city,name:first.ref.name,
-    show(index){
-      const active=choices[index]
+    get options(){return frontier.get(choices[plan.index]).units},
+    show(index,unitId){
+      let active=choices[index]
       if(!active)return
-      if(!active.stop&&!choices[index+1]){
-        const next=nextChoice(atlas,grid,active)
-        if(next)choices.push(next)
+      if(unitId!==undefined){
+        if(index!==plan.index+1)return
+        const base=choices[plan.index],fit=frontier.get(base).fits.find(f=>f.u.id===unitId)
+        if(!fit)return
+        if(active.units.at(-1)!==fit.u)active=extend(base,fit)
       }
+      if(!frontier.has(active)){
+        const fits=neighboursOf(grid,active)
+        frontier.set(active,{fits,units:fits.map(f=>f.u),compact:fits.length?extend(active,fits[0]):null})
+      }
+      // Keep the exact path we took. After an undo, the main + is the
+      // compact default again and each alternative remains selectable.
+      const {compact}=frontier.get(active)
+      choices.splice(index,choices.length-index,active)
+      if(compact)choices.push(compact)
       plan.index=index
       return active
     }}

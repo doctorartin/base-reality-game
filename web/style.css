@@ -1172,6 +1172,10 @@ body:has(#buildBadge:not([hidden])) #playLimit:not([hidden]){width:max-content;m
 #atlasMap #plan:active{cursor:grabbing}
 #placeMarks{pointer-events:none;z-index:1;overflow:hidden}
 #placeMarks button{pointer-events:auto;position:absolute;transform:translate(-50%,-50%);white-space:nowrap;touch-action:none;background:transparent;min-height:42px;min-width:42px;padding:0;display:grid;place-items:center;transition:none}
+#placeMarks .grow-unit{width:44px;height:44px;border:0;color:#073f37;cursor:pointer}
+#placeMarks .grow-unit span{pointer-events:none;box-sizing:border-box;display:grid;place-items:center;width:28px;height:28px;background:#fffffff5;border:1.8px solid #e5ae0b;border-radius:50%;box-shadow:0 2px 5px #26310d38;font:680 21px/1 system-ui}
+#placeMarks .grow-unit:is(:active,:focus-visible) span{background:#ffe27a}
+@media(hover:hover){#placeMarks .grow-unit:hover span{background:#ffe27a}}
 /* White controls sit on the live polygon. Only their two ends are
    buttons, with touch targets taller than the visible rail. */
 #placeMarks .area-step{--pad:31px;position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;gap:0;pointer-events:auto;color:#073f37;isolation:isolate;white-space:nowrap;touch-action:none}
@@ -1240,6 +1244,16 @@ body:has(#buildBadge:not([hidden])) #playLimit:not([hidden]){width:max-content;m
 #atlasCredits{right:12px;padding:3px 7px;background:#ffffffde;border-radius:6px;max-width:calc(100% - 103px);text-align:right}
 #atlasCredits a{text-decoration:none}
 #atlasCredits a:hover{text-decoration:underline}
+/* With the area controls open, use the scale slot for tile recovery.
+   Keep the full error accessible and attribution readable. */
+#creatorMap #atlasShell:has(.city-size,.saved-area):has(#atlasFallback:not([hidden])) #atlasScale{visibility:hidden}
+#creatorMap #atlasShell:has(.city-size,.saved-area) #atlasFallback{top:auto;bottom:calc(var(--sheet) + var(--base));left:max(6px,env(safe-area-inset-left));transform:none;max-width:86px;font-size:12px;padding:0;border-radius:12px}
+#creatorMap #atlasShell:has(.city-size,.saved-area) #atlasStatus{padding:6px;text-align:center}
+#creatorMap #atlasShell:has(.city-size,.saved-area) #atlasFallback:has(button:not([hidden])) #atlasStatus{position:absolute;width:1px;height:1px;padding:0;clip-path:inset(100%);overflow:hidden}
+#creatorMap #atlasShell:has(.city-size,.saved-area) #tileRetry{font-size:13px;min-height:40px;white-space:nowrap;padding:6px 8px}
+@media(min-width:761px),(min-width:586px) and (orientation:landscape){
+  #creatorMap #atlasShell:has(.city-size,.saved-area) #atlasFallback{left:auto;right:74px;bottom:40px}
+}
 #atlasCredits span:not(:empty)::after{content:' · '}
 #mapSheet{position:absolute;bottom:calc(26px + var(--base));left:var(--side);z-index:3;background:white;border-radius:24px;width:min(378px,42vw);padding:24px 23px 18px;box-shadow:var(--shadow);max-height:calc(100% - 138px);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin}
 #mapSheet h2{font-size:clamp(23px,2.1vw,27px);line-height:1.16;letter-spacing:-.95px;display:flex;align-items:center;gap:8px;font-weight:740;margin:0 28px 12px 0}
@@ -1514,6 +1528,9 @@ header #globe[hidden]+#buildMode{display:none}
 #placeMarks .map-label[data-status=Private]::after{background:#006b50}
 #placeMarks .saved-area{position:absolute;transform:translate(-50%,-50%);border-radius:99px;background:white;border:2px solid #056344;color:#0a362e;padding:6px 14px;box-shadow:0 2px 6px #14352c33;font-size:14px;font-weight:720;white-space:nowrap;pointer-events:none}
 #placeMarks .saved-area[data-stage=downloaded]{border-color:#edb800}
+#placeMarks .map-signal{position:absolute;transform:translate(-50%,-50%);display:grid;place-items:center;pointer-events:none;width:32px;height:32px;border-radius:50%;background:var(--gold);color:#103a34;border:2px solid #fff;box-shadow:0 1px 5px #142b2540,0 0 0 6px #f6ba142e}
+#placeMarks .map-signal::before,#placeMarks .saved-area.working::before,#placeMarks .map-label.working span::before{content:"";display:inline-block;vertical-align:-.22em;width:1.3em;height:1.3em;margin-right:.32em;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='2.1' fill='none'%3E%3Cpath d='m12 10-9 9a1.7 1.7 0 0 0 2.4 2.4l9-9M7.5 4.5l4 4L11 9l5 5 1.5-1.5 1.5 1.5 3-3L20.5 9 21 7.5 17 4a9 9 0 0 0-11 0Z'/%3E%3C/g%3E%3C/svg%3E") center/contain no-repeat}
+#placeMarks .map-signal::before{margin:0;width:19px;height:19px}
 #mapSheet:has(#buildPanel[open])>:not(#buildPanel){display:none}
 #mapSheet #buildPanel{position:static;margin:0;padding:0;width:100%;max-width:none;max-height:none;overflow:visible;border-radius:0;box-shadow:none}
 #mapSheet #buildPanel :is(.br-primary,a.br-primary){color:white;background:#00534b}
@@ -1970,6 +1987,12 @@ body:has(#touchGuides .stick.shown) #speed:not([hidden])~#actions{bottom:calc(va
 #mapSheet .build-steps .complete span{color:#00493f;background:#c8fae8}
 #mapSheet .build-steps .complete svg{stroke-width:2.8}
 #mapSheet .build-steps .current span{background:#aaf6da}
+#mapSheet .build-steps .building span{position:relative}
+#mapSheet .build-steps .building span::after{content:"";position:absolute;inset:-2px;border-radius:50%;border:2px solid #00765b33;border-top-color:#007058;border-right-color:#007058;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+  #mapSheet .build-steps .building span::after{animation:builder-turn 1.75s linear infinite}
+}
+@keyframes builder-turn{to{transform:rotate(360deg)}}
 #mapSheet .zip-question,#mapSheet .ai-progress h3{font-size:21px;letter-spacing:-.5px;text-align:center;margin:15px 0 6px}
 #creatorMap[data-stage=downloaded] #mapSheet #sheetContent #confirmZIP{display:flex;align-items:center;justify-content:center;min-height:49px;margin:12px auto 4px;font-size:17px}
 #creatorMap[data-stage=downloaded] #mapSheet .ai-tiles{margin:10px 0}
@@ -2037,6 +2060,23 @@ body:has(#touchGuides .stick.shown) #speed:not([hidden])~#actions{bottom:calc(va
   #creatorMap[data-mode=build] #mapSheet .build-steps{margin:3px 0}
   #creatorMap[data-stage=downloaded] #mapSheet #sheetContent .journey-links .text-link{padding-block:3px;margin:0 auto;min-height:37px}
   #creatorMap[data-mode=build] #mapSheet .journey-copy{font-size:14px}
+}
+
+/* Leave map room for growing on short phones, including 320 × 494
+   in-app browsers. Keep the step order and the full disclosure. */
+@media (orientation:portrait) and (max-height:548px){
+  #creatorMap[data-stage=build] #mapSheet:has(#kitButton){padding:6px 12px max(5px,env(safe-area-inset-bottom))}
+  #creatorMap[data-stage=build] #mapSheet:has(#kitButton)::before{display:none}
+  #creatorMap[data-stage=build] #mapSheet:has(#kitButton) #closeSheet{top:6px}
+  #creatorMap[data-stage=build] #mapSheet .build-heading+p.area-meta{margin:0;font-size:13px}
+  #creatorMap[data-stage=build] #mapSheet .build-steps{margin:0}
+  #creatorMap[data-stage=build] #mapSheet .build-steps :is(li,.step-link){
+    display:flex;align-items:center;justify-content:center;gap:3px;min-height:40px;font-size:12px
+  }
+  #creatorMap[data-stage=build] #mapSheet .build-steps li:not(:first-child)::before{width:9px;top:20px;left:-6px}
+  #creatorMap[data-stage=build] #mapSheet .build-steps span{width:24px;height:24px}
+  #creatorMap[data-stage=build] #mapSheet .build-steps svg{width:16px;height:16px}
+  #creatorMap[data-stage=build] #mapSheet #kitPrivacy{line-height:1.2;text-wrap:balance}
 }
 
 /* Keep the same three steps and full actions with a short landscape panel. */

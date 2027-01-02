@@ -1,7 +1,7 @@
 import {anonymous,guestUid,publicationError} from './guest-areas.js'
 import {activeAreas,reserveArea,guardGeography,sequence} from './geography.js'
 import {survey} from './guides.js'
-import {deliveryApi} from './delivery.js'
+import {deliveryApi,activityCells} from './delivery.js'
 import {cityApi} from './cities.js'
 import {bounded} from './scene.js'
 import {checkPackage,maxBytes} from '../src/creator/contract.js'
@@ -112,6 +112,11 @@ export async function creatorReport(rows,from,to){
 export async function creatorApi(request,{returnsOn=false,batch,digest,assets,areas,q,rows,profile,uid,admin,visitor,now,event,id,write,path,testing}){
   const geo={q,rows,assets,now,account:uid}
   const action=path.slice('creator/'.length)
+  if(!write&&action==='activity'){
+    // Fixed global query. No search for a particular user, build or spot.
+    if(new URL(request.url).search)return bad('Use the map.',400)
+    return json({cells:returnsOn?await activityCells(geo):[]})
+  }
   if(action==='survey'&&write)return survey(geo,request,raw)
   const guest=await anonymous(request,{q,action,write,id,visitor,now,batch,digest})
   if(guest instanceof Response)return guest
@@ -163,7 +168,7 @@ export async function creatorApi(request,{returnsOn=false,batch,digest,assets,ar
     const {seq}=await q('SELECT COALESCE(MAX(seq),0) seq FROM map_revision').first()
     const since=new URL(request.url).searchParams.get('since')
     if(since===String(seq))return json({seq,unchanged:true})
-    return json({privateReturn:returnsOn?'on':testing?'test':'off',places:await snapshots(true),...(since===null?{reservations:await activeAreas(geo)}:{}),notices:[],now,seq})
+    return json({privateReturn:returnsOn?'on':testing?'test':'off',activity:returnsOn,places:await snapshots(true),...(since===null?{reservations:await activeAreas(geo)}:{}),notices:[],now,seq})
   }
   if(!write&&action==='play'&&validId(id)){
     // The isolated guest study is deliberately absent from the catalog,

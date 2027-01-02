@@ -100,6 +100,67 @@ for(const [what,p] of pins){
   console.log(what,Math.round(a.area)+' m²',a.terrain,a.connected?'shared':'separate',n,total+' min')
 }
 console.log('PASS containing units, reversible whole-unit growth, work limit, wrap and authoritative reconstruction')
+// Use actual whole units on either side of a street and square. The
+// direction buttons must select their own neighbours, even after undo,
+// while the size control still offers the original compact default.
+{
+  const square=[13.013641,55.596526],p=at(square)
+  const starter=p.show(0),compact=p.choices[1]
+  assert.equal(starter.units[0].ref.name,'Sankt Knuts torg')
+  assert(p.options.length>=5)
+  assert.equal(p.options[0].id,compact.units.at(-1).id)
+  const lighter=p.options.find(u=>u.ref.houses<compact.units.at(-1).ref.houses)
+  assert.ok(lighter)
+  assert.equal(p.show(1,'made-up'),undefined)
+  assert.equal(p.show(1,starter.units[0].id),undefined)
+  assert.equal(p.show(0,lighter.id),undefined)
+  assert.equal(p.index,0)
+  for(const unit of p.options){
+    const add=p.show(1,unit.id)
+    assert.equal(add.units.at(-1).id,unit.id)
+    assert.equal(p.index,1)
+    assert.ok(!p.options.some(q=>q.id===unit.id))
+    assert.deepEqual(add.site.units.ids,[...starter.site.units.ids,unit.id])
+    assert.equal(checkGeography(atlas,g,[],add.site.selection).key,add.key)
+    assert(hit(add.site.ring,square)&&add.minutes<=600)
+    assert.equal(p.show(0).key,starter.key)
+    assert.equal(p.choices[1].key,compact.key)
+  }
+  const branch=p.show(1,lighter.id)
+  assert.notEqual(branch.key,compact.key)
+  const thumb=p.options.at(-1),third=p.show(2,thumb.id)
+  const reopened=at(square)
+  assert.equal(reopened.show(1,lighter.id).key,branch.key)
+  assert.equal(reopened.show(2,thumb.id).key,third.key)
+  assert.equal(checkGeography(atlas,g,[],third.site.selection).key,third.key)
+  assert.equal(p.show(1).key,branch.key)
+  assert.equal(p.show(0).key,starter.key)
+  assert.equal(p.show(1).key,compact.key)
+  const occupied={ring:lighter.ring,units:{ids:[lighter.id]},reserved:true}
+  const held=at(square,[occupied])
+  assert(!held.options.some(u=>u.id===lighter.id||interiorsOverlap(u.ring,lighter.ring)))
+  assert.equal(held.show(1,lighter.id),undefined)
+  assert.throws(()=>checkGeography(atlas,g,[occupied],branch.site.selection))
+  const park=at(pins[3][1]),different=park.options.find(u=>u.terrain==='park'&&u!==park.options[0])
+  assert.ok(different)
+  assert(park.show(1,different.id).connected)
+  assert.equal(park.show(0).units.length,1)
+  for(const pin of [square,pins[0][1],[-154.283,-16.212],[179.99999,20.001]]){
+    const plan=at(pin)
+    let prev=plan.show(0)
+    while(plan.options.length){
+      const next=plan.show(prev.units.length,plan.options.at(-1).id)
+      assert.equal(next.units.length,prev.units.length+1)
+      assert.ok(commonLength(prev.site.ring,next.units.at(-1).ring)>0)
+      assert.deepEqual(next.site.units.ids.slice(0,-1),prev.site.units.ids)
+      assert(next.minutes>prev.minutes&&next.minutes<=600)
+      prev=next
+    }
+    assert(prev.stop&&plan.show(prev.units.length)===undefined)
+    assert.equal(checkGeography(atlas,g,[],prev.site.selection).key,prev.key)
+  }
+  console.log('PASS directional expansion at Sankt Knuts torg and Roskildevägen, branch, undo, compact +, claims, cap and longitude wrap')
+}
 const seam=partition(atlas,g)
 for(const [a,b] of [
   [[179.999999,20.0004],[-179.999999,20.0004]],

@@ -39,6 +39,91 @@ def search(s,pin):
     s.click(s.at('#findResults button').first)
     return ready(s)
 
+def directions(s):
+    """From the ordinary Sankt Knuts torg sheet, compare an eastern
+    button with the default + and check two exact undo operations."""
+    mobile.wait_map(s)
+    def buttons():
+        data=s.e("""()=>{
+          const parts=Array.from(document.querySelectorAll('.grow-unit'))
+          const obstacles=Array.from(document.querySelectorAll('.grow-unit,#atlasControls,#atlasCredits,#atlasScale,#atlasFallback,#mapSheet,.city-size,#atlasPlayer'))
+          return parts.map(e=>{
+            const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2
+            const overlaps=obstacles.filter(t=>t!==e&&t.offsetWidth&&getComputedStyle(t).visibility!=='hidden').filter(t=>{
+              const b=t.getBoundingClientRect()
+              return Math.min(r.right,b.right)>Math.max(r.left,b.left)&&Math.min(r.bottom,b.bottom)>Math.max(r.top,b.top)
+            }).map(t=>t.id||t.className)
+            return {label:e.title,clear:e.contains(document.elementFromPoint(x,y))&&!overlaps.length,
+              size:Math.min(r.width,r.height),overlaps}
+          })
+        }""")
+        assert all(b['size']>=43 and b['clear'] for b in data),data
+        return data
+    def wait_changed(old):
+        s.p.wait_for_function("v=>document.querySelector('.city-size output')?.innerText!==v",arg=old,timeout=12000)
+        s.at('#kitButton:enabled').wait_for(timeout=33000)
+        mobile.wait_map(s)
+        s.p.wait_for_timeout(500)
+        return s.at('.city-size output').inner_text()
+    start='4,962 m²'
+    target='.grow-unit[aria-label^="Expand east ·"][aria-label*="3,919"]'
+    assert len(buttons())>=3
+    # Guard the smallest embedded viewport. At this height the old sheet
+    # crowded out every directional expansion target.
+    for w,height in [(320,494),(390,594)]:
+        s.p.set_viewport_size(dict(width=w,height=height))
+        s.p.wait_for_function('([w,h])=>innerWidth===w&&innerHeight===h&&Math.abs(visualViewport.height-h)<1',arg=[w,height])
+        mobile.wait_map(s)
+        s.p.wait_for_timeout(620)
+        s.at('.grow-unit').first.wait_for(timeout=16000)
+        assert len(buttons())>=(1 if w==320 else 3)
+        assert s.at('#kitPrivacy').is_visible() and s.at('#kitButton').is_visible()
+        assert s.e('''()=>Array.from(document.querySelectorAll('.city-size button,#kitPrivacy,#kitButton')).every(el=>{
+          const b=el.getBoundingClientRect()
+          return b.top>=0&&b.bottom<=innerHeight+1&&b.left>=0&&b.right<=innerWidth+1&&el.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))
+        })''')
+        if w==320:s.shot('small-directions',False)
+    s.shot('direction-start',False)
+    ids=s.at(target).evaluate('b=>[...b.action.base.site.units.ids,b.action.unit]')
+    # A pointer that turns into a pan must not change the selected units.
+    box=s.at(target).bounding_box()
+    x,y=box['x']+22,box['y']+22
+    s.p.mouse.move(x,y)
+    s.p.mouse.down()
+    s.p.mouse.move(x-28,y-5,steps=6)
+    s.p.mouse.up()
+    s.p.wait_for_timeout(400)
+    assert s.at('.city-size output').inner_text()==start
+    s.click('.city-size button:last-child')
+    compact=wait_changed(start)
+    assert compact!=start
+    s.click('.city-size button:first-child')
+    assert wait_changed(compact)==start
+    s.click(target)
+    grown=wait_changed(start)
+    assert grown=='8,881 m²' and grown!=compact
+    assert buttons()
+    selected=s.at('.grow-unit').first.evaluate('b=>b.action.base.site')
+    assert selected['units']['ids']==ids
+    s.shot('direction-east',False)
+    s.click(s.at('.grow-unit').last)
+    third=wait_changed(grown)
+    s.click('.city-size button:first-child')
+    assert wait_changed(third)==grown
+    assert s.at('.grow-unit').first.evaluate('b=>b.action.base.site.ring')==selected['ring']
+    s.click('.city-size button:first-child')
+    assert wait_changed(grown)==start and s.at('.city-size button:first-child').is_disabled()
+    s.at(target).press('Enter')
+    assert wait_changed(start)==grown
+    s.click('#howToBuild')
+    s.click('#infoClose')
+    assert s.at('.grow-unit').first.evaluate('b=>b.action.base.site.ring')==selected['ring']
+    s.expected_ids=ids
+    s.expected_ring=selected['ring']
+    assert not any('/reserve' in url for url in s.writes)
+    h.log('PASS per-unit touch, keyboard and pan separation, different compact +, exact two-level undo, info and back, no claim')
+
+
 def check_picker(s):
     s.main('/?qa=owner')
     s.click('#buildMode')

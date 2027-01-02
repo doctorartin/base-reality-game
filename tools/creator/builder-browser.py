@@ -10,7 +10,7 @@ import browser as h
 d=importlib.import_module('delivery-browser')
 geo=d.geo
 j=d.j
-prompt="I'll attach a Base Reality Builder Kit ZIP. Please unzip it and follow its instructions to build the area."
+prompt="I'll attach a Base Reality Builder Kit ZIP. Please unzip it and follow its instructions to build the area. If enabled, send progress and return the finished file to my private preview. Reply with just the preview link on success."
 sizes=[(390,594),(320,568),(390,844),(844,390),(1120,744),(667,320),(320,494)]
 def resize(s,w,h):
     s.p.set_viewport_size(dict(width=w,height=h))
@@ -199,10 +199,15 @@ def expanded(s,path):
     label,minimum,_=geo.ready(s)
     assert label=='Blågransgatan' and minimum=='9,613 m²'
     def resize_area(which):
+        geo.mobile.wait_map(s)
         old=s.at('.city-size output').inner_text()
-        s.click('.city-size button:'+which+'-child')
-        s.p.wait_for_function("v=>document.querySelector('.city-size output')?.innerText!==v",arg=old)
-        s.at('#kitButton:enabled').wait_for()
+        target='.city-size button:'+which+'-child'
+        s.at(target+':enabled').wait_for(timeout=12000)
+        s.shot('before-'+which,False)
+        s.click(target)
+        s.p.wait_for_function("v=>document.querySelector('.city-size output')?.innerText!==v",arg=old,timeout=20000)
+        s.at('#kitButton:enabled').wait_for(timeout=30000)
+        h.log('resized',which,s.at('.city-size output').inner_text())
         return s.at('.city-size output').inner_text()
     assert resize_area('last')=='17,666 m²'
     assert resize_area('first')==minimum
@@ -228,16 +233,30 @@ def expanded(s,path):
     s.click('#confirmZIP')
     assert s.at('.build-steps .complete').count()==1
     start_prompt(s)
-    assert 'Report acknowledged' in d.sender(path,'progress modelling 42 3 18 medium')
+    d.signed_start(path)
+    d.receive(s,'.ai-progress')
+    assert 'AI connected' in s.at('.ai-progress').inner_text()
+    assert not s.at('.ai-progress progress,.ai-tiles').count()
+    assert s.at('.build-steps li.current.building').count()==1
+    s.at('#placeMarks .saved-area.working').wait_for()
+    ring="getComputedStyle(document.querySelector('.build-steps li.current span'),'::after').animationName"
+    assert s.e(ring)!='none'
+    s.p.emulate_media(reduced_motion='reduce')
+    assert s.e(ring)=='none'
+    s.p.emulate_media(reduced_motion='no-preference')
+    s.shot('combined-start',False)
+    msg=d.sender(path,'progress modelling 42 3 18 medium')
+    assert 'Report acknowledged' in msg and '42%' in msg and '18 minutes left' in msg
     d.receive(s,'.ai-progress progress')
     assert s.at('.ai-progress progress').evaluate('p=>p.value')==42
     assert not s.at('#copyStart,.ai-tiles,#confirmPreview').count()
     s.shot('combined-report',False)
     s.p.close()
-    subprocess.run(['node','start.mjs','finish'],cwd=path,capture_output=True,check=True)
+    # This is the entire normal final step, from the shipped kit.
+    href=d.signed_start(path,finish=True)
     backup=(path/m['output']).read_bytes()
     assert backup==(path/'place.br.json').read_bytes()
-    href=receipt_link(path)
+    assert receipt_link(path)==href
     assert href.startswith(h.origin+'/?create=area#br-preview-')
     s.new_tab()
     s.p.set_viewport_size(dict(width=390,height=594))
@@ -246,6 +265,7 @@ def expanded(s,path):
     no_reader(s)
     assert s.at('.build-steps .complete').count()==2 and s.at('#siteName').inner_text()==label
     assert len(j.values(s))==2
+    assert not s.at('.saved-area.working,.build-steps .building,.grow-unit').count()
     s.shot('combined-collected',False)
     h.confirm(s)
     j.play(s)
@@ -253,6 +273,122 @@ def expanded(s,path):
     assert not any(k in ('/api/creator/publish','/api/creator/reserve','/api/creator/claim') for k in s.writes)
     if not canonical:geo.mobile.excluded(s)
     h.log('PASS combined 17,666 m² ZIP, signed progress, checked return, closed-tab link and playable exact area',h.origin)
+
+def activity(s,path):
+    assert '--canonical' in sys.argv
+    link='/?create=area#at=55.596526,13.013641'
+    s.main(link)
+    s.p.set_default_timeout(32000)
+    label,base,_=geo.ready(s)
+    assert label=='Sankt Knuts torg' and base=='4,962 m²'
+    d.inspect(s)
+    assert s.at('#infoSignal').is_checked() and s.at('#hammerGuide').is_visible()
+    # The close event is asynchronous in browsers. A quick reopen must
+    # keep the new guide intact and show the current disclosure immediately.
+    s.e("""()=>{
+        const button=id=>document.getElementById(id)
+        button('infoSignal').click()
+        button('infoClose').click()
+        if(button('kitPrivacy').textContent.includes('hammer'))throw Error('late privacy update')
+        button('howToBuild').click()
+    }""")
+    s.p.evaluate('()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())))')
+    assert s.at('#builderInfo').is_visible() and not s.at('#infoSignal').is_checked()
+    s.click('#infoBack')
+    assert 'hammer' not in s.at('#kitPrivacy').inner_text()
+    d.inspect(s)
+    assert not s.at('#infoSignal').is_checked()
+    s.click('#infoSignal')
+    s.click('#infoBack')
+    assert 'hammer' in s.at('#kitPrivacy').inner_text()
+    geo.directions(s)
+    data=j.download(s,'#kitButton')
+    site=d.unzip(data,path)
+    assert j.download(s,'#downloadAgain')==data
+    assert len(site['units']['ids'])==2
+    assert site['units']['ids']==s.expected_ids and site['ring']==s.expected_ring
+    assert not s.at('.grow-unit,.saved-area.working,.map-signal,.build-steps .building').count()
+    s.click('#confirmZIP')
+    assert not s.at('.saved-area.working,.ai-progress').count()
+    d.signed_start(path)
+    d.receive(s,'.saved-area.working')
+    assert not s.at('.ai-progress progress').count()
+    h.log('PASS chosen second unit matches ZIP, no animation before a real report')
+    other=geo.mobile.profile(s.ctx.browser,False,True)
+    try:
+        # An independent unsigned browser on the isolated compiled build.
+        # Its only additional map payload must be an anonymous coarse cell.
+        seen=[]
+        def read(q):
+            if '/api/creator/activity' in q.url:
+                seen.append(q)
+        other.p.on('request',read)
+        other.main(link)
+        geo.ready(other)
+        assert not j.values(other)
+        other.click('#closeSheet')
+        other.at('.map-signal').wait_for(timeout=72000)
+        assert other.at('.map-signal').count()==1 and not other.at('.working,.grow-unit').count()
+        assert other.at('.map-signal').evaluate("e=>getComputedStyle(e).pointerEvents==='none'")
+        other.shot('public-activity',False)
+        assert seen and all(q.method=='GET' and q.url==h.origin+'/api/creator/activity' and
+            not {'authorization','referer','x-visit','x-br-test'}.intersection(q.headers) for q in seen)
+        result=other.e("async()=>await (await fetch('/api/creator/activity',{credentials:'omit',referrerPolicy:'no-referrer'})).json()")
+        assert list(result)==['cells'] and len(result['cells'])==1 and len(result['cells'][0])==2
+        assert all(type(x) is int for x in result['cells'][0])
+        assert not other.at('.map-label[data-status=Private],.map-label[data-status=Started]').count()
+        h.log('PASS second browser sees one coarse hammer and no identity, percentage, draft or blocking claim')
+        s.p.bring_to_front()
+        assert '52%' in d.sender(path,'progress modelling 52 12 37 medium')
+        d.receive(s,'.ai-progress progress')
+        assert s.at('.ai-progress progress').evaluate('e=>e.value')==52
+        s.shot('chosen-activity',False)
+        s.click('#closeSheet')
+        s.at('.map-label.working').first.wait_for()
+        assert not s.at('.map-signal').count()
+        s.shot('own-map',False)
+        s.click(s.at('.map-label.working').first)
+        s.at('.saved-area.working').wait_for()
+        d.inspect(s)
+        s.click('#hideSignal')
+        s.at('#hideSignal').wait_for(state='detached')
+        s.click('#infoBack')
+        s.at('.saved-area.working').wait_for()
+        other.p.bring_to_front()
+        other.at('.map-signal').wait_for(state='detached',timeout=75000)
+        other.shot('no-public-marker',False)
+        assert not j.values(other)
+        assert not other.bad and not other.unsafe
+    finally:
+        other.close()
+    assert '64%' in d.sender(path,'progress detailing 64 18 30 medium')
+    d.receive(s,'.ai-progress progress[value="64"]')
+    assert '30 min' in s.at('.estimate-line').inner_text()
+    assert s.at('.saved-area.working').count()==1
+    assert not any(x in ('/api/creator/reserve','/api/creator/publish') for x in s.writes)
+    h.log('PASS hidden from public map, subsequent 64% still private and fresh')
+    # Check the DOM in the commit turn, before the next animation frame.
+    # Even a suspended map must not expose a stale aria-label or action.
+    s.e("""()=>{
+      window.atPreview=null
+      const observer=new MutationObserver(()=>{
+        if(!document.querySelector('#confirmPreview'))return
+        window.atPreview=!!document.querySelector('.saved-area.working,.saved-area[aria-label^="Building"],.grow-unit,.build-steps .building')
+        observer.disconnect()
+      })
+      observer.observe(document.querySelector('#sheetContent'),{childList:true,subtree:true})
+    }""")
+    d.signed_start(path,finish=True)
+    d.receive(s,'#confirmPreview')
+    assert s.e('window.atPreview') is False
+    h.log('PASS hammer, accessible status and controls retired on the same turn as Step 3')
+    assert not s.at('.saved-area.working,.grow-unit,.build-steps .building').count()
+    assert s.at('.build-steps .complete').count()==2
+    h.confirm(s)
+    j.play(s)
+    assert any(v['ready'] and v['selection']==site['selection'] for v in j.values(s))
+    h.log('PASS exact directional expansion through automatic collection, step 3, playable preview')
+
 
 def ordinary(s,path):
     s.main('/?create=area#at='+geo.road_pin)
@@ -387,6 +523,8 @@ def reports(s,path):
     assert s.at('.ai-progress h3').inner_text()=='Last build update'
     assert s.at('.estimate-line progress').evaluate('e=>e.value')==42
     assert 'No recent update' in s.at('.report-detail').first.inner_text()
+    s.at('.saved-area.working').wait_for(state='detached')
+    assert not s.at('.build-steps .building').count()
     assert not s.at('#confirmPreview').count()
     s.shot('last-report',False)
     h.log('PASS display clock advance preserved the report and removed the stale ETA without counting down')
@@ -914,7 +1052,7 @@ if __name__=='__main__':
     with h.sync_playwright() as pw,tempfile.TemporaryDirectory() as td:
         h.pw=pw
         if '--canonical' in sys.argv:
-            assert '--expanded' in sys.argv
+            assert '--expanded' in sys.argv or '--activity' in sys.argv
             os.environ['BR_TEST_CANONICAL']='1'
             d.host='https://playbasereality.com'
         # The ordinary owner-private site has no production return setting.
@@ -928,7 +1066,7 @@ if __name__=='__main__':
         b=geo.launch()
         s=geo.mobile.profile(b,True,True)
         try:
-            task=next((fn for fn in (expanded,outside,filelink,lapsed,occupied,publishrace,manualrace,interrupted,reports,muted,v67,twins,slow) if '--'+fn.__name__ in sys.argv),ordinary)
+            task=next((fn for fn in (activity,expanded,outside,filelink,lapsed,occupied,publishrace,manualrace,interrupted,reports,muted,v67,twins,slow) if '--'+fn.__name__ in sys.argv),ordinary)
             task(s,Path(td))
         except Exception:
             if not s.p.is_closed():

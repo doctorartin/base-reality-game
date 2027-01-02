@@ -1,15 +1,15 @@
-# Base Reality V68
+# Base Reality V69
 
 [Play Base Reality](https://playbasereality.com/) · [Production source ZIP](https://playbasereality.com/source.zip) · [Release record](PUBLIC-RELEASE.json) · [Contribute](CONTRIBUTING.md)
 
-Released 1 January 2027. This is the reviewed source snapshot of the public game. The V68 release number comes from the hosting service. The package version in `package.json` has a different purpose.
+Released 2 January 2027. This is the reviewed source snapshot of the public game. The V69 release number comes from the hosting service. The package version in `package.json` has a different purpose.
 
 | Record | Value |
 | --- | --- |
-| Deployed source commit | `8535908ebda323ad78b1cf1f95b88838a1f2ebed` |
-| V68 source ZIP SHA-256 | `7951c1a280d8e3505c2508b347d98d1eaeb2255701af5978597048402fd27865` |
-| Unpacked source | 860 files under `malmo-junction/` |
-| Production game.js SHA-256 | `22a950498211e8b30aafdf6f2b54f9a5521e37b00b781e7dfa744dccac8ea623` |
+| Deployed source commit | `fa70a3da67b384b15b61e85c60b6d29cbc91015b` |
+| V69 source ZIP SHA-256 | `c53949d90372f1682481702d74fffdd7166ca75d3b44d70c7c2d00848485cf6d` |
+| Unpacked source | 861 files under `malmo-junction/` |
+| Production game.js SHA-256 | `41bbe47dd246d316b577400aa3315a90a5a9db406a83d7f51309de4a6ecccd15` |
 
 ## Changes since the V42 snapshot
 
@@ -35,10 +35,11 @@ Released 1 January 2027. This is the reviewed source snapshot of the public game
 - **V66** starts every new selection from the geographic unit under the chosen point. The same boundaries serve city labels, map taps, Build here and yellow edge markers. Neighbours expand and shrink in whole steps up to a planning estimate of about ten hours. Published edges and active reservations take precedence. Existing kits and private drafts remain supported. See [Geographic selection](docs/universal-selection.md) for map sources and limits.
 - **V67** shows published coverage at wider zoom levels, distinguishes private and public crossings and keeps review controls within the mobile screen. Kits emphasize exploration and verified file delivery. An optional small-area return pass can relay real stages and a checked file to the issuing browser. [Builder guide](docs/builder-concierge.md)
 - **V68** keeps the three horizontal steps. Confirm the ZIP, send it with the start prompt and follow your assistant’s link to the matching private preview. New geographic kits support a single private return for the entire selection by default, including expansions. The checked file can return directly up to 256 KiB. Larger valid files use manual upload. The game shows signed AI estimates when supplied. Until the file is checked and saved, the preview stays locked. The information page holds recovery, privacy choices and feedback. Neither a ZIP nor a progress report reserves land.
+- **V69** lets builders add a specific neighbouring unit and undo it. New kits ask assistants to acknowledge the start and send every percentage they share. The AI step shows recent signed activity. A successful return pairs the final report with the checked file and gives the builder one link to their private preview. A nearby hammer is optional. Older ZIPs retain their original privacy settings.
 
 ## What matches the release
 
-The game, assets, build inputs, server code, package contracts, migrations and tests match the V68 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
+The game, assets, build inputs, server code, package contracts, migrations and tests match the V69 public export. The [release record](PUBLIC-RELEASE.json) lists the documentation edited for GitHub, including the player links, and retains the previously checked-in historical V42 importer. Running a local build rebuilds the source download with these documentation edits. Its ZIP digest will differ from the original. The production download follows later live versions.
 
 For a clean comparison, open the repository at the desired commit, run the [local checks](CONTRIBUTING.md#local-checks) and compare the compiled client with the hash above. The worker can differ because it embeds the source download and local builds have no production account bindings or hosted assets. GitHub changes do not deploy the game.
 

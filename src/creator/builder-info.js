@@ -1,13 +1,13 @@
 // One information surface for all steps. Local preferences contain only
 // booleans. A change here never alters a kit that was already issued.
 import providers from './assistants.json' with {type:'json'}
-import {endReturn,renew,waiting,silence} from './delivery.js'
+import {endReturn,renew,waiting,silence,hideSignal} from './delivery.js'
 import {replacementKey,privateTestOrigin} from './delivery-protocol.js'
 import {kitBytes} from './build-saves.js'
 
 // Only the fixed user-visible text may go to a composer. Never append a
 // filename, navigation reference, place, ZIP URL, or return credential.
-export const starter="I'll attach a Base Reality Builder Kit ZIP. Please unzip it and follow its instructions to build the area."
+export const starter="I'll attach a Base Reality Builder Kit ZIP. Please unzip it and follow its instructions to build the area. If enabled, send progress and return the finished file to my private preview. Reply with just the preview link on success."
 export const assistantURL=name=>name==='claude'?
   providers.claude.href+'code/new?q='+encodeURIComponent(starter).replaceAll("'","%27"):providers[name].href
 const preferenceKey='br.builder.return.2'
@@ -29,6 +29,11 @@ export function onPreferenceChange(update){
       automatic.checked=prefs.automatic
       reports.checked=prefs.reporting
       reports.disabled=!prefs.automatic
+      const signal=el('infoSignal')
+      if(signal){
+        signal.checked=prefs.signal
+        signal.disabled=!prefs.automatic||!prefs.reporting
+      }
     }
     update()
   })
@@ -37,12 +42,12 @@ export function preferences(){
   if(!choice){
     let value
     try{value=JSON.parse(localStorage.getItem(preferenceKey))}catch{}
-    choice={automatic:value?.automatic!==false,reporting:value?.reporting!==false}
+    choice={automatic:value?.automatic!==false,reporting:value?.reporting!==false,signal:value?.signal!==false}
   }
   return choice
 }
 
-export function explain({row,eligible,context,again,transfer,zip,save,site,onReturn,report,target}){
+export function explain({row,eligible,publicMap,context,again,transfer,zip,save,site,onReturn,report,target}){
   const info=el('builderInfo')
   if(info.open)return
   const body=el('infoBody'),options=el('infoOptions'),actions=el('infoTransfer')
@@ -78,6 +83,9 @@ export function explain({row,eligible,context,again,transfer,zip,save,site,onRet
   const choices=()=>{
     if(!state.isConnected)return
     controls.replaceChildren()
+    const canHide=eligible&&publicMap||row?.signal&&waiting(row)&&row.reporting!==false&&row.returnStage!=='received'
+    el('hammerGuide').hidden=!publicMap&&!canHide
+    el('hammerSetting').hidden=!canHide
     if(eligible){
       add(controls,'h3','New kits in this browser')
       if(location.origin===privateTestOrigin)add(controls,'p','This test site requires its own access. An outside AI may be unable to report or return the file. Use manual upload and never share your sign-in or site credentials.')
@@ -92,17 +100,25 @@ export function explain({row,eligible,context,again,transfer,zip,save,site,onRet
           prefs[key]=input.checked
           try{localStorage.setItem(preferenceKey,JSON.stringify(prefs))}catch{say('This choice applies in this tab only.')}
           reports.disabled=!prefs.automatic
+          if(signal)signal.disabled=!prefs.automatic||!prefs.reporting
         }
         return input
       }
       toggle('automatic','Automatically return the checked file','infoAutomatic')
       const reports=toggle('reporting','Allow AI progress reports','infoReports')
       reports.disabled=!preferences().automatic
+      const signal=publicMap&&toggle('signal','Show a nearby hammer to other players','infoSignal')
+      if(signal)signal.disabled=!preferences().automatic||!preferences().reporting
     }
     if(!row?.kit)return
     if(waiting(row)){
       add(controls,'h3','Private return for this ZIP')
       add(controls,'p','Available until '+new Date(row.returnEnd).toLocaleString(undefined,{dateStyle:'short',timeStyle:'short'})+'.')
+      if(row.signal&&row.reporting!==false&&row.returnStage!=='received')link(controls,'Hide public hammer',async()=>{
+        await hideSignal(row)
+        choices()
+        say('Hidden. Other maps refresh within a minute. Private progress stays on.')
+      },'hideSignal')
       if(row.reporting!==false)link(controls,'Stop progress reports',async()=>{
         await silence(row)
         choices()
@@ -159,10 +175,11 @@ export function explain({row,eligible,context,again,transfer,zip,save,site,onRet
       },'shareKit')
     }).catch(()=>{})
   }
-  const close=()=>info.close()
-  el('infoClose').onclick=el('infoBack').onclick=close
-  info.oncancel=e=>{e.preventDefault();close()}
-  info.onclose=()=>{
+  // A native close event is queued for a later frame. Restore the
+  // disclosure and scroll position before another tap can start a kit.
+  // Ignore an earlier dialog's event if the guide has reopened.
+  const finish=()=>{
+    if(info.open||info.onclose!==finish)return
     view?.removeEventListener('resize',fit)
     view?.removeEventListener('scroll',fit)
     // Release any private Blob references as soon as the page is dismissed.
@@ -174,6 +191,10 @@ export function explain({row,eligible,context,again,transfer,zip,save,site,onRet
     const focus=previous?.isConnected?previous:el('howToBuild')
     focus?.focus({preventScroll:true})
   }
+  const close=()=>{info.close();finish()}
+  el('infoClose').onclick=el('infoBack').onclick=close
+  info.oncancel=e=>{e.preventDefault();close()}
+  info.onclose=finish
   fit()
   view?.addEventListener('resize',fit)
   view?.addEventListener('scroll',fit)
